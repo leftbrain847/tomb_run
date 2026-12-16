@@ -1,0 +1,424 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><title>tomb_run</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#120e0b;touch-action:none;user-select:none;-webkit-user-select:none;font-family:system-ui,-apple-system,sans-serif}
+canvas{display:block}
+#room{position:fixed;top:14px;left:14px;color:#e8d9bf;font-size:14px;pointer-events:none}
+.stick{position:fixed;bottom:28px;width:124px;height:124px;border-radius:50%;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.22)}
+.knob{position:absolute;left:50%;top:50%;width:50px;height:50px;margin:-25px 0 0 -25px;border-radius:50%;background:rgba(255,255,255,.3)}
+#camstick{left:24px}
+#movestick{right:24px}
+#jump{position:fixed;left:50px;bottom:172px;width:72px;height:72px;border-radius:50%;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.3);color:#e8d9bf;font-size:13px}
+</style></head><body>
+<div id="room">room_1</div>
+<div id="over" style="display:none;position:fixed;inset:0;background:rgba(18,14,11,.85);color:#e8d9bf;flex-direction:column;align-items:center;justify-content:center;gap:16px;z-index:5"><div style="font-size:24px">Game over</div><div style="font-size:14px;opacity:.7">You reached the ruby</div><button id="restart" style="padding:12px 28px;border-radius:24px;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.12);color:#e8d9bf;font-size:16px">Restart</button></div>
+<div id="camstick" class="stick"><div class="knob"></div></div>
+<div id="movestick" class="stick"><div class="knob"></div></div>
+<button id="jump">Jump</button>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const level = {
+  checkpoints: [
+    {name:"start", x:5, z:14, y:0},
+    {name:"room_1_back", x:5, z:3, y:0},
+    {name:"room_3_entry", x:9.5, z:-9.5, y:-4},
+    {name:"room_3_door", x:19.5, z:-9.5, y:-4}
+  ],
+  bounds: [
+    {name:"room_1", x0:0, x1:10, z0:0, z1:16},
+    {name:"room_2", x0:7, x1:9, z0:-8, z1:0},
+    {name:"room_3", x0:7, x1:21, z0:-11, z1:-8},
+    {name:"room_4", x0:21, x1:29, z0:-14, z1:-6}
+  ],
+  // floor slabs; a gap between slabs is a missing tile
+  slabs: [
+    {x0:0, x1:10, z0:8, z1:16, y:0},
+    {x0:0, x1:10, z0:0, z1:6, y:0},
+    {x0:7, x1:9, z0:-8, z1:0, stair:true},
+    {x0:7, x1:21, z0:-11, z1:-8, y:-4},
+    {x0:21, x1:29, z0:-14, z1:-6, y:-4}
+  ],
+  // [x1, z1, x2, z2, base_y, height]
+  walls: [
+    [0,16,10,16,0,4],[0,0,0,16,0,4],[10,0,10,16,0,4],[0,0,7,0,0,4],[9,0,10,0,0,4],
+    [7,0,7,-8,-4,8],[9,0,9,-8,-4,8],
+    [7,-11,21,-11,-4,4],[7,-11,7,-8,-4,4],[9,-8,21,-8,-4,4],
+    [21,-14,21,-11,-4,4],[21,-8,21,-6,-4,4],
+    [21,-14,29,-14,-4,4],[21,-6,29,-6,-4,4],[29,-14,29,-6,-4,4]
+  ],
+  // collision and visible columns; base and h are per column
+  pillars: [
+    {x:2.5,z:4,r:.45,base:0,h:4},{x:7.5,z:4,r:.45,base:0,h:4},
+    {x:2.5,z:11,r:.45,base:0,h:4},{x:7.5,z:11,r:.45,base:0,h:4},
+    {x:5,z:1.5,r:1.1,base:0,h:1,relic:true},
+    {x:27.5,z:-10,r:.55,base:-4,h:1.3}
+  ],
+  torches: [{x:.4,y:2.6,z:5},{x:9.6,y:2.6,z:5},{x:.4,y:2.6,z:11},{x:9.6,y:2.6,z:11},{x:14,y:-1.4,z:-10.6},{x:25,y:-1.4,z:-13.6}],
+  blades: [{x:14, z:-9.5, y0:0.2, L:3.3, amp:0.95, period:2.6, phase:0}],
+  jets: [{side:-1, z:-2.5, period:2.4, on:1.2, phase:0}, {side:1, z:-5.5, period:2.4, on:1.2, phase:1.2}],
+  attacker: {x:25, z:-10, base:25},
+  ruby: {x:27.5, z:-10, top:-2.7, r:0.85}
+};
+
+const G = 28, JUMP = 9, SPEED = 6.5;
+const clamp = (v,a=-1,b=1) => Math.max(a, Math.min(b, v));
+
+const renderer = new THREE.WebGLRenderer({antialias:true});
+renderer.setPixelRatio(Math.min(window.devicePixelRatio,2));
+renderer.setSize(innerWidth, innerHeight);
+document.body.prepend(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x120e0b);
+scene.fog = new THREE.Fog(0x120e0b, 16, 46);
+const cam = new THREE.PerspectiveCamera(55, innerWidth/innerHeight, 0.1, 200);
+scene.add(new THREE.AmbientLight(0x4a3a2a, 0.9));
+
+const occluders = [];
+const stoneMat = new THREE.MeshLambertMaterial({color:0x7d6a53});
+const floorMat = new THREE.MeshLambertMaterial({color:0x95795a});
+const steelMat = new THREE.MeshLambertMaterial({color:0x9aa3ad});
+function addBox(w,h,d,x,y,z,mat){
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w,h,d), mat);
+  m.position.set(x,y,z); scene.add(m); return m;
+}
+
+for (const s of level.slabs) {
+  if (s.stair) {
+    for (let i=0;i<8;i++){
+      const top = -(i+1)*0.5;
+      addBox(s.x1-s.x0, top+5, 1, (s.x0+s.x1)/2, (top-5)/2, -(i+0.5), floorMat);
+    }
+  } else {
+    addBox(s.x1-s.x0, 0.4, s.z1-s.z0, (s.x0+s.x1)/2, s.y-0.2, (s.z0+s.z1)/2, floorMat);
+  }
+}
+
+for (const [x1,z1,x2,z2,base,h] of level.walls) {
+  const len = Math.hypot(x2-x1, z2-z1);
+  const m = addBox(len, h, 0.4, (x1+x2)/2, base+h/2, (z1+z2)/2, stoneMat.clone());
+  m.material.transparent = true; occluders.push(m);
+  m.rotation.y = -Math.atan2(z2-z1, x2-x1);
+}
+
+for (const c of level.pillars) {
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(c.r,c.r,c.h,12), stoneMat.clone());
+  m.position.set(c.x, c.base + c.h/2, c.z);
+  m.material.transparent = true; occluders.push(m); scene.add(m);
+}
+
+const trench = {x0:0, x1:10, z0:6, z1:8};
+addBox(trench.x1-trench.x0, 0.4, trench.z1-trench.z0, 5, -1.4, 7, stoneMat);
+const water = new THREE.Mesh(new THREE.PlaneGeometry(trench.x1-trench.x0, trench.z1-trench.z0), new THREE.MeshLambertMaterial({color:0x2f6f86, transparent:true, opacity:0.8}));
+water.rotation.x = -Math.PI/2; water.position.set(5, -0.25, 7); scene.add(water);
+const ruby = new THREE.Mesh(new THREE.OctahedronGeometry(level.ruby.r), new THREE.MeshLambertMaterial({color:0xb0102a, emissive:0x300008}));
+ruby.scale.set(1,1.3,1);
+ruby.position.set(level.ruby.x, level.ruby.top + level.ruby.r*1.3, level.ruby.z);
+scene.add(ruby);
+
+const relicGem = new THREE.Mesh(new THREE.OctahedronGeometry(0.35), new THREE.MeshLambertMaterial({color:0xd9a441, emissive:0x553300}));
+relicGem.position.set(5, 1.6, 1.5); scene.add(relicGem);
+
+const lights = [];
+for (const tc of level.torches) {
+  const flame = new THREE.Mesh(new THREE.SphereGeometry(0.14,8,8), new THREE.MeshBasicMaterial({color:0xffa040}));
+  flame.position.set(tc.x,tc.y,tc.z); scene.add(flame);
+  const pl = new THREE.PointLight(0xff9a3c, 1.2, 12);
+  pl.position.set(tc.x,tc.y,tc.z); scene.add(pl); lights.push(pl);
+}
+
+const blades = level.blades.map(b => {
+  const grp = new THREE.Group(); grp.position.set(b.x, b.y0, b.z);
+  const bl = new THREE.Mesh(new THREE.BoxGeometry(0.5, b.L, 0.14), steelMat);
+  bl.position.y = -b.L/2; grp.add(bl);
+  const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.9,0.9,0.12,24), steelMat);
+  disc.rotation.z = Math.PI/2; disc.position.y = -b.L; grp.add(disc);
+  scene.add(grp);
+  return {...b, grp};
+});
+
+const jets = level.jets.map(j => {
+  const wallX = j.side < 0 ? 7 : 9;
+  const hole = new THREE.Mesh(new THREE.CylinderGeometry(0.35,0.35,0.08,16), new THREE.MeshLambertMaterial({color:0x1a1210}));
+  hole.rotation.z = Math.PI/2; scene.add(hole);
+  const flame = new THREE.Group();
+  [[0.32,0xff6a1a,0,0],[0.22,0xffb030,0.06,0.05],[0.12,0xffe080,-0.05,0.04]].forEach(([r,c,dy,dz]) => {
+    const cone = new THREE.Mesh(new THREE.ConeGeometry(r,1.9,8), new THREE.MeshBasicMaterial({color:c}));
+    cone.rotation.z = -Math.PI/2; cone.position.set(0,dy,dz); flame.add(cone);
+  });
+  flame.position.x = 8; scene.add(flame);
+  return {...j, wallX, hole, flame};
+});
+
+const HERO_LOOK = {torso:0x9c6b3a, head:0xe2b58a, limb:0x7a5230, legs:0x3b2d22, accent:0x6b4f2a, scale:1};
+const ENEMY_LOOK = {torso:0x3d3530, head:0x2c2622, limb:0x3d3530, legs:0x2c2622, accent:0x6a5a4a, eyes:0xff3a1a, horns:true, scale:1.25};
+function makeBody(look){
+  const root = new THREE.Group();
+  const mat = c => new THREE.MeshLambertMaterial({color:c});
+  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.6,0.75,0.36), mat(look.torso)); torso.position.y = 1.0; root.add(torso);
+  const head = new THREE.Group(); head.position.y = 1.56; root.add(head);
+  head.add(new THREE.Mesh(new THREE.BoxGeometry(0.4,0.42,0.4), mat(look.head)));
+  if (look.horns) {
+    for (const sx of [-1,1]) { const h = new THREE.Mesh(new THREE.ConeGeometry(0.09,0.5,6), mat(look.accent)); h.position.set(sx*0.2,0.42,0); h.rotation.z = -sx*0.5; head.add(h); }
+  } else {
+    const hat = new THREE.Mesh(new THREE.CylinderGeometry(0.3,0.3,0.08,12), mat(look.accent)); hat.position.y = 0.25; head.add(hat);
+  }
+  if (look.eyes) for (const sx of [-1,1]) { const e = new THREE.Mesh(new THREE.BoxGeometry(0.08,0.05,0.02), new THREE.MeshBasicMaterial({color:look.eyes})); e.position.set(sx*0.1,0.03,0.21); head.add(e); }
+  const limbs = {};
+  const parts = [['armL',-0.42,1.35,0.6,0.16,true],['armR',0.42,1.35,0.6,0.16,true],['legL',-0.15,0.7,0.7,0.2,false],['legR',0.15,0.7,0.7,0.2,false]];
+  for (const [name,x,y,len,w,isArm] of parts) {
+    const pivot = new THREE.Group(); pivot.position.set(x,y,0); root.add(pivot);
+    const seg = new THREE.Mesh(new THREE.BoxGeometry(w,len,w), mat(isArm ? look.limb : look.legs));
+    seg.position.y = -len/2; pivot.add(seg); limbs[name] = pivot;
+  }
+  root.scale.setScalar(look.scale ?? 1);
+  return {root, head, limbs, phase:0};
+}
+function animateBody(rig, speed, airborne, dt){
+  rig.phase += dt*(3+speed*5);
+  const s = Math.sin(rig.phase)*0.7*speed;
+  rig.limbs.legL.rotation.x = airborne ? -0.5 : s;
+  rig.limbs.legR.rotation.x = airborne ? -0.5 : -s;
+  rig.limbs.armL.rotation.x = airborne ? -2.4 : -s*0.8;
+  rig.limbs.armR.rotation.x = airborne ? -2.4 : s*0.8;
+  rig.root.position.y = Math.abs(Math.sin(rig.phase))*0.05*speed;
+}
+const attacker = {...level.attacker, alive:true, aggro:false, grp:new THREE.Group(), rig:makeBody(ENEMY_LOOK)};
+attacker.grp.add(attacker.rig.root);
+scene.add(attacker.grp);
+
+const hero = new THREE.Group(); scene.add(hero);
+const heroRig = makeBody(HERO_LOOK);
+hero.add(heroRig.root);
+
+const input = {cx:0, cy:0, mx:0, my:0, jump:false};
+const keys = {};
+addEventListener('keydown', e => { keys[e.code]=true; if(e.code==='Space'){ input.jump=true; e.preventDefault(); } });
+addEventListener('keyup', e => { keys[e.code]=false; });
+
+function makeStick(el, setter){
+  const knob = el.firstElementChild; let id = null; const rad = 55;
+  const set = e => {
+    const r = el.getBoundingClientRect();
+    let dx = e.clientX-(r.left+r.width/2), dy = e.clientY-(r.top+r.height/2);
+    const d = Math.hypot(dx,dy), k = d>rad ? rad/d : 1; dx*=k; dy*=k;
+    knob.style.transform = `translate(${dx}px,${dy}px)`;
+    setter(dx/rad, -dy/rad);
+  };
+  el.addEventListener('pointerdown', e => { id=e.pointerId; el.setPointerCapture(id); set(e); e.preventDefault(); });
+  el.addEventListener('pointermove', e => { if(e.pointerId===id) set(e); });
+  const up = e => { if(e.pointerId===id){ id=null; knob.style.transform=''; setter(0,0); } };
+  el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
+}
+makeStick(document.getElementById('camstick'), (x,y)=>{ input.cx = x; input.cy = y; });
+makeStick(document.getElementById('movestick'), (x,y)=>{ input.mx = x; input.my = y; });
+const jumpBtn = document.getElementById('jump');
+jumpBtn.addEventListener('pointerdown', e => { input.jump = true; e.preventDefault(); });
+
+function slabAt(x,z){
+  for (const s of level.slabs) if (x>=s.x0 && x<=s.x1 && z>=s.z0 && z<=s.z1) return s;
+  return null;
+}
+function groundAt(x,z){
+  const s = slabAt(x,z);
+  if (!s) return null;
+  if (s.stair) { const i = Math.min(7, Math.floor(-z)); return -(i+1)*0.5; }
+  return s.y;
+}
+function inBounds(x,z){
+  return level.bounds.some(b => x>=b.x0 && x<=b.x1 && z>=b.z0 && z<=b.z1);
+}
+function roomName(x,z){
+  const b = level.bounds.find(b => x>=b.x0 && x<=b.x1 && z>=b.z0 && z<=b.z1);
+  return b ? b.name : "outside";
+}
+function pillarHit(x,z,pad){
+  return level.pillars.some(c => Math.hypot(x-c.x,z-c.z) < c.r+pad);
+}
+function canMove(x,z,grounded){
+  return inBounds(x,z) && !pillarHit(x,z,0.3) && (!grounded || groundAt(x,z)!==null);
+}
+function segDist(px,py,ax,ay,bx,by){
+  const vx=bx-ax, vy=by-ay, wx=px-ax, wy=py-ay;
+  const h = clamp((wx*vx+wy*vy)/((vx*vx+vy*vy)||1), 0, 1);
+  return Math.hypot(wx-vx*h, wy-vy*h);
+}
+
+const p = {x:level.checkpoints[0].x, y:0, z:level.checkpoints[0].z, vy:0, grounded:true};
+let cpIndex = 0, won = false, theta = 0, pitch = 0.55, t = 0, last = performance.now();
+let boom = null, note = "", noteT = 0, shownLabel = "";
+const raycaster = new THREE.Raycaster();
+const aim = new THREE.Vector2();
+const roomLabel = document.getElementById('room');
+
+function respawn(reason){
+  const cp = level.checkpoints[cpIndex];
+  Object.assign(p, {x:cp.x, y:cp.y, z:cp.z, vy:0, grounded:true});
+  if (boom) { scene.remove(boom.mesh); boom = null; }
+  attacker.aggro = false; attacker.x = attacker.base; attacker.z = -10;
+  note = (reason ? reason + " - " : "") + "back to " + cp.name; noteT = 2.5;
+}
+
+const TAU = Math.PI*2;
+function hazardHit(){
+  for (const b of blades) {
+    const a = b.amp*Math.sin(TAU*t/b.period + b.phase);
+    const qz = b.z - b.L*Math.sin(a), qy = b.y0 - b.L*Math.cos(a);
+    if (segDist(p.z, p.y+0.9, b.z, b.y0, qz, qy) < 0.45 && Math.abs(p.x-b.x) < 0.4) return "blade";
+    if (Math.hypot(p.z-qz, p.y+0.9-qy) < 1.3 && Math.abs(p.x-b.x) < 0.6) return "blade";
+  }
+  for (const j of jets) {
+    const on = ((t + j.phase) % j.period) < j.on;
+    const g = groundAt(8, j.z) ?? -4;
+    if (on && Math.abs(p.z-j.z) < 0.4 && p.x > 7.1 && p.x < 8.9 && p.y <= g+1.55 && p.y >= g-0.85) return "fire";
+  }
+  if (attacker.alive && attacker.aggro && Math.hypot(p.x-attacker.x, p.z-attacker.z) < 0.9) return "attacker";
+  return null;
+}
+
+function updateAttacker(dt){
+  if (!attacker.alive) return;
+  if (p.x>21 && p.x<29 && p.z>-14 && p.z<-6) attacker.aggro = true;
+  if (attacker.aggro) {
+    const dx = p.x-attacker.x, dz = p.z-attacker.z, d = Math.hypot(dx,dz) || 1;
+    attacker.x = clamp(attacker.x + dx/d*2.2*dt, 21.5, 28.5);
+    attacker.z = clamp(attacker.z + dz/d*2.2*dt, -13, -7);
+  } else {
+    const ph = (t*1.6/4) % 2;
+    attacker.x = 22.5 + 4*(ph < 1 ? ph : 2 - ph); attacker.z = -10;
+  }
+  attacker.grp.position.set(attacker.x, -4, attacker.z);
+  attacker.grp.rotation.y = Math.atan2(p.x-attacker.x, p.z-attacker.z);
+  animateBody(attacker.rig, attacker.aggro ? 1 : 0.4, false, dt);
+}
+
+function throwBoomerang(cx, cy){
+  if (boom) return;
+  aim.x = (cx/innerWidth)*2-1; aim.y = -(cy/innerHeight)*2+1;
+  raycaster.setFromCamera(aim, cam);
+  const tgt = raycaster.ray.at(30, new THREE.Vector3());
+  let dx = tgt.x-p.x, dz = tgt.z-p.z; const d = Math.hypot(dx,dz) || 1; dx/=d; dz/=d;
+  const mat = new THREE.MeshLambertMaterial({color:0xc9a06a});
+  const mesh = new THREE.Group();
+  const a = new THREE.Mesh(new THREE.BoxGeometry(0.9,0.12,0.22), mat); a.position.x = 0.35; a.rotation.y = 0.5;
+  const b = new THREE.Mesh(new THREE.BoxGeometry(0.9,0.12,0.22), mat); b.position.x = -0.35; b.rotation.y = -0.5;
+  mesh.add(a,b); scene.add(mesh);
+  boom = {mesh, x:p.x, y:p.y+1.3, z:p.z, dx, dz, state:'out'};
+}
+
+function updateBoomerang(dt){
+  if (!boom) return;
+  if (boom.state === 'out') {
+    const nx = boom.x + boom.dx*18*dt, nz = boom.z + boom.dz*18*dt;
+    if (!inBounds(nx,nz) || pillarHit(nx,nz,0)) boom.state = 'back';
+    else { boom.x = nx; boom.z = nz; }
+    if (attacker.alive && Math.hypot(boom.x-attacker.x, boom.z-attacker.z) < 1.0) {
+      attacker.alive = false; attacker.grp.visible = false; boom.state = 'back';
+    }
+  }
+  if (boom.state === 'back') {
+    const vx = p.x-boom.x, vz = p.z-boom.z, d = Math.hypot(vx,vz);
+    if (d < 0.8) { scene.remove(boom.mesh); boom = null; return; }
+    const s = Math.min(d, 20*dt);
+    boom.x += vx/d*s; boom.z += vz/d*s;
+  }
+  boom.mesh.position.set(boom.x, boom.y, boom.z);
+  boom.mesh.rotation.y += dt*22;
+}
+
+function updateOcclusion(dt){
+  const target = new THREE.Vector3(p.x, p.y+1.2, p.z);
+  const dir = target.clone().sub(cam.position);
+  const dist = dir.length(); dir.normalize();
+  raycaster.set(cam.position, dir);
+  raycaster.far = dist;
+  const hidden = new Set(raycaster.intersectObjects(occluders, false).map(h => h.object));
+  for (const o of occluders) {
+    const tgt = hidden.has(o) ? 0.18 : 1;
+    o.material.opacity += (tgt - o.material.opacity) * Math.min(1, dt*10);
+  }
+}
+
+addEventListener('resize', ()=>{
+  renderer.setSize(innerWidth, innerHeight);
+  cam.aspect = innerWidth/innerHeight; cam.updateProjectionMatrix();
+});
+renderer.domElement.addEventListener('pointerdown', e => throwBoomerang(e.clientX, e.clientY));
+const overlay = document.getElementById('over');
+function restart(){
+  won = false; cpIndex = 0;
+  attacker.alive = true; attacker.grp.visible = true;
+  respawn(null); noteT = 0; overlay.style.display = 'none';
+}
+document.getElementById('restart').addEventListener('click', e => { e.stopPropagation(); restart(); });
+
+function frame(now){
+  const dt = Math.min((now-last)/1000, 0.05); last = now; t += dt;
+  if (won) { renderer.render(scene, cam); requestAnimationFrame(frame); return; }
+
+  const cxIn = clamp(input.cx + (keys.ArrowRight?1:0) - (keys.ArrowLeft?1:0));
+  theta -= cxIn * 1.2 * dt;
+  pitch = Math.max(0.1, Math.min(1.3, pitch - clamp(input.cy + (keys.ArrowUp?1:0) - (keys.ArrowDown?1:0)) * 0.7 * dt));
+  const fx = -Math.sin(theta), fz = -Math.cos(theta), rx = -fz, rz = fx;
+
+  const mx = clamp(input.mx + (keys.KeyD?1:0) - (keys.KeyA?1:0));
+  const my = clamp(input.my + (keys.KeyW?1:0) - (keys.KeyS?1:0));
+  let wx = rx*mx + fx*my, wz = rz*mx + fz*my;
+  const m = Math.hypot(wx,wz); if (m>1){ wx/=m; wz/=m; }
+  const sp = SPEED*dt, wasGrounded = p.grounded;
+  if (canMove(p.x+wx*sp, p.z, wasGrounded)) p.x += wx*sp;
+  if (canMove(p.x, p.z+wz*sp, wasGrounded)) p.z += wz*sp;
+  if (m>0.1) hero.rotation.y = Math.atan2(wx,wz);
+  animateBody(heroRig, m, !p.grounded, dt);
+
+  const g = groundAt(p.x,p.z), gy = g===null ? -1e9 : g;
+  if (input.jump) { input.jump = false; if (p.grounded) { p.vy = JUMP; p.grounded = false; } }
+  p.vy -= G*dt; p.y += p.vy*dt;
+  if (p.vy<=0 && p.y<=gy+0.6) { p.y=gy; p.vy=0; p.grounded=true; } else p.grounded=false;
+  if ((!slabAt(p.x,p.z) && p.y < -0.5) || p.y < -12) respawn("fell");
+
+  for (let i=cpIndex+1;i<level.checkpoints.length;i++) {
+    const c = level.checkpoints[i];
+    if (Math.hypot(p.x-c.x,p.z-c.z) < 1.5 && Math.abs(p.y-c.y) < 1.5) cpIndex = i;
+  }
+
+  const hit = hazardHit();
+  if (hit) respawn(hit);
+
+  updateAttacker(dt);
+  updateBoomerang(dt);
+
+  for (const b of blades) b.grp.rotation.x = b.amp*Math.sin(TAU*t/b.period + b.phase);
+  for (const j of jets) {
+    const on = ((t + j.phase) % j.period) < j.on;
+    const gj = groundAt(8, j.z) ?? -4;
+    j.hole.position.set(j.wallX - j.side*0.05, gj+1.25, j.z);
+    j.flame.position.set(8, gj+1.25, j.z);
+    const untilOn = (j.period - ((t + j.phase) % j.period)) % j.period;
+    j.hole.material.color.setHex(!on && untilOn < 0.6 ? 0xff7a2a : 0x1a1210);
+    const k = on ? 1 : 0.02;
+    j.flame.scale.x += (k - j.flame.scale.x) * Math.min(1, dt*12);
+    j.flame.scale.y = j.flame.scale.z = 0.85 + Math.sin(t*30)*0.15;
+  }
+  ruby.rotation.y = t*0.9;
+  lights.forEach((l,i)=>{ l.intensity = 1.2 + Math.sin(t*10+i*1.7)*0.15 + Math.sin(t*23+i)*0.05; });
+  relicGem.rotation.y = t*1.2;
+  water.position.y = -0.25 + Math.sin(t*2)*0.03;
+
+  if (!won && Math.hypot(p.x-level.ruby.x, p.z-level.ruby.z) < 1.8) { won = true; overlay.style.display = 'flex'; }
+
+  hero.position.set(p.x,p.y,p.z);
+  const R = 10.5, cp = Math.cos(pitch), sn = Math.sin(pitch);
+  cam.position.set(p.x - fx*R*cp, p.y + 1.2 + R*sn, p.z - fz*R*cp);
+  cam.lookAt(p.x + fx*1.5, p.y + 1.2, p.z + fz*1.5);
+  updateOcclusion(dt);
+
+  if (noteT > 0) noteT -= dt;
+  const label = (noteT > 0 || won) ? note : roomName(p.x,p.z);
+  if (label !== shownLabel) { shownLabel = label; roomLabel.textContent = label; }
+
+  renderer.render(scene, cam);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script></body></html>

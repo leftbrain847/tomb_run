@@ -4405,6 +4405,10 @@ const GEMS = {
   keepOnDeath: false // gems since the last checkpoint are lost on death
 };
 const GEM_KINDS = Object.keys(GEMS.kinds);
+// kinds a player can find at random (rarity > 0). A rarity 0 kind (pearl) is placed by its biome only,
+// so the Full Collection badge does not wait for it; the journal lists it once the player owns one.
+const FINDABLE_GEM_KINDS = GEM_KINDS.filter(k => GEMS.kinds[k].rarity > 0);
+const journalGemKinds = sv => GEM_KINDS.filter(k => FINDABLE_GEM_KINDS.includes(k) || ((sv.gems || {})[k] || 0) > 0);
 // risk of a spot at room-local u: 2 inside a hazard zone, 1 within 1.5 units of one, else 0
 function gemRisk(lv, ri, u){
   let risk = 0;
@@ -4592,7 +4596,7 @@ const BADGES = [
   {id:'first_gem', name:'Shiny', desc:'Pick up any gem', test: r => r.gems > 0},
   {id:'first_diamond', name:'Hard Stone', desc:'Own a diamond', test: (r, s) => (s.gems.diamond || 0) > 0},
   {id:'first_ruby', name:'Red Heart', desc:'Own a ruby shard', test: (r, s) => (s.gems.ruby_shard || 0) > 0},
-  {id:'every_gem_kind', name:'Full Collection', desc:'Own every gem kind', test: (r, s) => GEM_KINDS.every(k => (s.gems[k] || 0) > 0)},
+  {id:'every_gem_kind', name:'Full Collection', desc:'Own every gem kind', test: (r, s) => FINDABLE_GEM_KINDS.every(k => (s.gems[k] || 0) > 0)},
   {id:'pebble_pocket', name:'Pebble Pocket', desc:'Own 10 gems', test: (r, s) => saveGemTotal(s) >= BADGE_CFG.collectorSmall},
   {id:'gem_hoard', name:'Gem Hoard', desc:'Own 100 gems', test: (r, s) => saveGemTotal(s) >= BADGE_CFG.collectorBig},
   {id:'greedy', name:'Greedy', desc:'Bank every gem of a level', test: r => r.won && r.allGems && r.gems > 0},
@@ -5078,7 +5082,7 @@ const TOMB = {COSMETICS, COSMETIC_DEFAULTS, cosmeticOwned, wornCosmetic, buyCosm
   RELICS, SLOTS, RELIC_UNLOCK, RELIC_CFG, RELIC_DEFAULTS, relicMods, slotCount, unlockedRelics, equippedRelics, gemWorth,
   DAILY, LEADERBOARD, dailySpec, dailyUpdate, dailyShare, prevDay, localYmd, dayOfYear, fmtClock, LIGHTING, PHYS, FAIR, RULES, OBSTACLES, HANDMADE, makeRng, generateLevel, buildTestLevel, routeOK, createSim, simStep, dieSim,
   assemble, genLayout, slabIndexAt, groundAtSim, canMoveSim, RW, worldRect,
-  BIOMES, biomeOf, biomeWeight, biomeDecor, DECOR, BIOME_DECOR};
+  BIOMES, biomeOf, biomeWeight, biomeDecor, DECOR, BIOME_DECOR, FINDABLE_GEM_KINDS, journalGemKinds};
 
 // ==== LEVEL GEN END ====
 const QS = new URLSearchParams(location.search);
@@ -6168,7 +6172,7 @@ function journalTab(name){
   if (name === 'gems'){
     const t = document.createElement('table');
     t.innerHTML = '<tr><th>Gem</th><th>Owned</th><th>Value</th></tr>';
-    for (const k of GEM_KINDS){
+    for (const k of journalGemKinds(sv)){
       const n = sv.gems[k] || 0, tr = document.createElement('tr');
       tr.innerHTML = n > 0 ? '<td></td><td></td><td></td>' : '<td class="unknown">?</td><td class="unknown">?</td><td class="unknown">?</td>';
       if (n > 0){ tr.children[0].textContent = k.replace('_', ' '); tr.children[1].textContent = String(n); tr.children[2].textContent = String(GEMS.kinds[k].value); }

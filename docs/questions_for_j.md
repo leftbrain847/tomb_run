@@ -99,3 +99,9 @@ PR #15 also carries one line in docs/depth_plan.md. CLAUDE.md wants referee chan
 - Blocked: nothing. Visual question: the ice temple still reads warm in the headless shot (build/shots/depth06_ice.png), because the warm hero torch and the first-visit overlay tint the pale floor. The palette and ambient tint are set in BIOMES (ice ambient 0xd8f0ff). Options: (a) keep as is; (b) cool the hero torch colour on ice (add torchColor to the palette); (c) a second look check with the overlay dismissed.
 - Default: (a) until you see it on a phone. Each biome's ambient and palette are one line in BIOMES to change.
 - Also: pearl is in GEMS.kinds at rarity 0, so it is never placed at random. Each biome's gem is config only; placing it needs a decision (one per level, or a set).
+
+## 12. Jungle biome weights the log at 1.5 (PR #29 review)
+- Item: 6, branch depth_06_biomes. BIOMES.jungle sets log to 1.5, so the swinging log, one of the two known-failing zone obstacles (question 6), appears more often in levels 11-20. Log hazards there go from 392 to 452 over 25 seeds (all jungle weights at 1 against as configured).
+- Also from the reviewer, unverified: decor may float over pits or sink into stairs. Not checked yet.
+- Options: (a) keep 1.5; (b) set the jungle log weight to 1 until the log rule is fixed.
+- Default: keep 1.5 for now. Option (b) only if J agrees.

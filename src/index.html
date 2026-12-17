@@ -7249,11 +7249,7 @@ function pillarHit(x,z,pad){
   return level.pillars.some(c => Math.hypot(x-c.x,z-c.z) < c.r+pad);
 }
 
-function segDist(px,py,ax,ay,bx,by){
-  const vx=bx-ax, vy=by-ay, wx=px-ax, wy=py-ay;
-  const h = clamp((wx*vx+wy*vy)/((vx*vx+vy*vy)||1), 0, 1);
-  return Math.hypot(wx-vx*h, wy-vy*h);
-}
+// segDist is declared once, in the generator block (a second declaration in this script would replace it)
 
 // the relics a run starts with: equipped in the save, owned, within the slot count
 function startMoves(){ try { const s = loadSave(); return unlockedMoves(starTotals(s), clearedLevel()); } catch (e) { return []; } }
@@ -7269,14 +7265,14 @@ function saveLostGems(){
   try {
     if (TRIAL_KIND || !SIM.bank.size) return;
     const s = loadSave(), key = LEVEL_NO + ':' + SEED, rec = s.levels[key] || {};
-    const prev = rec.bestGems || [];
-    for (const id of SIM.bank){
+    const prev = rec.bestGems || [], ids = gemsToCredit(RUN_MODE, SIM.bank, GEM_BY_ID);   // assist runs leave set gems out (depth 29)
+    for (const id of ids){
       const g = GEM_BY_ID[id];
       if (!g || prev.includes(id)) continue;
       s.gems[g.kind] = (s.gems[g.kind] || 0) + 1;
       s.wallet += gemWorth(g.kind, SIM.mods, SIM.payout);
     }
-    s.levels[key] = {...rec, bestGems: [...new Set([...prev, ...SIM.bank])]};
+    s.levels[key] = {...rec, bestGems: [...new Set([...prev, ...ids])]};
     writeSave(s);
   } catch (e) { /* a save problem must never stop the game loop */ }
 }

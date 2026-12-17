@@ -46,7 +46,7 @@ test('depth 13 whip straight: a wall corner on the body->landing path refuses th
   assert.equal(sim.swing, null, 'no swing starts: the straight floor path to the landing crosses the wall');
 });
 
-test('depth 13 whip straight: the same geometry with no wall is an open swing to the near landing', () => {
+test('depth 13 whip straight: the same geometry with no wall is an open swing to the far landing', () => {
   const lv = level([]);
   const sim = press(lv);
   assert.ok(sim.swing, 'the swing starts over open floor');

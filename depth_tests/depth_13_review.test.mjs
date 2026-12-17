@@ -53,7 +53,10 @@ test('depth 13 review: a slide bot survives a blade gate at the timing where a w
   assert.ok(pair, 'a slide press at some point survives the timing that kills a walker');
 });
 
-test('depth 13 review: a slide then a jump covers no more ground than a walking jump from the same spot (within 0.05)', () => {
+// J, 2026-12-17 (question 31, option a): speed tech stays, so a slide jump may go farther than a walking jump, but only by
+// the momentum carry (depth item 14): at most slideJumpCarry x (slide speedMult - 1) x SPEED per second of air time.
+// The intent is kept: no unbounded gain from a slide jump.
+test('depth 13 review: a slide then a jump gains at most the momentum carry over a walking jump from the same spot', () => {
   // a blade-free room so only the jump is tested; the room is flat
   const lv = T.buildTestLevel('blades', 6, 3);
   const R = lv.rooms[lv.hazards[0].room];
@@ -83,8 +86,10 @@ test('depth 13 review: a slide then a jump covers no more ground than a walking 
   const dB = Math.hypot(B.p.x - spot.x, B.p.z - spot.z);
 
   assert.ok(dB > 2.5, `a walking jump covers real distance: ${dB}`);
-  assert.ok(dA <= dB + 0.05, `slide-jump ${dA} vs walking jump ${dB}`);
-  assert.ok(Math.abs(dA - dB) <= 0.05, `slide-jump ${dA} matches walking jump ${dB}`);
+  const air = 2 * T.PHYS.JUMP / T.PHYS.G;   // time in the air of a jump from flat ground
+  const bound = T.MOMENTUM.slideJumpCarry * (T.MOVES.slide.speedMult - 1) * T.PHYS.SPEED * air;
+  assert.ok(dA > dB, `the carry adds ground: slide-jump ${dA} vs walking jump ${dB}`);
+  assert.ok(dA <= dB + bound + 0.05, `slide-jump ${dA} gains at most the carry over walking jump ${dB} (bound ${bound.toFixed(3)})`);
 });
 
 test('depth 13 review: Shift keydown ignores auto-repeat (e.repeat guard in source)', () => {

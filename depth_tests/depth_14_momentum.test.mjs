@@ -2,23 +2,35 @@
 // (MOMENTUM.slideJumpCarry), and that share fades at MOMENTUM.decay per second once landed.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { loadTomb } from '../tests/helpers/tomb.mjs';
+import { loadTomb, W, toLocal } from '../tests/helpers/tomb.mjs';
 
 const T = loadTomb();
 const DT = 0.05;
-const HAND = T.HANDMADE;
 
-// run a scripted jump on the hand-built level: settle, optional slide press, jump two steps later, then walk on.
-// dist is the ground covered in the window (the hand-built level has walls and pits in other directions)
+// J, 2026-12-17: the runs used to go +z on the hand-built level, where a wall capped the distance (the slide jump stopped
+// at z 1.88, the plain one at 1.95). They now run along an open, flat test room with its hazards removed, so nothing
+// stops either run inside the window (asserted below).
+const LV = T.buildTestLevel('boulder', 9, 3, {orient: 0, roomType: 'hall'});   // a 16-long flat hall
+const R = LV.rooms[LV.hazards[0].room];
+LV.hazards = [];
+
+// run a scripted jump: settle, optional slide press, jump two steps later, then walk on along the room.
+// dist is the ground covered in the window
 function jumpRun(moves, {slide = true, steps = 24} = {}){
-  const sim = T.createSim(HAND, {moves});
-  T.simStep(HAND, sim, {mx: 0, mz: 0}, DT);   // settle on the ground
+  const sim = T.createSim(LV, {moves});
+  const start = W(R, 0.6, 0);
+  Object.assign(sim.p, {x: start.x, y: R.base, z: start.z, vy: 0, grounded: true});
+  T.simStep(LV, sim, {mx: 0, mz: 0}, DT);   // settle on the ground
   const x0 = sim.p.x, z0 = sim.p.z, trail = [];
   for (let i = 0; i < steps; i++){
-    const inp = {mx: 0, mz: 1, slide: slide && i === 0, jump: i === 2};   // +z lands clear of walls and pits for 1.2 s
-    T.simStep(HAND, sim, inp, DT);
+    const before = {x: sim.p.x, z: sim.p.z};
+    const inp = {mx: R.dir.x, mz: R.dir.z, slide: slide && i === 0, jump: i === 2};
+    T.simStep(LV, sim, inp, DT);
+    const moved = Math.hypot(sim.p.x - before.x, sim.p.z - before.z);
+    assert.ok(moved > 0.9 * T.PHYS.SPEED * DT, `step ${i}: the run is never stopped (moved ${moved.toFixed(3)})`);
     trail.push({carry: sim.carry, grounded: sim.p.grounded});
   }
+  assert.ok(toLocal(R, sim.p.x, sim.p.z).u < R.l - 0.5, 'the run ends inside the room');
   return {sim, dist: Math.hypot(sim.p.x - x0, sim.p.z - z0), trail};
 }
 

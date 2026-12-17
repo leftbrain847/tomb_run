@@ -47,8 +47,9 @@ The existing **stones** (stepping-stone pit) and **blades** (pendulum gate) keep
 - **Tests:** jumping over works at any phase, and walking works for ≥ 20% of start phases.
 
 ### Swinging log (timed, can't be jumped)
-- **Build:** a log 0.45 in radius spans the full width and swings along u on the blade pendulum. Its bottom passes at `ground + 0.4`, so a jump can't clear it. Use one or two per zone, at least 2.5 u apart, with ≥ 1.2 u of unswept floor between them to stand on.
-- **Cycle:** period `P = max(2.0, 3.4 − 0.1N)`, amp ≤ 1.1 rad.
+- **Build:** a log 0.45 in radius spans the full width and swings along u on a pendulum arm 2.1 long. At the bottom of the swing its underside passes at `ground + 0.6`, so a jump can't clear it. At the top of each swing it rises over the head (centre at least `BODY_H + 0.75` above the ground); that is the moment to pass under it. The swept footprint (arm × sin(amp) + radius each side of the pivot) stays inside the zone's edges. Use one or two per zone, at least 2.5 u apart, with ≥ 1.2 u of unswept floor between them to stand on.
+- **Cycle:** period `P = max(2.0, 3.4 − 0.1N)`, amp 1.35 rad.
+- **Changed 2026-12-17 (J's OK, questions 6):** was a 2.2 arm, `ground + 0.4` and amp ≤ 1.1 (0.5 + 0.02N, capped at 0.8 in code). The log never rose above body height, so no timing could pass it.
 - **Hit:** the body segment touching the log gives `log`.
 - **Tests:** a safe window ≥ SAFE_WINDOW at each log's centre line; the standing gap between logs is never swept.
 
@@ -90,7 +91,8 @@ The existing **stones** (stepping-stone pit) and **blades** (pendulum gate) keep
 
 ### Rolling boulder (halls only)
 - **Build:** the boulder's diameter is the hall width minus 0.2, so it can't be jumped or sidestepped. It rolls from the far end toward the entry and drains into a slot 1 u before the entry, then a new one comes every P seconds.
-- **Alcoves:** side niches 1.0 deep by 1.4 wide are added to the room bounds and cut into the walls, spaced d apart along the hall. The spacing must satisfy `d/SPEED + 0.4 ≤ (vb·P − d)/vb`, so the player can always run from one alcove to the next between boulders. Speed `vb = min(5, 3 + 0.1N)`.
+- **Alcoves:** side niches 1.0 deep by 1.4 wide are added to the room bounds and cut into the walls, spaced d apart along the hall, on **alternate sides**, so the run from one alcove to the next crosses the hall diagonally (length `leg = hypot(d, w + 1)`). The period fits that run with the boulder's whole hit band: `P = leg/SPEED + (d + 2·(radius + BODY_R))/vb + 0.45`. This always satisfies `d/SPEED + 0.4 ≤ (vb·P − d)/vb`, so the player can always run from one alcove to the next between boulders. Speed `vb = min(5, 3 + 0.1N)`.
+- **Changed 2026-12-17 (J's OK, questions 7):** all alcoves were on one side and the period was `d·(1/SPEED + 1/vb) + 0.45`. The run between same-side alcoves left the hall (it ran behind the wall), and the period treated the boulder as a point although its hit band is about 2·radius wide.
 - **Tests:** alcoves don't overlap other rooms; the alcove-to-alcove run works from every alcove; the entry and checkpoint are never hit.
 
 ## 3. Tests that run without J

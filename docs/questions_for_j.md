@@ -36,3 +36,12 @@ The wall's hit now reaches the body (the wall band grows by the body radius on e
 
 ## 5b. Rare = risky: status after the fix (Haiku, 2026-12-17)
 Rare gems are never downgraded to topaz now. A rare gem with no risky spot is skipped (200 candidates tried first). Measured over levels 2,6,12,20,33,40 x seeds 1-10 (1533 gems): topaz 51.9% (design 45%), sapphire 17.4% (17), emerald 22.0% (28), diamond 6.8% (8), ruby_shard 1.8% (2). Cause: few standable spots inside a hazard zone, so rare gems skip more often than they place. The test allows 8 points of deviation per tier. Options: (a) accept this mix, (b) add risky spots (more hazard-zone floor per room), (c) tighten the tolerance once (b) is done. Which?
+
+## 9. Browser check frame threshold (PR #15) — not blocking the depth plan
+The counter now counts only frames that were actually drawn (fix pushed to PR #15, re-review PASS WITH NITS, fixed). Runs still swing: one run 15/17 (blades 26, level_1 23), the next 16/17 (spikes 23); the same target ranges 23–52 frames. Threshold 30 is unchanged. Options: (a) give Chrome a longer virtual-time budget (still a check change: own high-risk PR, needs your OK), (b) lower the threshold (same rules), (c) leave the check red. Default: (c) until you pick.
+
+## 10. Split the depth_plan line out of PR #15? — not blocking
+PR #15 also carries one line in docs/depth_plan.md. CLAUDE.md wants referee changes in their own PR. Default: leave it; split if you say so.
+
+## 11. Publish the living page — not blocking
+`structure: the living page is built from the current source` fails on every depth branch because live/tomb_run.html is stale. Fixing it means running the --live --public publish step, which makes the page public. Default: hold until you say publish.

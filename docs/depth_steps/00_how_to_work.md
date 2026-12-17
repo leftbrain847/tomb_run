@@ -2,6 +2,16 @@
 
 # How to work on any depth item (read this before every item)
 
+## NEVER STOP RULES (these come first and override everything below)
+1. **Never end a turn with a question to J.** Any decision J must make goes into `docs/questions_for_j.md` (one entry per question: item, what is blocked, the options, your default). Then move on to the next item that is not blocked.
+2. **The only reasons to stop:** every item in the Suggested PR order has been attempted (done, or logged as blocked), or a hard rule below says stop (for example a locked file would need editing). In that case write the reason in the Log and in the questions file.
+3. **Stacked branches.** Nothing waits on a merge. Each item branches off the **previous item's branch** (item 26 is off `obstacles_v1`, item 1 off `depth_26_lighting`, and so on). Name the base in the PR body ("stacked on #N").
+4. **Concurrency.** After opening a PR, start the next item at once. Handle review findings and CI results when they arrive, between steps of the next item.
+5. **Per-item cap.** After 3 failed attempts, or about 90 minutes on one item, log it, add it to the questions file, commit what is safe on its branch, and move on.
+6. **Resume, don't redo.** On every wake-up message: run `git branch --show-current`, `git status --short`, and read the last 5 Log lines in `docs/depth_plan.md`. Continue from there.
+7. **Wake-ups.** Hourly messages arrive saying "Continue the depth plan". Treat each one as "keep going". If you are mid-step, finish the step, commit, and carry on.
+
+
 These are the rules for every item in `docs/depth_steps/*.md`. Each item file tells you **what** to build. This file tells you **how** to build it safely. Follow it exactly.
 
 ## 0. Map of the code (src/index.html)

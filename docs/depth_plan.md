@@ -4,7 +4,7 @@ Goal: a deep game people come back to many times. The items are ordered by value
 Size: S = under a day, M = 1–3 days, L = more than 3 days. Value: ★ to ★★★.
 
 ## Handoff for the next builder (Haiku): start here
-1. Read `docs/depth_steps/00_how_to_work.md`. It has the code map, the locked files, and the loop for every item.
+1. Read `docs/depth_steps/00_how_to_work.md`, **NEVER STOP RULES first**. It has the code map, the locked files, and the loop for every item.
 2. Do `docs/depth_steps/01_phase0_finish_obstacles.md` first. Nothing else starts until Phase 0's PR is open.
 3. Then take items in the **Suggested PR order** at the bottom. Each item's numbered steps are in:
    - `02_phase1_core_loop.md`: items 26, 1, 8, 27, 24, 25, 9
@@ -84,5 +84,9 @@ Phase 0 → 26 → 1 → 8 → 27 → 24 → 25 → 9 → 3 → 2 → 4 → 30 �
 
 ## Log
 (one line per loop: item, what shipped, tests added, what failed)
+- 2026-12-17 09:15 (Opus) Phase 0 PR #11 is open (draft). Added the never-stop rules and docs/questions_for_j.md. Next: item 26 on branch depth_26_lighting (stacked on obstacles_v1). Hourly wake-ups are scheduled 09:30–23:30.
+- 2026-12-17 09:19: item 26 (lighting band and hero torch) done on depth_26_lighting. Depth tests live in depth_tests/ (outside the locked tests/ folder). Torch intensity lowered to 0.9 after level 12/20 screenshots looked washed out. Zone tests still red (log, sliding_wall, boulder), as in PR #11.
+- 2026-12-17 09:23: review FAIL fixed. Fog now uses fogFar per band, shrinking with depth (was FogExp2 that thinned at level 6). Torch mapping moved to LIGHTING.torchFor and tested. Depth tests 6/6; full suite 40 pass, 3 known zone fails.
+- 2026-12-17 09:25: second review PASS WITH NITS. Removed the redundant default fog line; added render-wiring tests (fog from band, torchFor per frame, frame loop scheduled). Depth tests 9/9; full suite 43 pass, 3 known zone fails.
 - 2026-12-17 11:33 (Opus): J answered all five questions. Wrote docs/depth_steps/06_next_up.md (A tune obstacles, B browser check, C rare = risky, D item 27 on). Haiku builds from there.
 - 2026-12-17 11:37 (Haiku): step A. Sliding wall FIXED (hit band grows by body radius; zone test passes). Log and boulder NOT passable as the rules are written: three attempts each, analysis in docs/questions_for_j.md items 6 and 7; both need J to change the rule. obstacles_v1: 35 pass, 2 fail (log, boulder).

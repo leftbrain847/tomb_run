@@ -33,3 +33,6 @@ The hit covers a band about 8.4 units wide along the hall (the boulder must span
 
 ## 8. Sliding wall: fixed (tuning only)
 The wall's hit now reaches the body (the wall band grows by the body radius on each side). Test passes. No rule change.
+
+## 5b. Rare = risky: status after the fix (Haiku, 2026-12-17)
+Rare gems are never downgraded to topaz now. A rare gem with no risky spot is skipped (200 candidates tried first). Measured over levels 2,6,12,20,33,40 x seeds 1-10 (1533 gems): topaz 51.9% (design 45%), sapphire 17.4% (17), emerald 22.0% (28), diamond 6.8% (8), ruby_shard 1.8% (2). Cause: few standable spots inside a hazard zone, so rare gems skip more often than they place. The test allows 8 points of deviation per tier. Options: (a) accept this mix, (b) add risky spots (more hazard-zone floor per room), (c) tighten the tolerance once (b) is done. Which?

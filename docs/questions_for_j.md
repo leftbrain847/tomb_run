@@ -6,3 +6,28 @@ These decisions need J. The builder logs them here and keeps working on other it
 2. **tests/level_generator.test.mjs was deleted in the referee commit** (main still has it). Restoring it needs it added to `tests/referee.lock.json` in J's own PR, and its anchors updated to the new page layout. Or confirm the deletion. Default: leave it deleted.
 3. **Character models in live/ (src/amos, src/walter, src/motions):** confirm the license and that you may publish them. Default: no change.
 4. **browser_check hangs** when Chrome is launched from Node (zero frames; the same command from a shell works). Fixing it needs an edit to the locked `scripts/browser_check.mjs`. Default: shell screenshots as evidence, and the check stays unticked.
+
+## Answers from J, 2026-12-17 11:30 ET (answered, mapped to the entries above)
+
+ANSWERED 2026-12-17 (entry 3, models): Yes. src/amos, src/walter and src/motions were built from CC0 materials and all can go public.
+
+ANSWERED 2026-12-17 (entry 1, obstacles): The zone tests are right. The obstacles must be fixed by tuning, not by changing tests. Work on log, boulder and sliding_wall is in progress on obstacles_v1 (depth_steps/01, Step 1 of the 2026-12-17 run).
+
+ANSWERED 2026-12-17 (entry 2, level_generator.test.mjs): Pending a check, answered after the check below. Do not restore the file.
+- Check (2026-12-17, by the builder): tests/obstacles_levels.test.mjs, test T7, already covers the old test's rules for N 2 to 40 x seeds 1 to 25 (more than the old N 2 to 30 x 10 random seeds). It asserts routeOK (a walkable route to the ruby, and routeOK only returns true when a slab holds the ruby, so the ruby is on the floor), every room has an opening using the same opensInto rule as the old test, and the ruby is outside every hazard. Differences: T7 checks every room (the old test skipped room 0, which is the start plaza), and it measures room footprints rather than lv.bounds. Nothing from the old file is missing, so the file stays deleted.
+- Answer to J's question: T7 already covers "every generated level opens every room and reaches the ruby". No restore needed.
+
+ANSWERED 2026-12-17 (entry 4, browser_check): OK to fix. Own PR on branch browser_check_fix, high risk, with an independent review. The lock hash for scripts/browser_check.mjs is updated in the same PR, and the PR body says so.
+
+ANSWERED 2026-12-17 (entry 5, gem rarity): Rare = risky. Rare gem tiers must always sit in risky spots. Fix: rare tiers get first pick of risk-2 spots (or a wider candidate search), not a downgrade to topaz.
+
+J, 2026-12-17 11:32 ET: entry 2 confirmed: leave tests/level_generator.test.mjs deleted. Entry 1 confirmed: tuning, not test revision.
+
+## 6. Swinging log cannot be passed as the rule is written (zone test: log, N=4 seed 41)
+What the rule says: the log swings along u on the blade pendulum, and a careful player can always cross it. What the geometry does: the log's swing covers the whole zone, and its centre sits at body height. A player walking through the zone must pass the log's position at some moment; at that moment their body and the log overlap (the hit is 0.75 units in u). No timing gets around that, and a jump can't clear it (the body's lowest point rises to 1.45 at the apex, still under the log's 1.6). Tried: slower and narrower swing (period max(2.6, 4.0-0.1N), amp min(0.6, 0.35+0.01N)): still no crossing from any of 8 start times. Result: the rule is unsatisfiable as written. Options for you: (a) the log swings across the width (v) instead of along u, so a player can time a gap; (b) the log hangs high enough to pass over the head, so you walk under it and it only bites on a jump; (c) drop the log from the registry. This needs a rule change in docs/obstacle_rules.md, which Haiku cannot make.
+
+## 7. Rolling boulder cannot be crossed as built (zone test: boulder, N=9 seed 91)
+The hit covers a band about 8.4 units wide along the hall (the boulder must span the hall, and the test requires that). The alcoves are the only safe places, and even a straight run from the start to the exit with no stops fails from every start time. Tried: (1) period plus the band's passing time: still failed; (2) diagnosis: no leg from the start to the first alcove can be completed; (3) 2.2-unit alcove spacing: still failed. Result: the spacing rule assumes a point boulder, not the 8.4-wide band the hit uses. Options for you: (a) make the boulder hit only where its circle is at body height (a real round hit), (b) allow the alcove run to start from the hall walls, (c) accept a longer period with fewer, wider alcoves and a different rule. This needs a rule change, which Haiku cannot make.
+
+## 8. Sliding wall: fixed (tuning only)
+The wall's hit now reaches the body (the wall band grows by the body radius on each side). Test passes. No rule change.

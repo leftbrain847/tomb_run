@@ -86,3 +86,4 @@ Phase 0 → 26 → 1 → 8 → 27 → 24 → 25 → 9 → 3 → 2 → 4 → 30 �
 (one line per loop: item, what shipped, tests added, what failed)
 - 2026-12-17 09:15 (Opus) Phase 0 PR #11 is open (draft). Added the never-stop rules and docs/questions_for_j.md. Next: item 26 on branch depth_26_lighting (stacked on obstacles_v1). Hourly wake-ups are scheduled 09:30–23:30.
 - 2026-12-17 09:19: item 26 (lighting band and hero torch) done on depth_26_lighting. Depth tests live in depth_tests/ (outside the locked tests/ folder). Torch intensity lowered to 0.9 after level 12/20 screenshots looked washed out. Zone tests still red (log, sliding_wall, boulder), as in PR #11.
+- 2026-12-17 09:23: review FAIL fixed. Fog now uses fogFar per band, shrinking with depth (was FogExp2 that thinned at level 6). Torch mapping moved to LIGHTING.torchFor and tested. Depth tests 6/6; full suite 40 pass, 3 known zone fails.

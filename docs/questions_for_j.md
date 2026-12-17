@@ -229,3 +229,20 @@ With spring boots, the first press in the air beside a wall is now spent as the 
 - Also from the reviewer, unverified: decor may float over pits or sink into stairs. Not checked yet.
 - Options: (a) keep 1.5; (b) set the jungle log weight to 1 until the log rule is fixed.
 - Default: keep 1.5 for now. Option (b) only if J agrees.
+
+## Consolidation, 2026-12-17 (Opus): answered by J, and new entries
+ANSWERED 2026-12-17 (J): no new feature items until UAT. Q6/Q7: log and boulder rule parameters changed (PR #62). Q10: escape stays OFF; after UAT it is its own item (win = take the ruby, then return to the start; only 3 of 28 no-log levels pass the fairness bot). Q24: diagnose, then scarab option (a) (PR #63). Q28: fix (PR #64). Q25: no boss tuning until J plays (the boss arena keeps the old boulder layout). Q27, Q30: defaults accepted. Q15: Lore tab on, depth 24 test to five tabs. RUN_MODE: fix confirmed and tested (PR #60). Every other logged default accepted, including "RUN" as the challenge name.
+
+### 31. Slide jump: two tests contradict (open, J)
+- depth 13 review "a slide then a jump covers no more ground than a walking jump" vs depth 14 momentum "a slide jump covers more distance than a plain jump". Both red; neither edited. The momentum test is also capped by a wall on the hand-built level (review of #54). Options: (a) keep speed tech, change the depth 13 review test; (b) drop the carry, change the depth 14 test.
+
+### 32. Scarab tests teleport a falling hero (open, J)
+- depth_19_attackers "one touch never kills" and "three touches inside the window kill" place the hero on a floor 4 units below spawn, so it is airborne; under option (a) it can't be bitten. One-line fix in the test setup (set y to that floor); not edited.
+
+### 33. Found by reviews, not fixed (defaults: leave until after UAT)
+- Assist runs still set: the ghost (and so the rival pace and challenge share-back), the endless best depth and the weekly best score. Default: leave; say if assist should be gated there too.
+- Ghost records carry no sim version; ghosts saved before today's sim changes may replay out of sync. Default: leave (no public players yet).
+- Boulder alcoves can overlap the next room in generated levels (75 before #62, 46 after), and the wall cut over alcove openings never cuts (the render draws a wall across each opening; the whip wall check sees it). Default: leave; needs its own item.
+- depth_28_photo's edited pin (#41) no longer proves simStep sits inside the photo guard. Default: leave; strengthening a test needs your OK.
+- The log's departure window at N=40 is 0.24 s; a guess that it is tight on a phone. UAT will tell.
+- Landing in a scarab swarm kills on one frame (every touching scarab counts at landing).

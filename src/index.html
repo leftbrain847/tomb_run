@@ -44,7 +44,7 @@ canvas{display:block}
 <button id="introOk" type="button">Got it</button>
 </div></div>
 
-<div id="levels" style="position:fixed;inset:0;background:#120e0b;color:#e8d9bf;z-index:10;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;font-family:system-ui,sans-serif;text-align:center"><div style="font-size:24px">Next level</div><div id="lvlinfo" style="font-size:14px;opacity:.85;max-width:320px;min-height:60px"></div><button id="lvlplay" type="button" class="lvlbtn">Play</button><button id="lvlreplay" type="button" class="lvlbtn" style="display:none">Replay</button><button id="lvldaily" type="button" class="lvlbtn">Daily tomb</button><button id="lvlrelics" type="button" class="lvlbtn">Relics</button><button id="lvljournal" type="button" class="lvlbtn">Journal</button></div>
+<div id="levels" style="position:fixed;inset:0;background:#120e0b;color:#e8d9bf;z-index:10;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;font-family:system-ui,sans-serif;text-align:center"><div style="font-size:24px">Next level</div><div id="lvlinfo" style="font-size:14px;opacity:.85;max-width:320px;min-height:60px"></div><button id="lvlplay" type="button" class="lvlbtn">Play</button><button id="lvlreplay" type="button" class="lvlbtn" style="display:none">Replay</button><button id="lvldaily" type="button" class="lvlbtn">Daily tomb</button><button id="lvlrelics" type="button" class="lvlbtn">Relics</button><button id="lvltrials" type="button" class="lvlbtn">Trials</button><div id="trialbox" style="display:none;flex-direction:column;gap:6px;max-height:50vh;overflow:auto;width:min(92vw,360px)"></div><button id="lvljournal" type="button" class="lvlbtn">Journal</button></div>
 <div id="over" style="display:none;position:fixed;inset:0;background:rgba(18,14,11,.85);color:#e8d9bf;flex-direction:column;align-items:center;justify-content:center;gap:16px;z-index:5"><div style="font-size:24px">Game over</div><div style="font-size:14px;opacity:.7">You reached the ruby</div><button id="restart" style="padding:12px 28px;border-radius:24px;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.12);color:#e8d9bf;font-size:16px">Restart</button><div id="lvlbtns" style="display:none;gap:10px;flex-wrap:wrap;justify-content:center"><button id="nextlvl" type="button" class="lvlbtn">Next level</button><button id="replay" type="button" class="lvlbtn">Replay</button><button id="levelsback" type="button" class="lvlbtn">Level select</button></div></div><style>.lvlbtn{padding:10px 18px;border-radius:24px;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.12);color:#e8d9bf;font-size:15px}</style>
 <div id="camstick" class="stick"><div class="knob"></div></div>
 <div id="movestick" class="stick"><div class="knob"></div></div>
@@ -4855,7 +4855,40 @@ function simStep(lv, sim, input, dt){
   if (!sim.won && Math.hypot(p.x - lv.ruby.x, p.z - lv.ruby.z) < 1.8){ sim.won = true; bankGems(sim); }
 }
 
-const TOMB = {GEMS, placeGems, CURSES, CURSE_RULES, placeCurses, applyCurse, bankGems, SETS, SET_CFG, creditSet, setDots, STARS, starsFor, BADGES, BADGE_CFG, runStats, newBadges,
+// ---- trial rooms (depth item 30): master one obstacle to earn its relic. A trial is that obstacle's test room at its
+// minLevel + levelOffset. One crossing is one page load: it counts as clean when the hero took no death and reached the
+// far end within need.time seconds. The trial passes after need.crossings clean crossings in a row.
+const TRIAL_CFG = {levelOffset: 4, seed: 1, unlockAhead: 1};
+const TRIALS = {
+  stones:      {need:{crossings:3, time:9},  reward:'stonesight'},
+  blades:      {need:{crossings:3, time:9},  reward:'ward'},
+  lava:        {need:{crossings:3, time:10}, reward:'feather'},
+  spikes:      {need:{crossings:3, time:10}, reward:'spring_boots'},
+  log:         {need:{crossings:3, time:12}, reward:'sprint'},
+  bridge:      {need:{crossings:3, time:12}, reward:'stonesight'},
+  timed_stones:{need:{crossings:3, time:12}, reward:'hourglass'},
+  arrows:      {need:{crossings:3, time:10}, reward:'magnet'},
+  jets:        {need:{crossings:3, time:10}, reward:'lantern'},
+  blocks:      {need:{crossings:3, time:12}, reward:'sprint'},
+  sliding_wall:{need:{crossings:3, time:12}, reward:'ward'},
+  boulder:     {need:{crossings:3, time:14}, reward:'magnet'}
+};
+// the test room a trial plays (the same builder the obstacle tests use)
+function trialLevel(kind){
+  const o = OBSTACLES[kind];
+  return buildTestLevel(kind, o.minLevel + TRIAL_CFG.levelOffset, TRIAL_CFG.seed, {orient: 0, roomType: o.roomTypes[0]});
+}
+// the streak after one crossing: a clean crossing adds one, anything else resets it to 0
+function trialAfter(kind, streak, crossing){
+  const need = TRIALS[kind].need;
+  return crossing.deaths === 0 && crossing.time <= need.time ? streak + 1 : 0;
+}
+// a trial shows once the next level to play reaches the obstacle's minLevel
+function trialUnlocked(kind, cleared){
+  return cleared + TRIAL_CFG.unlockAhead >= OBSTACLES[kind].minLevel;
+}
+
+const TOMB = {TRIAL_CFG, TRIALS, trialLevel, trialAfter, trialUnlocked, GEMS, placeGems, CURSES, CURSE_RULES, placeCurses, applyCurse, bankGems, SETS, SET_CFG, creditSet, setDots, STARS, starsFor, BADGES, BADGE_CFG, runStats, newBadges,
   RELICS, SLOTS, RELIC_UNLOCK, RELIC_CFG, RELIC_DEFAULTS, relicMods, slotCount, unlockedRelics, equippedRelics, gemWorth,
   DAILY, LEADERBOARD, dailySpec, dailyUpdate, dailyShare, prevDay, localYmd, dayOfYear, fmtClock, LIGHTING, PHYS, FAIR, RULES, OBSTACLES, HANDMADE, makeRng, generateLevel, buildTestLevel, routeOK, createSim, simStep, dieSim,
   assemble, genLayout, slabIndexAt, groundAtSim, canMoveSim, RW, worldRect};
@@ -4867,7 +4900,8 @@ const DAILY_RUN = QS.get('daily') === '1';
 const SEED = QS.has('seed') ? (parseInt(QS.get('seed'), 10) >>> 0) : (Math.floor(Math.random()*2147483647) >>> 0);
 const TEST_KIND = QS.get('test');
 const TEST_LV = TEST_KIND ? buildTestLevel(TEST_KIND, LEVEL_NO, SEED, {orient: parseInt(QS.get('orient') || '0', 10) || 0}) : null;
-const level = TEST_LV || (LEVEL_NO > 1 ? generateLevel(LEVEL_NO, SEED) : HANDMADE);
+const TRIAL_KIND = TRIALS[QS.get('trial')] ? QS.get('trial') : null;
+const level = TEST_LV || (TRIAL_KIND ? trialLevel(TRIAL_KIND) : (LEVEL_NO > 1 ? generateLevel(LEVEL_NO, SEED) : HANDMADE));
 const PROGRESS_KEY = 'tomb_run_cleared';
 function clearedLevel(){ try { return parseInt(localStorage.getItem(PROGRESS_KEY), 10) || 0; } catch (e) { return 0; } }
 
@@ -5503,6 +5537,7 @@ function recordDeath(kind){
 }
 function saveWinGems(){
   try {
+    if (TRIAL_KIND) return;   // a trial crossing pays nothing and has no level stars
     const s = loadSave(), key = LEVEL_NO + ':' + SEED;
     const prev = (s.levels[key] && s.levels[key].bestGems) || [];
     // credit only gems this seed has not already paid out (a replay of the same seed must not pay twice)
@@ -5532,6 +5567,7 @@ function starTotals(s){
   return Object.values(best).reduce((a, b) => a + b, 0);
 }
 function renderStars(){
+  if (TRIAL_KIND) return;
   const s = loadSave(), mine = (s.levels[LEVEL_NO + ':' + SEED] && s.levels[LEVEL_NO + ':' + SEED].stars) || {};
   const labels = {finish: 'Cleared', allGems: 'All gems', noDeath: 'No deaths', par: 'Par time'};
   let row = document.getElementById('stars');
@@ -5603,17 +5639,44 @@ function showDaily(d){
   });
   box.appendChild(info); box.appendChild(share); box.appendChild(copy);
 }
+// the save record of this trial's streak and best clean time, and the relic on a pass
+function recordTrialCrossing(){
+  try {
+    const s = loadSave();
+    s.trials = s.trials || {};
+    const rec = s.trials[TRIAL_KIND] || {streak: 0, best: null, passed: false};
+    const crossing = {deaths: SIM.deaths, time: SIM.t};
+    rec.streak = trialAfter(TRIAL_KIND, rec.streak, crossing);
+    if (crossing.deaths === 0 && (rec.best === null || SIM.t < rec.best)) rec.best = Math.round(SIM.t * 10) / 10;
+    if (rec.streak >= TRIALS[TRIAL_KIND].need.crossings && !rec.passed){
+      rec.passed = true;
+      const reward = TRIALS[TRIAL_KIND].reward;
+      if (!s.relics.owned.includes(reward)) { s.relics.owned.push(reward); showToast('Relic unlocked: ' + RELICS[reward].name); }
+    }
+    s.trials[TRIAL_KIND] = rec;
+    writeSave(s);
+    TRIAL_RESULT = {streak: rec.streak, need: TRIALS[TRIAL_KIND].need, passed: rec.passed, clean: crossing.deaths === 0 && crossing.time <= TRIALS[TRIAL_KIND].need.time};
+  } catch (e) { TRIAL_RESULT = null; }
+}
+let TRIAL_RESULT = null;
+function trialText(){
+  if (!TRIAL_RESULT) return 'Trial result could not be saved.';
+  const r = TRIAL_RESULT, n = r.need.crossings;
+  if (r.passed) return 'Trial passed: ' + n + ' clean crossings in a row. Relic: ' + RELICS[TRIALS[TRIAL_KIND].reward].name + '.';
+  return (r.clean ? 'Clean crossing' : 'Not clean (a death, or over ' + r.need.time + ' s)') + '. Streak ' + r.streak + ' of ' + n + '. Replay for the next crossing.';
+}
 function onWin(){
   SOUNDS.win.forEach((f, i) => setTimeout(() => tone({freq: f, type: 'triangle', dur: 0.25, gain: 0.2}), i * 140));
+  if (TRIAL_KIND) recordTrialCrossing();
   saveWinGems();
   renderStars();
   checkBadges();
   if (!DAILY_RUN) { try { localStorage.setItem(PROGRESS_KEY, String(Math.max(clearedLevel(), LEVEL_NO))); } catch (e) {} }
-  overlay.children[0].textContent = 'Level ' + LEVEL_NO + ' cleared';
-  overlay.children[1].textContent = 'Next is level ' + (LEVEL_NO+1) + '. Replay rolls a new layout.';
+  overlay.children[0].textContent = TRIAL_KIND ? 'Trial: ' + OBSTACLES[TRIAL_KIND].name : 'Level ' + LEVEL_NO + ' cleared';
+  overlay.children[1].textContent = TRIAL_KIND ? trialText() : 'Next is level ' + (LEVEL_NO+1) + '. Replay rolls a new layout.';
   document.getElementById('restart').style.display = 'none';
   document.getElementById('lvlbtns').style.display = 'flex';
-  document.getElementById('nextlvl').style.display = '';
+  document.getElementById('nextlvl').style.display = TRIAL_KIND ? 'none' : '';
   if (DAILY_RUN){
     const d = saveDaily();
     document.getElementById('nextlvl').style.display = 'none';
@@ -5848,6 +5911,25 @@ function openRelics(){
   r.style.display = 'block';
 }
 document.getElementById('lvlrelics').addEventListener('click', e => { e.stopPropagation(); openRelics(); });
+// the trials list: each obstacle shows its lock, streak and best clean time; an unlocked one starts its trial
+document.getElementById('lvltrials').addEventListener('click', e => {
+  e.stopPropagation();
+  const box = document.getElementById('trialbox'), sv = loadSave(), cleared = clearedLevel();
+  box.textContent = '';
+  box.style.display = box.style.display === 'flex' ? 'none' : 'flex';
+  if (box.style.display !== 'flex') return;
+  for (const kind of Object.keys(TRIALS)){
+    const rec = (sv.trials && sv.trials[kind]) || {}, b = document.createElement('button');
+    b.type = 'button'; b.className = 'lvlbtn';
+    const name = OBSTACLES[kind].name;
+    if (!trialUnlocked(kind, cleared)){ b.textContent = name + ': locked (reach level ' + (OBSTACLES[kind].minLevel - TRIAL_CFG.unlockAhead) + ')'; b.disabled = true; }
+    else {
+      b.textContent = name + ': ' + (rec.passed ? 'passed' : (rec.streak || 0) + ' of ' + TRIALS[kind].need.crossings + ' clean') + (rec.best !== null && rec.best !== undefined ? ', best ' + rec.best + ' s' : '');
+      b.addEventListener('click', ev => { ev.stopPropagation(); location.search = '?trial=' + kind; });
+    }
+    box.appendChild(b);
+  }
+});
 
 // ---- gems: one mesh per gem, hidden once picked up; a sparkle burst and "+value" on pickup; run total top-right
 const GEM_BY_ID = Object.fromEntries((level.gems || []).map(g => [g.id, g]));

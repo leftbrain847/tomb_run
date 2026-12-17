@@ -3732,7 +3732,8 @@ const RULES = {
   obstacleCap: N => Math.min(3, 1 + Math.floor((N-1)/3)),
   attackerSpeed: N => Math.min(4.5, 2.6 + 0.2*N),
   attackerSpan: N => Math.min(9, 4 + 0.5*N),
-  hop: {maxGap: 1.6, maxRise: 1.0}
+  hop: {maxGap: 1.6, maxRise: 1.0},
+  puzzleChance: N => (N >= 9 ? Math.min(0.5, 0.2 + 0.01*N) : 0)   // chance of a puzzle room in a level (depth item 17, PR c)
 };
 // Hand-built level 1. Blades and jets are hazards; slabs and walls are as before.
 const HANDMADE = {
@@ -4548,6 +4549,7 @@ function placeGems(lv, N, seed){
   const standable = (x, z) => inBoundsSim(lv, x, z) && !pillarHitSim(lv, x, z, 0.3) && groundAtSim(lv, sim, x, z) !== null;
   // search up to 20 spots in room ri for one at risk >= need
   const findSpot = (ri, R, need, tries) => {
+    if (lv.puzzle && ri === lv.puzzle.room) return null;   // the puzzle room's floor is for blocks and plates
     for (let c = 0; c < tries; c++){
       const u = 0.8 + grng() * Math.max(0, R.l - 1.6), v = (grng() - 0.5) * Math.max(0, R.w - 1.2);
       const w = RW(R, u, v);
@@ -4803,12 +4805,14 @@ function routeOK(lv){
 // Any level number generates from any seed. A layout that fails the route check is rerolled.
 function generateLevel(N, seed, opts = {}){
   const {gems = true} = opts;
-  const rng = makeRng(seed);
+  const rng = makeRng(seed), prng = makeRng((seed ^ PUZZLE.roomSalt) >>> 0);
   for (let a=0; a<400; a++){
     const relax = a < 80 ? 0 : (a < 200 ? 1 : 2);
     const rooms = genLayout(N, rng, relax);
     if (!rooms) continue;
+    const pi = pickPuzzleRoom(N, seed, rooms, prng);   // depth item 17, PR c: at most one puzzle room, from level 9
     const lv = assemble(N, rng, rooms, {seed});
+    if (pi >= 0) buildPuzzleRoom(lv, rooms[pi], pi);
     lv.lighting = LIGHTING.at(N);
     lv.biome = biomeOf(N);
     if (ATTACKERS.biomeKind[lv.biome]) lv.attacker.kind = ATTACKERS.biomeKind[lv.biome];   // depth item 19: the biome's attacker
@@ -5124,7 +5128,11 @@ function placeBoss(lv, N, seed){
 // gate on the east wall (row 1) opens when every plate has a block or the hero on it. Made by reverse search: start from
 // the solved state (blocks on the plates, hero at the gate's approach) and undo random moves, so the puzzle is solvable by
 // construction. This is the pure part (generator and solver); the level does not use it yet (question 26).
-const PUZZLE = {size: 4, plates: 2, dirs: [[1,0],[-1,0],[0,1],[0,-1]], salt: 0x2f6e2b1, depth: N => 8 + Math.floor(N/2), tries: 20};
+const PUZZLE = {size: 4, plates: 2, dirs: [[1,0],[-1,0],[0,1],[0,-1]], salt: 0x2f6e2b1, depth: N => 8 + Math.floor(N/2), tries: 20,
+  // the puzzle room (PR c): cells are `cell` units square; the gate is `gateStrip` before the room's far wall, on row gateRow;
+  // the hero enters at `entry` (column 0); a push waits `pushCool` seconds; a body keeps `body` clear of a block or the far wall
+  cell: 1.6, gateRow: 1, gateStrip: 0.4, entry: [0, 1], pushCool: 0.4, body: 0.3, roomSalt: 0x6a09e667,
+  limit: N => PUZZLE.depth(N) + 8};
 function puzzleOpen(P, st){ return P.plates.every(q => st.p[0] === q[0] && st.p[1] === q[1] || st.b.some(b => b[0] === q[0] && b[1] === q[1])); }
 // one forward move: {st, goal} or null. The gate is cell (size, 1); it is entered only when open, and that is the goal.
 function puzzleMove(P, st, d){
@@ -5189,6 +5197,87 @@ function makePuzzle(N, seed){
     if (!puzzleOpen(P, st)) return Object.assign(P, {start: st});
   }
   return null;
+}
+
+// ---- puzzle room (depth item 17, PR c): a block-pushing room in a generated level, at most one per level, from level 9.
+// It takes the place of a plain room with no teaching kind and no boulder, keeping that room's size, so the layout around it
+// is unchanged. Its grid sits at the room's far end; the gate is on row PUZZLE.gateRow of the far face, and the far face is a
+// wall on every other row. lv.puzzle is read by the sim and the render; blocks and the gate state live in sim.puzzle.
+// Own rng stream (PUZZLE.roomSalt): prng is passed in, one per generateLevel call.
+function pickPuzzleRoom(N, seed, rooms, prng){
+  if (!(prng() < RULES.puzzleChance(N))) return -1;
+  const G = PUZZLE, need = G.size*G.cell + G.gateStrip + 0.6;   // the grid, the gate strip and room to enter from
+  const cands = [];
+  for (let i = 1; i < rooms.length - 2; i++){   // not the start, the attacker's room or the end plaza
+    const R = rooms[i];
+    if (R.type !== 'room' || !R.kinds.length || R.l < need || R.w < G.size*G.cell + 0.2) continue;
+    if (R.kinds.some(k => k === 'boulder' || OBSTACLES[k].minLevel === N)) continue;
+    cands.push(i);
+  }
+  if (!cands.length) return -1;
+  const ri = cands[Math.floor(prng() * cands.length)];
+  const P = makePuzzle(N, seed);
+  if (!P) return -1;
+  if (P.start.b.some(b => b[0] === G.entry[0] && b[1] === G.entry[1])) return -1;
+  if (!solvePuzzle(P, {p: G.entry.slice(), b: P.start.b}, G.limit(N))) return -1;   // solvable from the hero's entry cell
+  const R = rooms[ri];
+  R.type = 'puzzle'; R.kinds = []; R.puzzle = P;
+  return ri;
+}
+// wires the puzzle room into the built level: the far face walls (every row but the gate row) and lv.puzzle
+function buildPuzzleRoom(lv, R, ri){
+  const G = PUZZLE, P = R.puzzle, c = G.cell, gridW = G.size*c;
+  const uG = R.l - G.gateStrip, u0 = uG - gridW, v0 = -gridW/2;
+  const gb0 = v0 + G.gateRow*c, gb1 = gb0 + c;
+  const far = (va, vb) => { const a = RW(R, uG, va), b = RW(R, uG, vb); lv.walls.push([a.x, a.z, b.x, b.z, R.base, 4]); };
+  far(-R.w/2, gb0); far(gb1, R.w/2);
+  lv.puzzle = {room: ri, R, S: G.size, c, u0, uG, v0, gb0, gb1, gateRow: G.gateRow, plates: P.plates.map(q => q.slice()),
+    start: P.start.b.map(b => b.slice()), depth: P.depth, entry: G.entry.slice(), limit: G.limit(lv.N)};
+  return lv.puzzle;
+}
+// the puzzle state a sim starts with (and starts over with after a death, at the room's entrance checkpoint)
+function puzzleInitSim(lv){
+  if (!lv.puzzle) return null;
+  return {blocks: lv.puzzle.start.map(b => b.slice()), pushT: 0, open: false, pushes: 0};
+}
+// a world point in the puzzle room's frame: u along the room, v across it
+function puzzleFrameSim(lv, x, z){
+  const R = lv.puzzle.R, dx = x - R.O.x, dz = z - R.O.z;
+  return {u: dx*R.dir.x + dz*R.dir.z, v: dx*R.perp.x + dz*R.perp.z};
+}
+// the grid cell [x, y] of a room-frame point, or [-1, -1] off the grid
+function puzzleCell(lv, q){
+  const G = lv.puzzle, x = Math.floor((q.u - G.u0)/G.c), y = Math.floor((q.v - G.v0)/G.c);
+  return x >= 0 && y >= 0 && x < G.S && y < G.S ? [x, y] : [-1, -1];
+}
+// the puzzle's walls for a body: the far face (shut except the gate while it is open) and the blocks
+function puzzleBlockedSim(lv, sim, x, z){
+  const G = lv.puzzle, Z = sim.puzzle, q = puzzleFrameSim(lv, x, z), m = PUZZLE.body;
+  if (Math.abs(q.u - G.uG) < m && !(Z.open && q.v > G.gb0 && q.v < G.gb1)) return true;
+  for (const b of Z.blocks){
+    const bu = G.u0 + b[0]*G.c, bv = G.v0 + b[1]*G.c;
+    if (q.u > bu - m && q.u < bu + G.c + m && q.v > bv - m && q.v < bv + G.c + m) return true;
+  }
+  return false;
+}
+// one sim step of the puzzle: the gate state from the hero's cell and the blocks, then a push if the body is walking into
+// a block whose far cell is free. A push takes PUZZLE.pushCool seconds to come round again, so one press is one cell.
+function puzzleStepSim(lv, sim, mx, mz, dt){
+  const G = lv.puzzle, Z = sim.puzzle, R = G.R;
+  const here = puzzleCell(lv, puzzleFrameSim(lv, sim.p.x, sim.p.z));
+  Z.pushT = Math.max(0, Z.pushT - dt);
+  Z.open = puzzleOpen(G, {p: here, b: Z.blocks});
+  if ((!mx && !mz) || Z.pushT > 0) return;
+  const du = mx*R.dir.x + mz*R.dir.z, dv = mx*R.perp.x + mz*R.perp.z;
+  const d = Math.abs(du) >= Math.abs(dv) ? [Math.sign(du), 0] : [0, Math.sign(dv)];
+  const ahead = puzzleCell(lv, puzzleFrameSim(lv, sim.p.x + mx*0.5, sim.p.z + mz*0.5));
+  const bi = Z.blocks.findIndex(b => b[0] === ahead[0] && b[1] === ahead[1]);
+  if (bi < 0) return;
+  const to = [ahead[0] + d[0], ahead[1] + d[1]];
+  if (to[0] < 0 || to[1] < 0 || to[0] >= G.S || to[1] >= G.S) return;
+  if (Z.blocks.some(b => b[0] === to[0] && b[1] === to[1])) return;
+  if (here[0] === to[0] && here[1] === to[1]) return;
+  Z.blocks[bi] = to; Z.pushT = PUZZLE.pushCool; Z.pushes++;
 }
 
 // ---- escape sequence (depth item 20): grabbing the ruby collapses the tomb. A collapse front starts at the ruby and
@@ -5444,6 +5533,7 @@ function blockedSim(lv, sim, x, z){
     const o = OBSTACLES[h.kind];
     if (o.blocks && o.blocks(h, x, z, sim.ht)) return true;
   }
+  if (lv.puzzle && puzzleBlockedSim(lv, sim, x, z)) return true;   // the puzzle room's far face and blocks (depth item 17, PR c)
   return false;
 }
 function canMoveSim(lv, sim, x, z, grounded){
@@ -5540,7 +5630,7 @@ function createSim(lv, {respawn = false, relics = [], curses = [], mode = 'norma
     moves: new Set(moves.filter(k => MOVES[k])), slideT: 0, slideCool: 0, carry: 0, slideReq: false, coyoteT: 0, swing: null, whipReq: false, kick: null};
   for (const id of curses) applyCurse(sim, id);
   // hidden rooms (depth item 15): opened walls, bump counts, and the alcove gems picked up
-  Object.assign(sim, {opened: new Set(), openT: {}, bumps: {}, pushing: {}, secretGot: new Set(), keys: new Set()});
+  Object.assign(sim, {opened: new Set(), openT: {}, bumps: {}, pushing: {}, secretGot: new Set(), keys: new Set(), puzzle: puzzleInitSim(lv)});
   return sim;
 }
 function dieSim(lv, sim, reason, kind = null){
@@ -5556,6 +5646,7 @@ function dieSim(lv, sim, reason, kind = null){
     const alive = sim.attacker.alive;
     Object.assign(sim.attacker, attackerInitSim(lv), {alive});
   }
+  if (sim.puzzle) sim.puzzle = puzzleInitSim(lv);   // the puzzle room starts over at its entrance checkpoint (depth item 17, PR c)
   if (sim.boss && !sim.boss.beaten) sim.boss.t = 0;   // a death restarts the current phase, not the whole fight (depth item 21)
   sim.event = reason; sim.deaths++;
   if (sim.phase === 'escape') restartEscape(lv, sim);
@@ -5659,6 +5750,7 @@ function simStep(lv, sim, input, dt){
   const sp = PHYS.SPEED*M.speedMult*dt*(sliding ? MOVES.slide.speedMult : 1 + sim.carry*(MOVES.slide.speedMult - 1))*(sim.attacker && sim.attacker.slowT > 0 ? ATTACKERS.scarabs.slowMult : 1);
   let mx = input.mx || 0, mz = input.mz || 0;
   const m = Math.hypot(mx, mz); if (m > 1) { mx /= m; mz /= m; }
+  if (lv.puzzle) puzzleStepSim(lv, sim, mx, mz, dt);   // gate state and block pushes (depth item 17, PR c)
   const wasGrounded = p.grounded;
   const wallN = wasGrounded ? null : wallNormalSim(lv, sim, p);   // the wall the body touches when the step starts
   if (canMoveSim(lv, sim, p.x + mx*sp, p.z, wasGrounded)) p.x += mx*sp;
@@ -5973,7 +6065,8 @@ const TOMB = {GHOST_CFG, fixedSteps, packInput, unpackInput, encodeGhost, decode
   CAMP, CAMP_CFG, MAP, mapState, ENDLESS, endlessLivesAt, endlessNext, WEEKLY, isoWeek, weeklySpec, weeklyScore, weeklyShare,
   DAILY, LEADERBOARD, dailySpec, dailyUpdate, dailyShare, prevDay, localYmd, dayOfYear, fmtClock, LIGHTING, PHYS, FAIR, RULES, OBSTACLES, HANDMADE, makeRng, generateLevel, buildTestLevel, routeOK, createSim, simStep, dieSim,
   assemble, genLayout, slabIndexAt, groundAtSim, canMoveSim, RW, worldRect,
-  BIOMES, biomeOf, biomeWeight, biomeDecor, DECOR, BIOME_DECOR, MOVES, unlockedMoves};
+  BIOMES, biomeOf, biomeWeight, biomeDecor, DECOR, BIOME_DECOR, MOVES, unlockedMoves,
+  pickPuzzleRoom, buildPuzzleRoom, puzzleInitSim, puzzleFrameSim, puzzleCell, puzzleStepSim, puzzleBlockedSim};
 
 // ==== LEVEL GEN END ====
 const QS = new URLSearchParams(location.search);
@@ -6221,6 +6314,44 @@ const fw = (h, u, v) => ({x: h.frame.O.x + h.frame.dir.x*u + h.frame.perp.x*v, z
 // rotation.y that turns local +x onto the room direction, so local +z lies across the room
 const frameYaw = h => Math.atan2(-h.frame.dir.z, h.frame.dir.x);
 const addView = (h, obj, update) => hazardViews.push({h, obj, update});
+// ---- puzzle room (depth item 17, PR c): plates on the floor, blocks that the sim slides one cell at a time, and the gate on
+// the far face, which drops while every plate is covered. Meshes only: the sim decides every position and the gate state.
+const puzzleView = {blocks: [], plates: [], gate: null};
+function buildPuzzleView(){
+  const G = level.puzzle; if (!G) return;
+  const R = G.R, base = R.base, c = G.c;
+  const plateOff = toon({color:0x7a6a4a}), plateOn = toon({color:0xffc23a, emissive:0x553300}), blockMat = toon({color:0xa0703a});
+  for (const q of G.plates){
+    const p = RW(R, G.u0 + (q[0] + 0.5)*c, G.v0 + (q[1] + 0.5)*c);
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(c*0.36, c*0.36, 0.08, 20), plateOff);
+    m.position.set(p.x, base + 0.04, p.z); scene.add(m);
+    puzzleView.plates.push({m, q, off: plateOff, on: plateOn});
+  }
+  for (let i = 0; i < G.start.length; i++){
+    const m = new THREE.Mesh(new THREE.BoxGeometry(c - 0.3, 0.8, c - 0.3), blockMat);
+    scene.add(m); puzzleView.blocks.push(m);
+  }
+  const mid = RW(R, G.uG, (G.gb0 + G.gb1)/2);
+  const gate = new THREE.Mesh(new THREE.BoxGeometry(0.25, 3, c - 0.1), toon({color:0x5a5a66}));
+  gate.rotation.y = Math.atan2(-R.dir.z, R.dir.x);   // thin across the room direction, as the hazard views turn their frames
+  scene.add(gate); puzzleView.gate = gate;
+}
+function updatePuzzleView(){
+  const G = level.puzzle, Z = SIM.puzzle; if (!G || !Z) return;
+  const R = G.R, hereCell = puzzleCell(level, puzzleFrameSim(level, SIM.p.x, SIM.p.z));
+  Z.blocks.forEach((b, i) => {
+    const p = RW(R, G.u0 + (b[0] + 0.5)*G.c, G.v0 + (b[1] + 0.5)*G.c);
+    puzzleView.blocks[i].position.set(p.x, R.base + 0.4, p.z);
+  });
+  puzzleView.plates.forEach(pl => {
+    const pressed = hereCell[0] === pl.q[0] && hereCell[1] === pl.q[1] || Z.blocks.some(b => b[0] === pl.q[0] && b[1] === pl.q[1]);
+    pl.m.material = pressed ? pl.on : pl.off;
+  });
+  const g = puzzleView.gate;
+  g.scale.y = Z.open ? 0.2 : 1;
+  g.position.set(RW(R, G.uG, (G.gb0 + G.gb1)/2).x, R.base + 1.5*g.scale.y, RW(R, G.uG, (G.gb0 + G.gb1)/2).z);
+}
+buildPuzzleView();
 [...level.hazards, ...(level.boss ? level.boss.hazards : [])].forEach(h => {   // boss phase hazards get views too (depth item 21)
   if (h.kind === 'blades') {
     const grp = new THREE.Group(); grp.position.set(h.x, h.y0, h.z);
@@ -7462,6 +7593,7 @@ function updateWorld(){
       s.mesh.material.depthWrite = solid;
     }
   });
+  updatePuzzleView();   // the puzzle room's blocks, plates and gate (depth item 17, PR c)
   hazardViews.forEach(v => v.update());
   soundHazards();
 }

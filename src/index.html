@@ -58,7 +58,7 @@ body.photo > *:not(canvas):not(#photobar):not(#camstick):not(#movestick){visibil
 </div></div>
 
 <div id="levels" style="position:fixed;inset:0;background:#120e0b;color:#e8d9bf;z-index:10;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;font-family:system-ui,sans-serif;text-align:center"><div style="font-size:24px">Next level</div><div id="lvlinfo" style="font-size:14px;opacity:.85;max-width:320px;min-height:60px"></div><button id="lvlplay" type="button" class="lvlbtn">Play</button><button id="lvlreplay" type="button" class="lvlbtn" style="display:none">Replay</button><button id="lvldaily" type="button" class="lvlbtn">Daily tomb</button><button id="lvlrelics" type="button" class="lvlbtn">Relics</button>
-<button id="lvlwardrobe" type="button" class="lvlbtn">Wardrobe</button><button id="lvlcamp" type="button" class="lvlbtn">Camp</button><button id="lvlmode" type="button" class="lvlbtn">Mode</button><button id="lvltrials" type="button" class="lvlbtn">Trials</button><div id="trialbox" style="display:none;flex-direction:column;gap:6px;max-height:50vh;overflow:auto;width:min(92vw,360px)"></div><button id="lvljournal" type="button" class="lvlbtn">Journal</button></div>
+<button id="lvlwardrobe" type="button" class="lvlbtn">Wardrobe</button><button id="lvlcamp" type="button" class="lvlbtn">Camp</button><button id="lvlmap" type="button" class="lvlbtn">World map</button><button id="lvlmode" type="button" class="lvlbtn">Mode</button><button id="lvltrials" type="button" class="lvlbtn">Trials</button><div id="trialbox" style="display:none;flex-direction:column;gap:6px;max-height:50vh;overflow:auto;width:min(92vw,360px)"></div><button id="lvljournal" type="button" class="lvlbtn">Journal</button></div>
 <div id="over" style="display:none;position:fixed;inset:0;background:rgba(18,14,11,.85);color:#e8d9bf;flex-direction:column;align-items:center;justify-content:center;gap:16px;z-index:5"><div style="font-size:24px">Game over</div><div style="font-size:14px;opacity:.7">You reached the ruby</div><button id="restart" style="padding:12px 28px;border-radius:24px;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.12);color:#e8d9bf;font-size:16px">Restart</button><div id="lvlbtns" style="display:none;gap:10px;flex-wrap:wrap;justify-content:center"><button id="nextlvl" type="button" class="lvlbtn">Next level</button><button id="replay" type="button" class="lvlbtn">Replay</button><button id="levelsback" type="button" class="lvlbtn">Level select</button></div></div><style>.lvlbtn{padding:10px 18px;border-radius:24px;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.12);color:#e8d9bf;font-size:15px}</style>
 <div id="camstick" class="stick"><div class="knob"></div></div>
 <div id="movestick" class="stick"><div class="knob"></div></div>
@@ -3810,6 +3810,43 @@ const CAMP = {
   attacker: {x: CAMP_CFG.offMap, z: CAMP_CFG.offMap, trig: {x0: 0, x1: 0, z0: 0, z1: 0}, patrol: {ax: CAMP_CFG.offMap, az: CAMP_CFG.offMap, bx: CAMP_CFG.offMap, bz: CAMP_CFG.offMap}, speed: 0}
 };
 
+// world map (depth item 7): main-path nodes cover levels 1-60 once each; side routes (one per biome) hang off the main
+// path, are harder, and open on a star total as well as by a cleared neighbour. Coordinates are 0-100 on the map.
+const MAP = {
+  nodes: [
+    {id: 's1', biome: 'sand', levels: [1, 5], x: 12, y: 88, start: true},
+    {id: 's2', biome: 'sand', levels: [6, 10], x: 30, y: 80},
+    {id: 'j1', biome: 'jungle', levels: [11, 15], x: 48, y: 72},
+    {id: 'j2', biome: 'jungle', levels: [16, 20], x: 66, y: 64},
+    {id: 'i1', biome: 'ice', levels: [21, 25], x: 84, y: 56},
+    {id: 'i2', biome: 'ice', levels: [26, 30], x: 66, y: 46},
+    {id: 'f1', biome: 'flooded', levels: [31, 35], x: 48, y: 38},
+    {id: 'f2', biome: 'flooded', levels: [36, 40], x: 30, y: 30},
+    {id: 'v1', biome: 'volcano', levels: [41, 50], x: 12, y: 22},
+    {id: 'v2', biome: 'volcano', levels: [51, 60], x: 30, y: 12},
+    {id: 'sd_s', biome: 'sand', levels: [3, 4], x: 21, y: 84, side: true, stars: 3},
+    {id: 'sd_j', biome: 'jungle', levels: [13, 14], x: 57, y: 68, side: true, stars: 8},
+    {id: 'sd_i', biome: 'ice', levels: [23, 24], x: 75, y: 51, side: true, stars: 14},
+    {id: 'sd_f', biome: 'flooded', levels: [33, 34], x: 39, y: 34, side: true, stars: 20},
+    {id: 'sd_v', biome: 'volcano', levels: [43, 44], x: 21, y: 17, side: true, stars: 26}
+  ],
+  edges: [
+    ['s1', 's2'], ['s2', 'j1'], ['j1', 'j2'], ['j2', 'i1'], ['i1', 'i2'], ['i2', 'f1'], ['f1', 'f2'], ['f2', 'v1'], ['v1', 'v2'],
+    ['s1', 'sd_s'], ['sd_s', 's2'], ['j1', 'sd_j'], ['sd_j', 'j2'], ['i1', 'sd_i'], ['sd_i', 'i2'],
+    ['f1', 'sd_f'], ['sd_f', 'f2'], ['v1', 'sd_v'], ['sd_v', 'v2']
+  ]
+};
+// which nodes are cleared and unlocked: a node is cleared once the highest cleared level reaches its last level;
+// a node unlocks when a neighbour is cleared, when it is a start node, or when the star total reaches a side route's bar
+function mapState(clearedN, stars, map = MAP){
+  const cleared = new Set(map.nodes.filter(n => clearedN >= n.levels[1]).map(n => n.id));
+  const adj = {};
+  for (const [a, b] of map.edges){ (adj[a] = adj[a] || []).push(b); (adj[b] = adj[b] || []).push(a); }
+  const unlocked = new Set(map.nodes.filter(n => n.start || (n.side && stars >= n.stars)).map(n => n.id));
+  for (const id of cleared) for (const nb of adj[id] || []) unlocked.add(nb);
+  return {cleared, unlocked};
+}
+
 // lighting bands by level (depth item 26): deeper tombs are darker, with a shorter hero torch
 const LIGHTING = {
   bands: [
@@ -5484,7 +5521,7 @@ const TOMB = {COSMETICS, COSMETIC_DEFAULTS, cosmeticOwned, wornCosmetic, buyCosm
   RELICS, SLOTS, RELIC_UNLOCK, RELIC_CFG, RELIC_DEFAULTS, relicMods, slotCount, unlockedRelics, equippedRelics, gemWorth,
   SECRETS, placeSecrets, secretStepSim, segDist, KEYS, placeDoors, routeOKKeys, keyStepSim,
   LORE, LORE_CFG, loreSlot, loreComplete, placeTablet, tabletStepSim, SAVE_KEY_V1,
-  CAMP, CAMP_CFG,
+  CAMP, CAMP_CFG, MAP, mapState,
   DAILY, LEADERBOARD, dailySpec, dailyUpdate, dailyShare, prevDay, localYmd, dayOfYear, fmtClock, LIGHTING, PHYS, FAIR, RULES, OBSTACLES, HANDMADE, makeRng, generateLevel, buildTestLevel, routeOK, createSim, simStep, dieSim,
   assemble, genLayout, slabIndexAt, groundAtSim, canMoveSim, RW, worldRect,
   BIOMES, biomeOf, biomeWeight, biomeDecor, DECOR, BIOME_DECOR, MOVES, unlockedMoves};
@@ -6049,7 +6086,7 @@ document.body.dataset.camp = CAMP_MODE ? 'yes' : '';
 const CAMP_ACTIONS = {
   wardrobe: () => openWardrobe(),
   workshop: () => openRelics(),
-  map: () => showToast('The world map comes in a later camp update'),
+  map: () => openWorldMap(),
   museum: () => showToast('The museum comes in a later camp update'),
   exit: () => { location.search = ''; }
 };
@@ -6061,6 +6098,70 @@ function updateCamp(){
 }
 if (campBtn) campBtn.addEventListener('click', e => { e.stopPropagation(); if (campStation) CAMP_ACTIONS[campStation.id](); });
 document.getElementById('lvlcamp').addEventListener('click', e => { e.stopPropagation(); location.search = '?camp=1'; });
+// ---- world map (depth item 7): an inline SVG overlay. Nodes are circles in their biome colour (grey when locked), edges
+// are dashed lines. Tapping an unlocked node lists its levels; a level opens as usual.
+function nodeStars(sv, node){
+  let total = 0;
+  for (let N = node.levels[0]; N <= node.levels[1]; N++){
+    let best = 0;
+    for (const k of Object.keys(sv.levels || {})){
+      if (!k.startsWith(N + ':')) continue;
+      const st = (sv.levels[k].stars) || {};
+      best = Math.max(best, STARS.list.filter(x => st[x]).length);
+    }
+    total += best;
+  }
+  return total;
+}
+function openWorldMap(){
+  let box = document.getElementById('worldmap');
+  if (!box){
+    box = document.createElement('div'); box.id = 'worldmap';
+    box.style.cssText = 'position:fixed;inset:0;z-index:12;background:#120e0b;color:#e8d9bf;font-family:system-ui,-apple-system,sans-serif;padding:14px;box-sizing:border-box;overflow-y:auto;display:none';
+    document.body.appendChild(box);
+  }
+  box.textContent = '';
+  const sv = loadSave(), st = mapState(clearedLevel(), starTotals(sv));
+  const NS = 'http://www.w3.org/2000/svg', byId = Object.fromEntries(MAP.nodes.map(n => [n.id, n]));
+  const svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 100 100'); svg.setAttribute('width', '100%'); svg.style.maxHeight = '70vh';
+  for (const [a, b] of MAP.edges){
+    const l = document.createElementNS(NS, 'line');
+    l.setAttribute('x1', byId[a].x); l.setAttribute('y1', byId[a].y); l.setAttribute('x2', byId[b].x); l.setAttribute('y2', byId[b].y);
+    l.setAttribute('stroke', '#e8d9bf'); l.setAttribute('stroke-width', '0.6'); l.setAttribute('stroke-dasharray', '1.5 1.5'); l.setAttribute('opacity', '.5');
+    svg.appendChild(l);
+  }
+  const detail = document.createElement('div'); detail.style.cssText = 'margin-top:10px;min-height:3em';
+  const showNode = n => {
+    detail.textContent = '';
+    const title = document.createElement('div'); title.textContent = n.biome + (n.side ? ' side route' : '') + ' - levels ' + n.levels[0] + ' to ' + n.levels[1];
+    detail.appendChild(title);
+    if (!st.unlocked.has(n.id)){ const locked = document.createElement('div'); locked.textContent = n.side ? 'Locked: needs ' + n.stars + ' stars' : 'Locked'; detail.appendChild(locked); return; }
+    for (let N = n.levels[0]; N <= n.levels[1]; N++){
+      const b = document.createElement('button'); b.type = 'button'; b.textContent = 'Level ' + N; b.className = 'lvlbtn';
+      b.addEventListener('click', e => { e.stopPropagation(); location.search = '?level=' + N; });
+      detail.appendChild(b);
+    }
+  };
+  for (const n of MAP.nodes){
+    const on = st.unlocked.has(n.id), c = document.createElementNS(NS, 'circle');
+    c.setAttribute('cx', n.x); c.setAttribute('cy', n.y); c.setAttribute('r', n.side ? 2.8 : 4.2);
+    c.setAttribute('fill', on ? '#' + BIOMES[n.biome].palette.floor.toString(16).padStart(6, '0') : '#4a4540');
+    c.setAttribute('stroke', st.cleared.has(n.id) ? '#ffd98a' : '#120e0b'); c.setAttribute('stroke-width', '0.8');
+    c.setAttribute('opacity', on ? '1' : '.45'); c.style.cursor = 'pointer';
+    c.addEventListener('click', e => { e.stopPropagation(); showNode(n); });
+    svg.appendChild(c);
+    const t = document.createElementNS(NS, 'text');
+    t.setAttribute('x', n.x); t.setAttribute('y', n.y + 7); t.setAttribute('text-anchor', 'middle'); t.setAttribute('font-size', '2.6'); t.setAttribute('fill', '#e8d9bf');
+    t.textContent = on ? '★ ' + nodeStars(sv, n) + ' of ' + (n.levels[1] - n.levels[0] + 1) * STARS.list.length : '?';
+    svg.appendChild(t);
+  }
+  const close = document.createElement('button'); close.type = 'button'; close.textContent = 'Close'; close.className = 'lvlbtn';
+  close.addEventListener('click', e => { e.stopPropagation(); box.style.display = 'none'; });
+  box.appendChild(svg); box.appendChild(detail); box.appendChild(close);
+  box.style.display = 'block';
+}
+document.getElementById('lvlmap').addEventListener('click', e => { e.stopPropagation(); openWorldMap(); });
 heroRig.head.add(hatGroup); hatGroup.position.set(0, 0.25, 0);
 
 
@@ -6340,6 +6441,7 @@ function loadSave(){
   return Object.assign(d, s);
 }
 function writeSave(s){ try { localStorage.setItem(SAVE_KEY, JSON.stringify(s)); } catch (e) {} }
+if (QS.get('map') === '1') openWorldMap();   // ?map=1 opens the world map (a headless check hook, depth item 7)
 // hardcore: the run is over; count the attempt in save.hc and go back to the level select
 function runOver(){
   try {
@@ -6746,7 +6848,7 @@ function soundHazards(){
     if (!o || !o.warn || !cfg || !cfg.warn) return;
     const now = !!o.warn(h, SIM.ht);
     if (now && !warnPrev[i]){
-      const R = level.rooms[h.room], d = R ? Math.hypot(p.x - R.O.x, p.z - R.O.z) : 0;
+      const R = level.rooms ? level.rooms[h.room] : null, d = R ? Math.hypot(p.x - R.O.x, p.z - R.O.z) : 0;   // the hand-built level has no rooms
       tone(Object.assign({}, cfg.warn, {scale: clamp(1 - d/14, 0, 1)}));
     }
     warnPrev[i] = now;

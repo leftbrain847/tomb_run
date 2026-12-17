@@ -130,3 +130,14 @@ PR #15 also carries one line in docs/depth_plan.md. CLAUDE.md wants referee chan
 - Not built (later PRs): the museum screen, the world map (item 7 hooks into the map station), the upgrades (CAMP_UP, save.camp), and the default landing page once level 3 is cleared. The museum and map stations say "comes in a later camp update".
 - Placeholders: CAMP has a ruby and an attacker far outside the courtyard (x, z = -60), because the render reads both unconditionally. Making those reads null-safe is a small follow-up; tell me if you want it.
 - Look: the camp and level 1 both render very dark in headless Chrome under the default lighting (LIGHTING band 1). The camp is faintly readable, the pedestals are dim. Default: leave it, and decide whether the default band should be brighter for the camp.
+
+## 17. Item 22 (ghost racing): the fixed step changes the frame loop, feel not checked on a device (Haiku builder 2026-12-17)
+- Built: the frame now runs whole steps of 1/60 s from an accumulator (fixedSteps), and each step's input is quantised (int8 movement, flags for jump, slide and whip) before the sim sees it. Jump is passed to the first step only, so a short frame does not drop it.
+- Not checked: how it feels on a phone at 30, 60 and 120 fps. The sim is the same, but inputs are now quantised to 1/127 and applied per step. Default: ship, and J tries a run on the phone before merging.
+- Two existing source-text checks pinned the old simStep line and were updated to the new call, with the same intent: depth_tests/depth_13_slide.test.mjs and depth_tests/depth_28_photo.test.mjs. Default: accept the two edits.
+
+## 18. Item 22 (ghost racing): what a ghost is (Haiku builder 2026-12-17)
+- A ghost is the best winning run for each level and seed, kept in save.ghosts (one record per key, 30 most recent kept, dropped by date). It replays with the relics, mode and unlocked moves the run used.
+- Deaths are part of the run, because the replay is deterministic and reproduces them. A run with a cursed gem is not stored, because curse pickups change the sim outside the inputs. Trials, camp and test levels store and show no ghost.
+- The ghost is a translucent copy of the hero's rig at its rest pose (no animation, no hat or outfit). Default: keep this for now and add the animated copy later if you want it.
+- Default for all of this: as built. Say if you want best-30 by time instead of newest-30, or curse runs stored.

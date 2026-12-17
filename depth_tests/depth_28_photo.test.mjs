@@ -18,7 +18,8 @@ test('photo: the world is frozen while on, and the camera still turns', () => {
   assert.match(HTML, /const dt = photo\.on \? 0 : realDt;/);
   assert.match(HTML, /theta -= cxIn \* 1\.2 \* realDt;/);
   assert.match(HTML, /if \(photo\.on\) photoZoom\(realDt\);/);
-  assert.match(HTML, /if \(!photo\.on\) simStep\(level, SIM, \{mx: wx, mz: wz, jump\}, dt\);/);
+  assert.match(HTML, /if \(!photo\.on\)\{/);
+  assert.match(HTML, /simStep\(level, SIM, unpackInput\(pk\), GHOST_CFG\.step\);/);
 });
 
 test('photo: the frame loop still calls simStep before scheduling the next frame', () => {

@@ -3708,6 +3708,9 @@ body.photo > *:not(canvas):not(#photobar):not(#camstick):not(#movestick){visibil
 <script>
 // ==== LEVEL GEN BEGIN ====
 const PHYS = {SPEED: 6.5, G: 28, JUMP: 9, BODY_H: 1.8, BODY_R: 0.3};
+// speed tech (depth item 14): slideJumpCarry is the share of the slide's speed bonus a slide jump keeps in the air;
+// decay is how fast that share fades per second once the body has landed. Kept apart from PHYS, which a locked test pins.
+const MOMENTUM = {slideJumpCarry: 0.6, decay: 3.0};
 const FAIR = {SAFE_WINDOW: 0.6, TELEGRAPH: 0.5, SAFE_JUMP: 2.7, ZONE: 6, EDGE: 0.5};
 const OBSTACLES = {};
 // mulberry32: seeded floats in [0, 1)
@@ -5264,7 +5267,7 @@ function createSim(lv, {respawn = false, relics = [], curses = [], mode = 'norma
     mods, relics: relics.slice(), shieldsLeft: mods.shields, invulnUntil: -Infinity, jumpsLeft: 0, gemPos: {}, notes: [],
     curses: [], payout: 1, cursedGems: new Set(), curseEvents: [], permadeath: M0.permadeath,
     phase: 'run', escT: 0, front: 0, escAt: null, collapsed: lv.slabs.map(() => false),
-    moves: new Set(moves.filter(k => MOVES[k])), slideT: 0, slideCool: 0, slideReq: false, coyoteT: 0, swing: null, whipReq: false, kick: null};
+    moves: new Set(moves.filter(k => MOVES[k])), slideT: 0, slideCool: 0, carry: 0, slideReq: false, coyoteT: 0, swing: null, whipReq: false, kick: null};
   for (const id of curses) applyCurse(sim, id);
   // hidden rooms (depth item 15): opened walls, bump counts, and the alcove gems picked up
   Object.assign(sim, {opened: new Set(), openT: {}, bumps: {}, pushing: {}, secretGot: new Set(), keys: new Set()});
@@ -5278,7 +5281,7 @@ function dieSim(lv, sim, reason, kind = null){
   if (!sim.respawn) { sim.dead = reason; return; }
   const cp = lv.checkpoints[sim.cp];
   Object.assign(sim.p, {x: cp.x, y: cp.y, z: cp.z, vy: 0, grounded: true});
-  sim.shieldsLeft = sim.mods.shields; sim.invulnUntil = -Infinity; sim.jumpsLeft = 0; sim.gemPos = {}; sim.slideT = 0; sim.swing = null; sim.kick = null;
+  sim.shieldsLeft = sim.mods.shields; sim.invulnUntil = -Infinity; sim.jumpsLeft = 0; sim.gemPos = {}; sim.slideT = 0; sim.carry = 0; sim.swing = null; sim.kick = null;
   sim.event = reason; sim.deaths++;
   if (sim.phase === 'escape') restartEscape(lv, sim);
 }
@@ -5375,7 +5378,10 @@ function simStep(lv, sim, input, dt){
   }
   const sliding = sim.slideT > 0;
   p.h = sliding ? MOVES.slide.height : PHYS.BODY_H;
-  const sp = PHYS.SPEED*M.speedMult*dt*(sliding ? MOVES.slide.speedMult : 1);
+  // speed tech (depth item 14): a slide jump's carry adds part of the slide speed bonus while airborne and after landing;
+  // it fades at decay per second once grounded. Zero carry (no slide unlock, or no slide jump) leaves the speed unchanged.
+  if (p.grounded && sim.carry > 0) sim.carry = Math.max(0, sim.carry - MOMENTUM.decay*dt);
+  const sp = PHYS.SPEED*M.speedMult*dt*(sliding ? MOVES.slide.speedMult : 1 + sim.carry*(MOVES.slide.speedMult - 1));
   let mx = input.mx || 0, mz = input.mz || 0;
   const m = Math.hypot(mx, mz); if (m > 1) { mx /= m; mz /= m; }
   const wasGrounded = p.grounded;
@@ -5396,12 +5402,14 @@ function simStep(lv, sim, input, dt){
   // coyote time (ledge move): a jump still works for MOVES.ledge.grace seconds after leaving the ground
   if (p.grounded) sim.coyoteT = MOVES.ledge.grace; else sim.coyoteT = Math.max(0, sim.coyoteT - dt);
   const coyote = sim.moves.has('ledge') && sim.coyoteT > 0;
+  const slideJumping = !!input.jump && p.grounded && sim.slideT > 0 && sim.moves.has('slide');
   if (input.jump && (p.grounded || coyote)) { p.vy = PHYS.JUMP; p.grounded = false; sim.coyoteT = 0; }
   else if (input.jump && wallN && sim.moves.has('walljump')){
     const W = MOVES.walljump;
     p.vy = W.up; sim.kick = {x: wallN.x*W.push, z: wallN.z*W.push, t: W.kickT};
   }
   else if (input.jump && sim.jumpsLeft > 0) { p.vy = PHYS.JUMP; sim.jumpsLeft--; }
+  if (slideJumping && !p.grounded) sim.carry = MOMENTUM.slideJumpCarry;
   p.vy -= PHYS.G*M.gravityMult*dt; p.y += p.vy*dt;
   if (p.vy <= 0 && p.y <= gy + 0.6) { p.y = gy; p.vy = 0; p.grounded = true; } else p.grounded = false;
   if (sim.swing){   // the swing sets the body's place: a smooth slide from the start to the far floor, with a lift
@@ -5676,7 +5684,7 @@ function challengeResult(mine, theirs, name){
   return 'Dead heat with ' + name;
 }
 
-const TOMB = {GHOST_CFG, fixedSteps, packInput, unpackInput, encodeGhost, decodeGhost, ghostFromSave, ghostIsBetter, ghostTrim, CHALLENGE_CFG, challengeName, challengeQuery, challengeParse, challengeLink, challengeResult, COSMETICS, COSMETIC_DEFAULTS, cosmeticOwned, wornCosmetic, buyCosmetic, wearCosmetic, MODES, nextMode, TRIAL_CFG, TRIALS, trialLevel, trialAfter, trialUnlocked, ESCAPE, makeEscape, escapeArc, escapeStep, GEMS, placeGems, CURSES, CURSE_RULES, placeCurses, applyCurse, bankGems, SETS, SET_CFG, creditSet, setDots, STARS, starsFor, BADGES, BADGE_CFG, runStats, newBadges,
+const TOMB = {GHOST_CFG, fixedSteps, packInput, unpackInput, encodeGhost, decodeGhost, ghostFromSave, ghostIsBetter, ghostTrim, CHALLENGE_CFG, challengeName, challengeQuery, challengeParse, challengeLink, challengeResult, MOMENTUM, COSMETICS, COSMETIC_DEFAULTS, cosmeticOwned, wornCosmetic, buyCosmetic, wearCosmetic, MODES, nextMode, TRIAL_CFG, TRIALS, trialLevel, trialAfter, trialUnlocked, ESCAPE, makeEscape, escapeArc, escapeStep, GEMS, placeGems, CURSES, CURSE_RULES, placeCurses, applyCurse, bankGems, SETS, SET_CFG, creditSet, setDots, STARS, starsFor, BADGES, BADGE_CFG, runStats, newBadges,
   RELICS, SLOTS, RELIC_UNLOCK, RELIC_CFG, RELIC_DEFAULTS, relicMods, slotCount, unlockedRelics, equippedRelics, gemWorth,
   SECRETS, placeSecrets, secretStepSim, segDist, KEYS, placeDoors, routeOKKeys, keyStepSim,
   LORE, LORE_CFG, loreSlot, loreComplete, placeTablet, tabletStepSim, SAVE_KEY_V1,

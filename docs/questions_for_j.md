@@ -148,3 +148,8 @@ PR #15 also carries one line in docs/depth_plan.md. CLAUDE.md wants referee chan
 - Default: the ghost replays with the receiver's relics, mode and unlocked moves, because a link does not carry them. Say if you want the link to carry them instead.
 - Not built: a "challenge a friend" button on the level select or the win screen. Links are made only by the win screen's share-back line.
 - Default: keep as built and add a name field later. Say if you want a name field first.
+
+## 20. Item 14 (speed tech): the momentum config sits outside PHYS (Haiku builder 2026-12-17)
+- The item says `PHYS.momentum = {slideJumpCarry: 0.6, decay: 3.0}`. I built it as its own object, `MOMENTUM = {slideJumpCarry: 0.6, decay: 3.0}`, because the locked test `tests/obstacles_contract.test.mjs` ("constants are the agreed values") deep-equals PHYS to its five keys. Putting momentum in PHYS fails that locked test, and I cannot edit tests/.
+- Options: (a) keep MOMENTUM as built (default); (b) move the test's expected PHYS in a PR you approve (the test is locked, so this needs you).
+- Behaviour: a jump pressed while sliding on the ground keeps slideJumpCarry of the slide speed bonus (1.25x, so 0.15 of speed) while airborne. It fades by decay per second once landed. With the slide locked, carry stays 0 and speeds are identical (test).

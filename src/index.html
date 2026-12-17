@@ -4658,12 +4658,20 @@ function addRelicMod(mods, key, v){
   else if (/Mult$/.test(key)) mods[key] *= v;
   else mods[key] = (mods[key] || 0) + v;
 }
+// a relic id is valid only as an own key of RELICS ("toString" and "constructor" are inherited, not relics)
+function isRelicId(id){ return typeof id === 'string' && Object.prototype.hasOwnProperty.call(RELICS, id); }
+// a relics record from a save: owned and equipped are arrays of known relic ids, anything else is dropped
+function normalizeRelics(rel){
+  const keep = list => Array.isArray(list) ? list.filter(isRelicId) : [];
+  const r = (rel && typeof rel === 'object') ? rel : {};
+  return {owned: keep(r.owned), equipped: keep(r.equipped)};
+}
 // the merged modifiers for a list of equipped relic ids (unknown ids are ignored)
 function relicMods(ids = []){
   const mods = {...RELIC_DEFAULTS};
-  for (const id of ids){
+  for (const id of (Array.isArray(ids) ? ids : [])){
+    if (!isRelicId(id)) continue;
     const r = RELICS[id];
-    if (!r) continue;
     for (const k of Object.keys(r.mods)) addRelicMod(mods, k, r.mods[k]);
     for (const k of Object.keys(r.cost)) addRelicMod(mods, k, r.cost[k]);
   }
@@ -4676,9 +4684,9 @@ function slotCount(stars){ return SLOTS.base + SLOTS.perStars.filter(n => stars 
 function unlockedRelics(stars){ return Object.keys(RELIC_UNLOCK).filter(id => stars >= RELIC_UNLOCK[id]); }
 // the relics to equip for a run: owned only, no duplicates, at most the slot count
 function equippedRelics(save, stars){
-  const rel = (save && save.relics) || {}, owned = new Set([...unlockedRelics(stars), ...(rel.owned || [])]), out = [];
-  for (const id of (rel.equipped || [])){
-    if (owned.has(id) && RELICS[id] && !out.includes(id) && out.length < slotCount(stars)) out.push(id);
+  const rel = normalizeRelics(save && save.relics), owned = new Set([...unlockedRelics(stars), ...rel.owned]), out = [];
+  for (const id of rel.equipped){
+    if (owned.has(id) && isRelicId(id) && !out.includes(id) && out.length < slotCount(stars)) out.push(id);
   }
   return out;
 }
@@ -4761,7 +4769,7 @@ function simStep(lv, sim, input, dt){
 }
 
 const TOMB = {GEMS, placeGems, bankGems, STARS, starsFor, BADGES, BADGE_CFG, runStats, newBadges,
-  RELICS, SLOTS, RELIC_UNLOCK, RELIC_CFG, RELIC_DEFAULTS, relicMods, slotCount, unlockedRelics, equippedRelics, gemWorth,
+  RELICS, SLOTS, RELIC_UNLOCK, RELIC_CFG, RELIC_DEFAULTS, relicMods, slotCount, unlockedRelics, equippedRelics, gemWorth, isRelicId, normalizeRelics,
   DAILY, LEADERBOARD, dailySpec, dailyUpdate, dailyShare, prevDay, localYmd, dayOfYear, fmtClock, LIGHTING, PHYS, FAIR, RULES, OBSTACLES, HANDMADE, makeRng, generateLevel, buildTestLevel, routeOK, createSim, simStep, dieSim,
   assemble, genLayout, slabIndexAt, groundAtSim, canMoveSim, RW, worldRect};
 
@@ -5395,6 +5403,7 @@ function loadSave(){
   const d = defaultSave();
   if (!s || typeof s !== 'object') return d;
   for (const k of Object.keys(d)) if (s[k] === undefined || s[k] === null || typeof s[k] !== typeof d[k]) s[k] = d[k];
+  s.relics = normalizeRelics(s.relics);   // drops unknown or non-string ids; non-array lists become []
   return Object.assign(d, s);
 }
 function writeSave(s){ try { localStorage.setItem(SAVE_KEY, JSON.stringify(s)); } catch (e) {} }
@@ -5602,7 +5611,10 @@ function soundHazards(){
   level.hazards.forEach((h, i) => {
     const o = OBSTACLES[h.kind], cfg = SOUNDS[h.kind];
     if (!o || !o.warn || !cfg || !cfg.warn) return;
-    const now = !!o.warn(h, SIM.ht);
+    // timed stones switch on the sim clock (sim.t), the same clock updateWorld uses to fade and remove them;
+    // the other hazards keep the hazard clock (sim.ht)
+    const clock = h.kind === 'timed_stones' ? SIM.t : SIM.ht;
+    const now = !!o.warn(h, clock);
     if (now && !warnPrev[i]){
       const R = level.rooms[h.room], d = R ? Math.hypot(p.x - R.O.x, p.z - R.O.z) : 0;
       tone(Object.assign({}, cfg.warn, {scale: clamp(1 - d/14, 0, 1)}));
@@ -5704,7 +5716,8 @@ document.getElementById('lvljournal').addEventListener('click', e => { e.stopPro
 // ---- relics screen (depth item 3): owned relics as buttons; tap to equip into a free slot, tap again to take off
 function renderRelics(box){
   const s = loadSave(), stars = starTotals(s), slots = slotCount(stars);
-  const owned = new Set([...unlockedRelics(stars), ...(s.relics.owned || [])]);
+  const rel = normalizeRelics(s.relics);
+  const owned = new Set([...unlockedRelics(stars), ...rel.owned]);
   const eq = equippedRelics(s, stars);
   box.textContent = '';
   const head = document.createElement('div');
@@ -5719,7 +5732,7 @@ function renderRelics(box){
     card.addEventListener('click', e => {
       e.stopPropagation();
       const next = on ? eq.filter(x => x !== id) : (eq.length < slots ? [...eq, id] : eq);
-      s.relics.equipped = next; writeSave(s); renderRelics(box);
+      s.relics = {owned: rel.owned, equipped: next}; writeSave(s); renderRelics(box);
     });
     box.appendChild(card);
   }

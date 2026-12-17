@@ -4511,7 +4511,6 @@ document.body.prepend(renderer.domElement);
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x120e0b);
-scene.fog = new THREE.Fog(0x120e0b, 18, 40);
 const cam = new THREE.PerspectiveCamera(55, innerWidth/innerHeight, 0.1, 200);
 // every light and floor tone lives here so it can be tuned in one place
 const LIGHT = {ambient: 0.9, ambientColor: 0x4a3a2a, torch: 1.0, torchDist: 9, torchDecay: 1.6, torchColor: 0xff9a3c, flicker: 0.12, floorColor: 0x95795a, floorDark: 0.78};

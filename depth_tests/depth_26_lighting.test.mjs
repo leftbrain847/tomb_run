@@ -53,3 +53,21 @@ test('depth 26: generated levels carry their band', () => {
     }
   }
 });
+
+// the render must use the band: these read the wiring in src/index.html, so deleting a line fails a test
+import { readFileSync } from 'node:fs';
+const HTML = readFileSync(new URL('../src/index.html', import.meta.url), 'utf8');
+
+test('depth 26: render sets fog from the band (not a fixed value)', () => {
+  assert.match(HTML, /scene\.fog = new THREE\.Fog\(0x120e0b, 18, LB\.fogFar\);/);
+});
+
+test('depth 26: render drives the hero torch from torchFor each frame', () => {
+  assert.match(HTML, /const tch = LIGHTING\.torchFor\(LB, t\);/);
+  assert.match(HTML, /heroTorch\.distance = tch\.distance;/);
+  assert.match(HTML, /heroTorch\.intensity = tch\.intensity;/);
+});
+
+test('depth 26: render keeps its frame loop scheduled', () => {
+  assert.match(HTML, /^requestAnimationFrame\(frame\);$/m);
+});

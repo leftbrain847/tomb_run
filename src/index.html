@@ -4065,17 +4065,18 @@ OBSTACLES.spikes = {
 };
 
 
-// ---- swinging log: a full-width log on a pendulum along u; its bottom clears the floor by 0.4 only
-const LOG_LEN = 2.2, LOG_R = 0.45;
+// ---- swinging log: a full-width log on a pendulum along u. At the bottom of the swing its underside clears the floor by
+// LOG_CLEAR only (it can't be jumped); at the top of each swing it rises over the head, which is when you pass under it.
+const LOG_LEN = 2.1, LOG_R = 0.45, LOG_CLEAR = 0.6;
 OBSTACLES.log = {
   name: 'log', minLevel: 4, roomTypes: ['room', 'hall'],
   harder: {amp: 1, period: -1},
-  params: N => ({ period: Math.max(2.0, 3.4 - 0.1*N), amp: Math.min(0.8, 0.5 + 0.02*N) }),
+  params: N => ({ period: Math.max(2.0, 3.4 - 0.1*N), amp: 1.35 }),
   build(R, zs, N, rng){
     const P = this.params(N), pu = zs + FAIR.ZONE/2;
     const hz = {kind:'log', group:'log', room:-1, zs,
-      u0: pu - 1.6 - LOG_R, u1: pu + 1.6 + LOG_R, v0: -R.w/2, v1: R.w/2,
-      pu, pivotY: R.base + LOG_R + 0.4 + LOG_LEN, amp: P.amp, period: P.period, phase: rng()*P.period, frame: frameOf(R), y: R.base};
+      u0: pu - LOG_LEN*Math.sin(P.amp) - LOG_R, u1: pu + LOG_LEN*Math.sin(P.amp) + LOG_R, v0: -R.w/2, v1: R.w/2,
+      pu, pivotY: R.base + LOG_R + LOG_CLEAR + LOG_LEN, amp: P.amp, period: P.period, phase: rng()*P.period, frame: frameOf(R), y: R.base};
     return {hazards:[hz], slabs: [], bounds: []};
   },
   centre(h, t){
@@ -4249,16 +4250,19 @@ OBSTACLES.boulder = {
   name: 'boulder', minLevel: 9, roomTypes: ['hall'],
   harder: {speed: 1},
   params: N => ({ speed: Math.min(5, 3 + 0.1*N) }),
-  build(R, zs, N, rng){
+  // opts.boss: a boss arena keeps the layout it had before the 2026-12-17 rule change (one side, the old period), so
+  // boss difficulty does not move until J tunes it (question 25)
+  build(R, zs, N, rng, solid, opts = {}){
     const vb = this.params(N).speed, S = PHYS.SPEED;
     const radius = (R.w - 0.2)/2, uStart = R.l - 0.5, uEnd = radius + 1.2, endU = uStart + radius + 0.3;
-    // alcove spacing d: the run d/S + 0.4 from one alcove to the next must fit between boulders, so
-    // period = d*(1/S + 1/vb) + 0.4. d is at least the gap from the start point to the first alcove.
-    // alcoves sit evenly between the start point (u = 0.25) and the far end, every gap at most d
+    // alcoves sit evenly between the start point (u = 0.25) and the far end, d apart, on alternate sides, so the run from
+    // one alcove to the next crosses the hall diagonally (a run along one wall would leave the hall). The period fits that
+    // run (leg/S) plus the time the boulder's whole hit band (2*(radius + body radius)) and the gap d take to pass, plus 0.45.
     const span = endU - 0.25, n = Math.max(1, Math.ceil(span/(radius + 2.45 + 0.5)) - 1), d = span/(n + 1);
-    const period = d*(1/S + 1/vb) + 0.45;
+    const sv = R.w/2 + 0.5, leg = Math.hypot(d, 2*sv), band = 2*(radius + PHYS.BODY_R);
+    const period = opts.boss ? d*(1/S + 1/vb) + 0.45 : leg/S + (d + band)/vb + 0.45;
     const alcoves = [];
-    for (let k=1; k<=n; k++) alcoves.push({u: 0.25 + k*d, side: 1, depth: 1.0, width: 1.4});
+    for (let k=1; k<=n; k++) alcoves.push({u: 0.25 + k*d, side: opts.boss || k % 2 ? 1 : -1, depth: 1.0, width: 1.4});
     const hz = {kind:'boulder', group:'boulder', room:-1, zs: 0, u0: uEnd, u1: uStart, v0: -R.w/2, v1: R.w/2,
       uStart, uEnd, speed: vb, radius, period, phase: rng()*period, alcoves, y: R.base, frame: frameOf(R),
       stations: alcoves.map(a => ({u: a.u, v: a.side*(R.w/2 + 0.5)}))};
@@ -5125,7 +5129,7 @@ function placeBoss(lv, N, seed){
     phases.push({kind: ph.kind, dur: ph.dur});
     for (const zs of BOSS.zones){
       // slabs are not used by these kinds (their floor is the arena itself); boulder alcoves join the walkable bounds
-      const out = OBSTACLES[ph.kind].build(R, zs, N, rng, () => false);
+      const out = OBSTACLES[ph.kind].build(R, zs, N, rng, () => false, {boss: true});
       for (const h of out.hazards){ h.phase = i; bossHazards.push(h); }
       if (out.bounds && out.bounds.length) lv.bounds.push(...out.bounds);
     }

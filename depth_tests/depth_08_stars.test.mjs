@@ -39,5 +39,5 @@ test('stars: the win merges the stars into the save and shows them (source check
   const html = readFileSync(new URL('../src/index.html', import.meta.url), 'utf8');
   assert.match(html, /const now = starsFor\(level, SIM\)/);
   assert.match(html, /function renderStars\(\)/);
-  assert.match(html, /function onWin\(\)\{\n  saveWinGems\(\);\n  renderStars\(\);/);
+  assert.match(html, /function onWin\(\)\{\n[\s\S]*?  saveWinGems\(\);\n  renderStars\(\);/);
 });

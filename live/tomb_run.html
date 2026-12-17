@@ -6,6 +6,7 @@ html,body{margin:0;height:100%;overflow:hidden;background:#120e0b;touch-action:n
 canvas{display:block}
 #room{position:fixed;top:14px;left:14px;color:#e8d9bf;font-size:14px;pointer-events:none}
 #gems{position:fixed;top:56px;right:14px;color:#e8d9bf;font-size:14px;pointer-events:none}
+#mute{position:fixed;top:88px;right:14px;z-index:4;width:34px;height:34px;border-radius:50%;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.12);font-size:16px;padding:0}
 .stick{position:fixed;bottom:28px;width:124px;height:124px;border-radius:50%;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.22)}
 .knob{position:absolute;left:50%;top:50%;width:50px;height:50px;margin:-25px 0 0 -25px;border-radius:50%;background:rgba(255,255,255,.3)}
 #camstick{left:24px}
@@ -26,6 +27,7 @@ function embedLoad(L, path, cb){ const buf = new TextEncoder().encode(JSON.strin
 </head><body>
 <div id="room">room_1</div>
 <div id="gems">💎 0</div>
+<button id="mute" type="button" aria-label="sound on or off">🔊</button>
 <div id="banner" class="hide" role="status">Built with Haiku 5.5</div>
 <button id="help" type="button" aria-label="How to play">?</button>
 <div id="intro" role="dialog" aria-labelledby="introTitle"><div class="card">
@@ -5085,6 +5087,7 @@ if (TEST_LV) {
 }
 // the visible part of a death: the sim has already moved the player back to the checkpoint
 function respawn(reason){
+  playDeath(reason);
   const cp = level.checkpoints[SIM.cp];
   attacker.aggro = false; attacker.x = level.attacker.x; attacker.z = level.attacker.z;
   if (boom) { scene.remove(boom.mesh); boom = null; }
@@ -5210,7 +5213,7 @@ function levelInfo(N){
 })();
 // save: run gems are written to localStorage on a win (later items reuse this)
 const SAVE_KEY = 'tomb_run_save_v1';
-function defaultSave(){ return {v:1, gems:{}, wallet:0, levels:{}, badges:{}, relics:{owned:[], equipped:[]}, cosmetics:{owned:[], worn:{}}, stats:{deaths:{}, runs:0}}; }
+function defaultSave(){ return {v:1, gems:{}, wallet:0, levels:{}, badges:{}, relics:{owned:[], equipped:[]}, cosmetics:{owned:[], worn:{}}, stats:{deaths:{}, runs:0}, settings:{muted:false}}; }
 function loadSave(){
   let s = null;
   try { s = JSON.parse(localStorage.getItem(SAVE_KEY)); } catch (e) { s = null; }
@@ -5268,6 +5271,7 @@ function renderStars(){
   document.getElementById('startotal').textContent = 'Stars across levels: ' + starTotals(s);
 }
 function onWin(){
+  SOUNDS.win.forEach((f, i) => setTimeout(() => tone({freq: f, type: 'triangle', dur: 0.25, gain: 0.2}), i * 140));
   saveWinGems();
   renderStars();
   try { localStorage.setItem(PROGRESS_KEY, String(Math.max(clearedLevel(), LEVEL_NO))); } catch (e) {}
@@ -5302,7 +5306,81 @@ function updateWorld(){
     }
   });
   hazardViews.forEach(v => v.update());
+  soundHazards();
 }
+// ---- sound (depth item 27): small synthesized cues, no files; the audio context starts on the first tap
+const AUDIO = {ctx: null, vol: 0.5, muted: false};
+const SOUNDS = {
+  jets:{warn:{freq:140, type:'sawtooth', dur:0.4, gain:0.15}, hit:'noise'},
+  blades:{warn:{freq:600, type:'triangle', dur:0.08, gain:0.15}},
+  spikes:{warn:{freq:900, type:'square', dur:0.05, gain:0.12}},
+  arrows:{warn:{freq:1200, type:'triangle', dur:0.04, gain:0.12}},
+  blocks:{warn:{freq:80, type:'sine', dur:0.3, gain:0.2}},
+  gem:{freq:1320, type:'sine', dur:0.15, slide:1760, gain:0.2},
+  death:{freq:220, type:'sawtooth', dur:0.5, slide:80, gain:0.2},
+  win:[523, 659, 784, 1046]
+};
+function ensureAudio(){
+  if (AUDIO.ctx) return;
+  try { const C = window.AudioContext || window.webkitAudioContext; if (C) AUDIO.ctx = new C(); } catch (e) {}
+}
+document.addEventListener('pointerdown', ensureAudio);
+function tone(o){
+  if (!AUDIO.ctx || AUDIO.muted) return;
+  try {
+    const c = AUDIO.ctx, t0 = c.currentTime, osc = c.createOscillator(), g = c.createGain();
+    const gain = (o.gain ?? 0.2) * AUDIO.vol * (o.scale ?? 1);
+    osc.type = o.type || 'sine';
+    osc.frequency.setValueAtTime(o.freq, t0);
+    if (o.slide) osc.frequency.linearRampToValueAtTime(o.slide, t0 + o.dur);
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(Math.max(0.0002, gain), t0 + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + o.dur);
+    osc.connect(g).connect(c.destination);
+    osc.start(t0); osc.stop(t0 + o.dur + 0.02);
+  } catch (e) {}
+}
+function noiseBurst(o){
+  if (!AUDIO.ctx || AUDIO.muted) return;
+  try {
+    const c = AUDIO.ctx, t0 = c.currentTime, len = Math.floor(c.sampleRate * o.dur);
+    const buf = c.createBuffer(1, len, c.sampleRate), d = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = Math.random()*2 - 1;
+    const src = c.createBufferSource(); src.buffer = buf;
+    const f = c.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = o.filterFreq || 800;
+    const g = c.createGain(), gain = (o.gain ?? 0.25) * AUDIO.vol;
+    g.gain.setValueAtTime(gain, t0); g.gain.exponentialRampToValueAtTime(0.0001, t0 + o.dur);
+    src.connect(f).connect(g).connect(c.destination); src.start(t0);
+  } catch (e) {}
+}
+// one warning per switch-on: the cue is louder when the hero is near the hazard's room
+const warnPrev = level.hazards.map(() => false);
+function soundHazards(){
+  level.hazards.forEach((h, i) => {
+    const o = OBSTACLES[h.kind], cfg = SOUNDS[h.kind];
+    if (!o || !o.warn || !cfg || !cfg.warn) return;
+    const now = !!o.warn(h, SIM.t);
+    if (now && !warnPrev[i]){
+      const R = level.rooms[h.room], d = R ? Math.hypot(p.x - R.O.x, p.z - R.O.z) : 0;
+      tone(Object.assign({}, cfg.warn, {scale: clamp(1 - d/14, 0, 1)}));
+    }
+    warnPrev[i] = now;
+  });
+}
+function playDeath(reason){
+  tone(SOUNDS.death);
+  if (reason === 'fire' && SOUNDS.jets.hit === 'noise') noiseBurst({dur: 0.3, filterFreq: 600, gain: 0.25});
+}
+const muteBtn = document.getElementById('mute');
+function setMuted(m){
+  AUDIO.muted = m;
+  muteBtn.textContent = m ? '🔇' : '🔊';
+  const sv = loadSave(); sv.settings = Object.assign({}, sv.settings, {muted: m}); writeSave(sv);
+}
+AUDIO.muted = !!loadSave().settings?.muted;
+muteBtn.textContent = AUDIO.muted ? '🔇' : '🔊';
+muteBtn.addEventListener('click', e => { e.stopPropagation(); setMuted(!AUDIO.muted); });
+
 // ---- gems: one mesh per gem, hidden once picked up; a sparkle burst and "+value" on pickup; run total top-right
 const GEM_BY_ID = Object.fromEntries((level.gems || []).map(g => [g.id, g]));
 const gemMeshes = (level.gems || []).map(g => {
@@ -5318,6 +5396,7 @@ const gemMeshes = (level.gems || []).map(g => {
 const sparkles = [];
 function gemPickup(g){
   const col = GEMS.kinds[g.kind].color;
+  tone(SOUNDS.gem);
   for (let k = 0; k < 6; k++){
     const sp = new THREE.Sprite(new THREE.SpriteMaterial({map: haloTex, color: col, transparent: true, depthWrite: false}));
     sp.scale.set(0.25, 0.25, 1); sp.position.set(g.x, g.y, g.z); scene.add(sp);

@@ -127,3 +127,19 @@ test('gems: the save credits only gems a seed has not paid out (source check)', 
   assert.match(html, /if \(!g \|\| prev\.includes\(id\)\) continue;/);
   assert.match(html, /function saveWinGems\(\)\{\n  try \{/);
 });
+
+test('gems: rare tiers sit in risky spots, and the tier mix stays near the design', () => {
+  const cnt = {}; let total = 0;
+  for (const N of [2, 6, 12, 20, 33, 40]) for (const s of SEEDS) {
+    for (const g of T.generateLevel(N, s).gems) {
+      cnt[g.kind] = (cnt[g.kind] || 0) + 1; total++;
+      if (T.GEMS.kinds[g.kind].risk === 2) assert.equal(g.risk, 2, `${g.kind} not in a risk-2 spot`);
+    }
+  }
+  assert.ok(total > 1000, `too few gems to judge the mix (${total})`);
+  // tolerance: each tier within 8 percentage points of its designed rarity (see docs/questions_for_j.md item 5)
+  for (const k of Object.keys(T.GEMS.kinds)) {
+    const share = (cnt[k] || 0) / total, want = T.GEMS.kinds[k].rarity;
+    assert.ok(Math.abs(share - want) <= 0.08, `${k}: ${(share*100).toFixed(1)}% vs designed ${(want*100).toFixed(0)}%`);
+  }
+});

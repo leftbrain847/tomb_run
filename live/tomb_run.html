@@ -4393,8 +4393,8 @@ function placeGems(lv, N, seed){
   };
   const standable = (x, z) => inBoundsSim(lv, x, z) && !pillarHitSim(lv, x, z, 0.3) && groundAtSim(lv, sim, x, z) !== null;
   // search up to 20 spots in room ri for one at risk >= need
-  const findSpot = (ri, R, need) => {
-    for (let c = 0; c < 20; c++){
+  const findSpot = (ri, R, need, tries) => {
+    for (let c = 0; c < tries; c++){
       const u = 0.8 + grng() * Math.max(0, R.l - 1.6), v = (grng() - 0.5) * Math.max(0, R.w - 1.2);
       const w = RW(R, u, v);
       if (!standable(w.x, w.z)) continue;
@@ -4408,9 +4408,9 @@ function placeGems(lv, N, seed){
     const R = lv.rooms[ri];
     if (R.type === 'stairs') continue;
     for (let n = 0; n < GEMS.perRoom(N); n++){
-      let kind = pickKind();
-      let spot = findSpot(ri, R, GEMS.kinds[kind].risk);
-      if (!spot){ kind = 'topaz'; spot = findSpot(ri, R, 0); }   // no riskier spot: downgrade the tier
+      // rare tiers are never downgraded: they get a wider search for a risky spot, and if there is none the gem is skipped
+      const kind = pickKind(), need = GEMS.kinds[kind].risk;
+      const spot = findSpot(ri, R, need, need > 0 ? 200 : 20);
       if (!spot) continue;
       const floor = groundAtSim(lv, sim, spot.x, spot.z);
       const y = floor + (spot.risk >= 1 && grng() < 0.25 ? 2.2 : 0.9);

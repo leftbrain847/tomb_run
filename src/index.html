@@ -44,7 +44,7 @@ canvas{display:block}
 <button id="introOk" type="button">Got it</button>
 </div></div>
 
-<div id="levels" style="position:fixed;inset:0;background:#120e0b;color:#e8d9bf;z-index:10;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;font-family:system-ui,sans-serif;text-align:center"><div style="font-size:24px">Next level</div><div id="lvlinfo" style="font-size:14px;opacity:.85;max-width:320px;min-height:60px"></div><button id="lvlplay" type="button" class="lvlbtn">Play</button><button id="lvlreplay" type="button" class="lvlbtn" style="display:none">Replay</button><button id="lvldaily" type="button" class="lvlbtn">Daily tomb</button><button id="lvlrelics" type="button" class="lvlbtn">Relics</button><button id="lvltrials" type="button" class="lvlbtn">Trials</button><div id="trialbox" style="display:none;flex-direction:column;gap:6px;max-height:50vh;overflow:auto;width:min(92vw,360px)"></div><button id="lvljournal" type="button" class="lvlbtn">Journal</button></div>
+<div id="levels" style="position:fixed;inset:0;background:#120e0b;color:#e8d9bf;z-index:10;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;font-family:system-ui,sans-serif;text-align:center"><div style="font-size:24px">Next level</div><div id="lvlinfo" style="font-size:14px;opacity:.85;max-width:320px;min-height:60px"></div><button id="lvlplay" type="button" class="lvlbtn">Play</button><button id="lvlreplay" type="button" class="lvlbtn" style="display:none">Replay</button><button id="lvldaily" type="button" class="lvlbtn">Daily tomb</button><button id="lvlrelics" type="button" class="lvlbtn">Relics</button><button id="lvlmode" type="button" class="lvlbtn">Mode</button><button id="lvltrials" type="button" class="lvlbtn">Trials</button><div id="trialbox" style="display:none;flex-direction:column;gap:6px;max-height:50vh;overflow:auto;width:min(92vw,360px)"></div><button id="lvljournal" type="button" class="lvlbtn">Journal</button></div>
 <div id="over" style="display:none;position:fixed;inset:0;background:rgba(18,14,11,.85);color:#e8d9bf;flex-direction:column;align-items:center;justify-content:center;gap:16px;z-index:5"><div style="font-size:24px">Game over</div><div style="font-size:14px;opacity:.7">You reached the ruby</div><button id="restart" style="padding:12px 28px;border-radius:24px;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.12);color:#e8d9bf;font-size:16px">Restart</button><div id="lvlbtns" style="display:none;gap:10px;flex-wrap:wrap;justify-content:center"><button id="nextlvl" type="button" class="lvlbtn">Next level</button><button id="replay" type="button" class="lvlbtn">Replay</button><button id="levelsback" type="button" class="lvlbtn">Level select</button></div></div><style>.lvlbtn{padding:10px 18px;border-radius:24px;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.12);color:#e8d9bf;font-size:15px}</style>
 <div id="camstick" class="stick"><div class="knob"></div></div>
 <div id="movestick" class="stick"><div class="knob"></div></div>
@@ -4779,13 +4779,15 @@ function pullGem(q, p, R, dt){
   const s = Math.min(d, RELIC_CFG.pullSpeed*dt) / d;
   q.x += (p.x - q.x)*s; q.z += (p.z - q.z)*s;
 }
-function createSim(lv, {respawn = false, relics = [], curses = []} = {}){
-  const cp = lv.checkpoints[0], mods = relicMods(relics);
+function createSim(lv, {respawn = false, relics = [], curses = [], mode = 'normal'} = {}){
+  const cp = lv.checkpoints[0], mods = relicMods(relics), M0 = MODES[resolveMode(mode)];
+  for (const k of Object.keys(M0.mods)) addRelicMod(mods, k, M0.mods[k]);
+  mods.shields = Math.max(0, mods.shields);
   const sim = {t: 0, ht: 0, p: {x: cp.x, y: cp.y, z: cp.z, vy: 0, grounded: true}, cp: 0, dead: null, event: null,
     won: false, respawn, deaths: 0, gone: lv.slabs.map(() => false), touch: lv.slabs.map(() => null),
     goneT: lv.slabs.map(() => null), got: new Set(), bank: new Set(), gemEvents: [], touchedPlank: false,
     mods, relics: relics.slice(), shieldsLeft: mods.shields, invulnUntil: -Infinity, jumpsLeft: 0, gemPos: {}, notes: [],
-    curses: [], payout: 1, cursedGems: new Set(), curseEvents: []};
+    curses: [], payout: 1, cursedGems: new Set(), curseEvents: [], permadeath: M0.permadeath};
   for (const id of curses) applyCurse(sim, id);
   return sim;
 }
@@ -4793,6 +4795,7 @@ function dieSim(lv, sim, reason, kind = null){
   sim.lastKill = kind || reason;
   if (!GEMS.keepOnDeath) sim.got.clear();   // gems since the last checkpoint reappear
   if (sim.mods.noCheckpointBank) sim.bank.clear();  // Idol of Greed: a death loses every gem of the run
+  if (sim.permadeath) { sim.dead = reason; sim.event = reason; sim.deaths++; return; }   // hardcore: the run ends here
   if (!sim.respawn) { sim.dead = reason; return; }
   const cp = lv.checkpoints[sim.cp];
   Object.assign(sim.p, {x: cp.x, y: cp.y, z: cp.z, vy: 0, grounded: true});
@@ -4855,6 +4858,52 @@ function simStep(lv, sim, input, dt){
   if (!sim.won && Math.hypot(p.x - lv.ruby.x, p.z - lv.ruby.z) < 1.8){ sim.won = true; bankGems(sim); }
 }
 
+// ---- modes (depth item 29): normal, assist (more time and shields; its stars and badges are marked A) and hardcore
+// (one death ends the run; its records live in save.hc). A mode's mods merge into sim.mods like a relic.
+// normalCredit: false means the run may not move any normal record (daily, trial, set and badge credit).
+const MODES = {
+  normal:   {label: 'Normal', mods: {}, permadeath: false, normalCredit: true},
+  assist:   {label: 'Assist', mods: {hazardTimeMult: 0.75, shields: 2}, permadeath: false, normalCredit: false},
+  hardcore: {label: 'Hardcore', mods: {}, permadeath: true, normalCredit: true}
+};
+const MODE_ORDER = ['normal', 'assist', 'hardcore'];
+// a mode name from outside (the save, a URL): only a string that is an own key of MODES counts, anything else is normal
+function resolveMode(m){ return typeof m === 'string' && Object.prototype.hasOwnProperty.call(MODES, m) ? m : 'normal'; }
+function nextMode(mode){ return MODE_ORDER[(MODE_ORDER.indexOf(resolveMode(mode)) + 1) % MODE_ORDER.length]; }
+function modeCredits(mode){ return MODES[resolveMode(mode)].normalCredit; }
+// the daily record after a run: an assist run leaves the streak and the best alone (returns null, nothing to write)
+function dailyCredit(mode, daily, ymd, timeSec){ return modeCredits(mode) ? dailyUpdate(daily, ymd, timeSec) : null; }
+// the trial record after one crossing: an assist crossing leaves it alone; a hardcore death is a failed crossing (deaths > 0)
+function trialRecordAfter(mode, rec, kind, crossing){
+  const next = {streak: rec.streak, best: rec.best, passed: rec.passed};
+  if (!modeCredits(mode)) return next;
+  next.streak = trialAfter(kind, rec.streak, crossing);
+  if (crossing.deaths === 0 && (rec.best === null || crossing.time < rec.best)) next.best = Math.round(crossing.time * 10) / 10;
+  if (next.streak >= TRIALS[kind].need.crossings) next.passed = true;
+  return next;
+}
+// a set gem counts toward a set only in a mode that credits; assist runs get no set relic
+function creditSetFor(mode, sv, setId, level){ return modeCredits(mode) ? creditSet(sv, setId, level) : null; }
+// the gems a run writes to the save: assist runs leave set gems out, so a later normal run of the same seed can still find them
+function gemsToCredit(mode, ids, byId){ return [...ids].filter(id => !(byId[id] && byId[id].set) || modeCredits(mode)); }
+// the badges that can block a new earn: an assist earn ('A <date>') never blocks a normal run (the normal earn overwrites it)
+function badgeHaves(mode, save){
+  const all = (save && save.badges) || {};
+  if (!modeCredits(mode)) return all;
+  return Object.fromEntries(Object.entries(all).filter(([, v]) => !String(v).startsWith('A ')));
+}
+// the end screen's star record for a level: normal shows the normal stars, assist its own stars (marked A), hardcore save.hc.
+// A missing or odd field gives an empty record, never an error.
+function endStarsFor(mode, save, key){
+  const m = resolveMode(mode);
+  const obj = x => (x && typeof x === 'object') ? x : {};
+  const s = obj(save);
+  const stars = m === 'hardcore' ? obj(obj(obj(s.hc)[key]).stars)
+    : m === 'assist' ? obj(obj(obj(s.levels)[key]).assistStars)
+    : obj(obj(obj(s.levels)[key]).stars);
+  return {stars, assist: m === 'assist'};
+}
+
 // ---- trial rooms (depth item 30): master one obstacle to earn its relic. A trial is that obstacle's test room at its
 // minLevel + levelOffset. One crossing is one page load: it counts as clean when the hero took no death and reached the
 // far end within need.time seconds. The trial passes after need.crossings clean crossings in a row.
@@ -4888,7 +4937,7 @@ function trialUnlocked(kind, cleared){
   return cleared + TRIAL_CFG.unlockAhead >= OBSTACLES[kind].minLevel;
 }
 
-const TOMB = {TRIAL_CFG, TRIALS, trialLevel, trialAfter, trialUnlocked, GEMS, placeGems, CURSES, CURSE_RULES, placeCurses, applyCurse, bankGems, SETS, SET_CFG, creditSet, setDots, STARS, starsFor, BADGES, BADGE_CFG, runStats, newBadges,
+const TOMB = {MODES, resolveMode, nextMode, modeCredits, dailyCredit, trialRecordAfter, creditSetFor, gemsToCredit, badgeHaves, endStarsFor, TRIAL_CFG, TRIALS, trialLevel, trialAfter, trialUnlocked, GEMS, placeGems, CURSES, CURSE_RULES, placeCurses, applyCurse, bankGems, SETS, SET_CFG, creditSet, setDots, STARS, starsFor, BADGES, BADGE_CFG, runStats, newBadges,
   RELICS, SLOTS, RELIC_UNLOCK, RELIC_CFG, RELIC_DEFAULTS, relicMods, slotCount, unlockedRelics, equippedRelics, gemWorth,
   DAILY, LEADERBOARD, dailySpec, dailyUpdate, dailyShare, prevDay, localYmd, dayOfYear, fmtClock, LIGHTING, PHYS, FAIR, RULES, OBSTACLES, HANDMADE, makeRng, generateLevel, buildTestLevel, routeOK, createSim, simStep, dieSim,
   assemble, genLayout, slabIndexAt, groundAtSim, canMoveSim, RW, worldRect};
@@ -4901,6 +4950,8 @@ const SEED = QS.has('seed') ? (parseInt(QS.get('seed'), 10) >>> 0) : (Math.floor
 const TEST_KIND = QS.get('test');
 const TEST_LV = TEST_KIND ? buildTestLevel(TEST_KIND, LEVEL_NO, SEED, {orient: parseInt(QS.get('orient') || '0', 10) || 0}) : null;
 const TRIAL_KIND = TRIALS[QS.get('trial')] ? QS.get('trial') : null;
+const SAVE_KEY = 'tomb_run_save_v1';   // declared before RUN_MODE, which reads the save at load (depth 29 review fix 1)
+const RUN_MODE = (() => { try { const m = loadSave().mode; return resolveMode(m); } catch (e) { return 'normal'; } })();
 const level = TEST_LV || (TRIAL_KIND ? trialLevel(TRIAL_KIND) : (LEVEL_NO > 1 ? generateLevel(LEVEL_NO, SEED) : HANDMADE));
 const PROGRESS_KEY = 'tomb_run_cleared';
 function clearedLevel(){ try { return parseInt(localStorage.getItem(PROGRESS_KEY), 10) || 0; } catch (e) { return 0; } }
@@ -5371,10 +5422,9 @@ function segDist(px,py,ax,ay,bx,by){
   return Math.hypot(wx-vx*h, wy-vy*h);
 }
 
-const SAVE_KEY = 'tomb_run_save_v1';
 // the relics a run starts with: equipped in the save, owned, within the slot count
 function startRelics(){ try { const s = loadSave(); return equippedRelics(s, starTotals(s)); } catch (e) { return []; } }
-let SIM = createSim(level, {respawn: true, relics: startRelics()}), p = SIM.p;
+let SIM = createSim(level, {respawn: true, relics: startRelics(), mode: RUN_MODE}), p = SIM.p;
 let won = false, theta = 0, pitch = 0.95, t = 0, last = performance.now();
 let FRAME_DT = 0.016;
 let boom = null, note = "", noteT = 0, shownLabel = "", FRAMES = 0;
@@ -5390,6 +5440,7 @@ if (TEST_LV) {
 // the visible part of a death: the sim has already moved the player back to the checkpoint
 function respawn(reason){
   playDeath(reason);
+  if (SIM.permadeath) { runOver(); return; }   // hardcore: no respawn
   const cp = level.checkpoints[SIM.cp];
   attacker.aggro = false; attacker.x = level.attacker.x; attacker.z = level.attacker.z;
   if (boom) { scene.remove(boom.mesh); boom = null; }
@@ -5487,9 +5538,14 @@ fitCanvas();
 renderer.domElement.addEventListener('pointerdown', e => throwBoomerang(e.clientX, e.clientY));
 const overlay = document.getElementById('over');
 function restart(){
-  won = false; SIM = createSim(level, {respawn: true, relics: startRelics()}); p = SIM.p;
+  won = false; SIM = createSim(level, {respawn: true, relics: startRelics(), mode: RUN_MODE}); p = SIM.p;
   attacker.alive = true; attacker.grp.visible = true;
-  respawn(null); noteT = 0; overlay.style.display = 'none';
+  if (SIM.permadeath) {   // hardcore: a fresh run, not a death (respawn would end it)
+    attacker.aggro = false; attacker.x = level.attacker.x; attacker.z = level.attacker.z;
+    if (boom) { scene.remove(boom.mesh); boom = null; }
+    note = '';
+  } else respawn(null);
+  noteT = 0; overlay.style.display = 'none';
   document.getElementById('lvlbtns').style.display = 'none'; document.getElementById('restart').style.display = '';
 }
 document.getElementById('restart').addEventListener('click', e => { e.stopPropagation(); restart(); });
@@ -5527,6 +5583,18 @@ function loadSave(){
   return Object.assign(d, s);
 }
 function writeSave(s){ try { localStorage.setItem(SAVE_KEY, JSON.stringify(s)); } catch (e) {} }
+// hardcore: the run is over; count the attempt in save.hc and go back to the level select
+function runOver(){
+  if (TRIAL_KIND) recordTrialCrossing();   // a hardcore death resets the trial streak (a failed crossing)
+  try {
+    const s = loadSave(), key = LEVEL_NO + ':' + SEED;
+    s.hc = s.hc || {};
+    s.hc[key] = {...(s.hc[key] || {}), runs: ((s.hc[key] && s.hc[key].runs) || 0) + 1};
+    writeSave(s);
+  } catch (e) {}
+  note = 'Run over (hardcore): back to the level select'; noteT = 2.5;
+  setTimeout(() => { location.search = ''; }, 2500);
+}
 function recordDeath(kind){
   if (!kind) return;
   try {
@@ -5542,17 +5610,23 @@ function saveWinGems(){
     const prev = (s.levels[key] && s.levels[key].bestGems) || [];
     // credit only gems this seed has not already paid out (a replay of the same seed must not pay twice)
     const rewards = [];
-    for (const id of SIM.bank){
+    const kept = gemsToCredit(RUN_MODE, SIM.bank, GEM_BY_ID);
+    for (const id of kept){
       const g = GEM_BY_ID[id];
       if (!g || prev.includes(id)) continue;
       s.gems[g.kind] = (s.gems[g.kind] || 0) + 1;
       s.wallet += gemWorth(g.kind, SIM.mods, SIM.payout);
-      if (g.set){ const r = creditSet(s, g.set, LEVEL_NO); if (r) rewards.push(r); }
+      if (g.set){ const r = creditSetFor(RUN_MODE, s, g.set, LEVEL_NO); if (r) rewards.push(r); }
     }
-    const now = starsFor(level, SIM), old = (s.levels[key] && s.levels[key].stars) || {};
+    const now = starsFor(level, SIM), rec = s.levels[key] || {};
+    // assist stars sit in their own field (marked A); hardcore stars go to save.hc; normal stars are unchanged
+    const field = RUN_MODE === 'assist' ? 'assistStars' : 'stars';
+    const old = RUN_MODE === 'hardcore' ? ((s.hc && s.hc[key] && s.hc[key].stars) || {}) : (rec[field] || {});
     const best = {};
     for (const k of STARS.list) best[k] = !!(old[k] || now[k]);
-    s.levels[key] = {...(s.levels[key] || {}), bestGems: [...new Set([...prev, ...SIM.bank])], stars: best};
+    s.levels[key] = {...rec, bestGems: [...new Set([...prev, ...kept])]};
+    if (RUN_MODE === 'hardcore'){ s.hc = s.hc || {}; s.hc[key] = {...(s.hc[key] || {}), stars: best}; }
+    else s.levels[key][field] = best;
     writeSave(s);
     if (rewards.length) showToast('Relic unlocked: ' + rewards.map(id => RELICS[id].name).join(', '));
   } catch (e) { /* a save problem must never stop the game loop */ }
@@ -5568,7 +5642,7 @@ function starTotals(s){
 }
 function renderStars(){
   if (TRIAL_KIND) return;
-  const s = loadSave(), mine = (s.levels[LEVEL_NO + ':' + SEED] && s.levels[LEVEL_NO + ':' + SEED].stars) || {};
+  const s = loadSave(), shown = endStarsFor(RUN_MODE, s, LEVEL_NO + ':' + SEED), mine = shown.stars;
   const labels = {finish: 'Cleared', allGems: 'All gems', noDeath: 'No deaths', par: 'Par time'};
   let row = document.getElementById('stars');
   if (!row){
@@ -5585,13 +5659,18 @@ function renderStars(){
     const l = document.createElement('div'); l.style.cssText = 'font-size:11px;opacity:.7'; l.textContent = labels[k];
     cell.appendChild(l); row.appendChild(cell);
   }
+  if (shown.assist){
+    const a = document.createElement('div'); a.id = 'stars-assist'; a.title = 'Assist run'; a.textContent = 'A';
+    a.style.cssText = 'font-size:14px;opacity:.8;align-self:center'; row.appendChild(a);
+  }
   document.getElementById('startotal').textContent = 'Stars across levels: ' + starTotals(s);
 }
 function checkBadges(){
   try {
-    const s = loadSave(), earned = newBadges(runStats(level, SIM), s);
+    if (RUN_MODE === 'hardcore') return;   // hardcore badges do not count
+    const s = loadSave(), earned = newBadges(runStats(level, SIM), {...s, badges: badgeHaves(RUN_MODE, s)});
     if (!earned.length) return;
-    const day = new Date().toISOString().slice(0, 10);
+    const day = (RUN_MODE === 'assist' ? 'A ' : '') + new Date().toISOString().slice(0, 10);
     for (const b of earned) s.badges[b.id] = day;
     writeSave(s);
     showBadgeToast(earned);
@@ -5615,7 +5694,9 @@ function showToast(text){
 function saveDaily(){
   try {
     const s = loadSave(), today = localYmd(new Date());
-    s.daily = dailyUpdate(s.daily, today, Math.round(SIM.t * 100) / 100);
+    const next = dailyCredit(RUN_MODE, s.daily, today, Math.round(SIM.t * 100) / 100);
+    if (!next) return null;   // assist: the streak and the best stay as they were
+    s.daily = next;
     writeSave(s);
     return s.daily;
   } catch (e) { return null; }
@@ -5644,24 +5725,23 @@ function recordTrialCrossing(){
   try {
     const s = loadSave();
     s.trials = s.trials || {};
-    const rec = s.trials[TRIAL_KIND] || {streak: 0, best: null, passed: false};
+    const old = s.trials[TRIAL_KIND] || {streak: 0, best: null, passed: false};
     const crossing = {deaths: SIM.deaths, time: SIM.t};
-    rec.streak = trialAfter(TRIAL_KIND, rec.streak, crossing);
-    if (crossing.deaths === 0 && (rec.best === null || SIM.t < rec.best)) rec.best = Math.round(SIM.t * 10) / 10;
-    if (rec.streak >= TRIALS[TRIAL_KIND].need.crossings && !rec.passed){
-      rec.passed = true;
+    const rec = trialRecordAfter(RUN_MODE, old, TRIAL_KIND, crossing);
+    if (rec.passed && !old.passed){
       const reward = TRIALS[TRIAL_KIND].reward;
       if (!s.relics.owned.includes(reward)) { s.relics.owned.push(reward); showToast('Relic unlocked: ' + RELICS[reward].name); }
     }
     s.trials[TRIAL_KIND] = rec;
     writeSave(s);
-    TRIAL_RESULT = {streak: rec.streak, need: TRIALS[TRIAL_KIND].need, passed: rec.passed, clean: crossing.deaths === 0 && crossing.time <= TRIALS[TRIAL_KIND].need.time};
+    TRIAL_RESULT = {streak: rec.streak, need: TRIALS[TRIAL_KIND].need, passed: rec.passed, credited: modeCredits(RUN_MODE), clean: crossing.deaths === 0 && crossing.time <= TRIALS[TRIAL_KIND].need.time};
   } catch (e) { TRIAL_RESULT = null; }
 }
 let TRIAL_RESULT = null;
 function trialText(){
   if (!TRIAL_RESULT) return 'Trial result could not be saved.';
   const r = TRIAL_RESULT, n = r.need.crossings;
+  if (!r.credited) return 'Assist crossings do not count toward trial relics. Replay in Normal or Hardcore mode.';
   if (r.passed) return 'Trial passed: ' + n + ' clean crossings in a row. Relic: ' + RELICS[TRIALS[TRIAL_KIND].reward].name + '.';
   return (r.clean ? 'Clean crossing' : 'Not clean (a death, or over ' + r.need.time + ' s)') + '. Streak ' + r.streak + ' of ' + n + '. Replay for the next crossing.';
 }
@@ -5681,7 +5761,7 @@ function onWin(){
     const d = saveDaily();
     document.getElementById('nextlvl').style.display = 'none';
     document.getElementById('replay').style.display = 'none';
-    overlay.children[1].textContent = 'Daily tomb done. Come back tomorrow for a new one.';
+    overlay.children[1].textContent = modeCredits(RUN_MODE) ? 'Daily tomb done. Come back tomorrow for a new one.' : 'Assist runs do not count toward the daily tomb.';
     if (d) showDaily(d);
   }
 }
@@ -5911,6 +5991,13 @@ function openRelics(){
   r.style.display = 'block';
 }
 document.getElementById('lvlrelics').addEventListener('click', e => { e.stopPropagation(); openRelics(); });
+// the mode is kept in the save; changing it reloads the level select
+document.getElementById('lvlmode').textContent = 'Mode: ' + MODES[RUN_MODE].label;
+document.getElementById('lvlmode').addEventListener('click', e => {
+  e.stopPropagation();
+  try { const s = loadSave(); s.mode = nextMode(RUN_MODE); writeSave(s); } catch (err) {}
+  location.reload();
+});
 // the trials list: each obstacle shows its lock, streak and best clean time; an unlocked one starts its trial
 document.getElementById('lvltrials').addEventListener('click', e => {
   e.stopPropagation();

@@ -79,3 +79,10 @@ PR #15 also carries one line in docs/depth_plan.md. CLAUDE.md wants referee chan
 - Blocked: nothing. The step file says the cursed gem sits in room 1 near the start, off the main line. The generator has no main-line definition, so it uses risk 1 or more (near a hazard), as the cheapest reading.
 - Options: (a) risk 1 or more in room 1 (built); (b) any standable spot in room 1; (c) a spot off the route found by routeOK.
 - Default: (a). Change CURSE_RULES.minRisk to 0 to take (b). Option (c) needs a new route notion and is not built.
+
+## 9. Trial rooms: log and boulder trials are unbeatable for now (depth item 30)
+- Item: 30 (trial rooms), branch depth_30_trials. The trial for log (TRIALS.log) and boulder (TRIALS.boulder) is in the file but cannot be passed: the fairness bot already fails both rooms (zone: log, zone: boulder), so the trial inherits the same failure.
+- Blocked: the trial is unbeatable until the obstacle rule is tuned (see questions 6 and 7).
+- Options: (a) leave both listed, unbeatable; (b) hide them from the Trials list until the obstacle passes; (c) drop the two trials.
+- Default: (a). The trial list shows them, and the fix is the obstacle rule, not the trial.
+- Also: the unlock rule (cleared + 1 >= minLevel) is a default. Change TRIAL_CFG.unlockAhead to 0 for "cleared >= minLevel".

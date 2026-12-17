@@ -4897,10 +4897,12 @@ function pullGem(q, p, R, dt){
   q.x += (p.x - q.x)*s; q.z += (p.z - q.z)*s;
 }
 // New moves (depth item 13). Each move unlocks from the save: stars total, or the cleared level.
-// Only the slide is wired so far (PR a); the other moves are config for their own PRs.
+// Slide (PR a) and ledge grab (PR b) are wired; whip and wall jump are config for their own PRs.
+// ledge: grace = jump window after leaving an edge (seconds); reach = how far off the slab edge a grab works;
+// band = how far the slab top may sit above the feet when the grab takes hold.
 const MOVES = {
   slide:    {unlock:{stars:8}, dur:0.6, height:0.9, speedMult:1.25, cooldown:0.4},
-  ledge:    {unlock:{level:10}, grace:0.25, reach:0.45},
+  ledge:    {unlock:{level:10}, grace:0.25, reach:0.45, band:0.6},
   whip:     {unlock:{level:15}, range:5.5, swingT:0.9},
   walljump: {unlock:{level:25}, push:6, up:8.5}
 };
@@ -4921,7 +4923,7 @@ function createSim(lv, {respawn = false, relics = [], curses = [], mode = 'norma
     mods, relics: relics.slice(), shieldsLeft: mods.shields, invulnUntil: -Infinity, jumpsLeft: 0, gemPos: {}, notes: [],
     curses: [], payout: 1, cursedGems: new Set(), curseEvents: [], permadeath: M0.permadeath,
     phase: 'run', escT: 0, front: 0, escAt: null, collapsed: lv.slabs.map(() => false),
-    moves: new Set(moves.filter(k => MOVES[k])), slideT: 0, slideCool: 0, slideReq: false};
+    moves: new Set(moves.filter(k => MOVES[k])), slideT: 0, slideCool: 0, slideReq: false, coyoteT: 0};
   for (const id of curses) applyCurse(sim, id);
   return sim;
 }
@@ -4937,11 +4939,27 @@ function dieSim(lv, sim, reason, kind = null){
   sim.event = reason; sim.deaths++;
   if (sim.phase === 'escape') restartEscape(lv, sim);
 }
+// ledge grab (depth item 13, PR b): a body that falls past a slab's top edge, within reach of it and with the top at most
+// band above the feet at the end of the step, is pulled onto the nearest point of that slab. Only from above the top
+// (y0 > top), so a body that walks off a ledge at its own height is not caught and can still fall.
+function ledgeGrabSim(lv, sim, p, y0){
+  const L = MOVES.ledge;
+  for (let i=0; i<lv.slabs.length; i++){
+    const s = lv.slabs[i];
+    if (sim.gone[i] || s.stair || !slabSolid(s, sim.t)) continue;
+    if (!(y0 > s.y && p.y < s.y && s.y - p.y <= L.band)) continue;
+    const cx = Math.min(Math.max(p.x, s.x0), s.x1), cz = Math.min(Math.max(p.z, s.z0), s.z1);
+    if (Math.hypot(p.x - cx, p.z - cz) > L.reach) continue;
+    Object.assign(p, {x: cx, z: cz, y: s.y, vy: 0, grounded: true});
+    return true;
+  }
+  return false;
+}
 // one step (dt at most 0.05): (mx, mz) is a world direction of length at most 1; jump asks for a jump now
 function simStep(lv, sim, input, dt){
   if (sim.dead || sim.won) return;
   dt = Math.min(dt, 0.05);
-  const p = sim.p, M = sim.mods;
+  const p = sim.p, M = sim.mods, y0 = p.y;
   // slide (depth item 13, PR a): a press on the ground starts MOVES.slide.dur of low, fast movement
   sim.slideCool = Math.max(0, sim.slideCool - dt);
   if (sim.slideT > 0){   // the cooldown starts when the slide ends
@@ -4964,10 +4982,14 @@ function simStep(lv, sim, input, dt){
   const g = groundAtSim(lv, sim, p.x, p.z), gy = g === null ? -1e9 : g;
   // the first jump needs ground, as before; extra jumps (spring boots) come back on landing and are spent in the air
   if (p.grounded) sim.jumpsLeft = M.jumpCount - 1;
-  if (input.jump && p.grounded) { p.vy = PHYS.JUMP; p.grounded = false; }
+  // coyote time (ledge move): a jump still works for MOVES.ledge.grace seconds after leaving the ground
+  if (p.grounded) sim.coyoteT = MOVES.ledge.grace; else sim.coyoteT = Math.max(0, sim.coyoteT - dt);
+  const coyote = sim.moves.has('ledge') && sim.coyoteT > 0;
+  if (input.jump && (p.grounded || coyote)) { p.vy = PHYS.JUMP; p.grounded = false; sim.coyoteT = 0; }
   else if (input.jump && sim.jumpsLeft > 0) { p.vy = PHYS.JUMP; sim.jumpsLeft--; }
   p.vy -= PHYS.G*M.gravityMult*dt; p.y += p.vy*dt;
   if (p.vy <= 0 && p.y <= gy + 0.6) { p.y = gy; p.vy = 0; p.grounded = true; } else p.grounded = false;
+  if (!p.grounded && sim.moves.has('ledge')) ledgeGrabSim(lv, sim, p, y0);
   if ((slabIndexAt(lv, sim, p.x, p.z) < 0 && p.y < -0.5) || p.y < -12) { dieSim(lv, sim, 'fell', 'fell'); if (sim.dead) return; }
   // crumbling slabs: touched for delay seconds, then gone for back seconds
   for (let i=0; i<lv.slabs.length; i++){

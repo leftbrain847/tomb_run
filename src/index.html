@@ -50,7 +50,8 @@ body.photo > *:not(canvas):not(#photobar):not(#camstick):not(#movestick){visibil
 <button id="introOk" type="button">Got it</button>
 </div></div>
 
-<div id="levels" style="position:fixed;inset:0;background:#120e0b;color:#e8d9bf;z-index:10;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;font-family:system-ui,sans-serif;text-align:center"><div style="font-size:24px">Next level</div><div id="lvlinfo" style="font-size:14px;opacity:.85;max-width:320px;min-height:60px"></div><button id="lvlplay" type="button" class="lvlbtn">Play</button><button id="lvlreplay" type="button" class="lvlbtn" style="display:none">Replay</button><button id="lvldaily" type="button" class="lvlbtn">Daily tomb</button><button id="lvlrelics" type="button" class="lvlbtn">Relics</button><button id="lvlmode" type="button" class="lvlbtn">Mode</button><button id="lvltrials" type="button" class="lvlbtn">Trials</button><div id="trialbox" style="display:none;flex-direction:column;gap:6px;max-height:50vh;overflow:auto;width:min(92vw,360px)"></div><button id="lvljournal" type="button" class="lvlbtn">Journal</button></div>
+<div id="levels" style="position:fixed;inset:0;background:#120e0b;color:#e8d9bf;z-index:10;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;font-family:system-ui,sans-serif;text-align:center"><div style="font-size:24px">Next level</div><div id="lvlinfo" style="font-size:14px;opacity:.85;max-width:320px;min-height:60px"></div><button id="lvlplay" type="button" class="lvlbtn">Play</button><button id="lvlreplay" type="button" class="lvlbtn" style="display:none">Replay</button><button id="lvldaily" type="button" class="lvlbtn">Daily tomb</button><button id="lvlrelics" type="button" class="lvlbtn">Relics</button>
+<button id="lvlwardrobe" type="button" class="lvlbtn">Wardrobe</button><button id="lvlmode" type="button" class="lvlbtn">Mode</button><button id="lvltrials" type="button" class="lvlbtn">Trials</button><div id="trialbox" style="display:none;flex-direction:column;gap:6px;max-height:50vh;overflow:auto;width:min(92vw,360px)"></div><button id="lvljournal" type="button" class="lvlbtn">Journal</button></div>
 <div id="over" style="display:none;position:fixed;inset:0;background:rgba(18,14,11,.85);color:#e8d9bf;flex-direction:column;align-items:center;justify-content:center;gap:16px;z-index:5"><div style="font-size:24px">Game over</div><div style="font-size:14px;opacity:.7">You reached the ruby</div><button id="restart" style="padding:12px 28px;border-radius:24px;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.12);color:#e8d9bf;font-size:16px">Restart</button><div id="lvlbtns" style="display:none;gap:10px;flex-wrap:wrap;justify-content:center"><button id="nextlvl" type="button" class="lvlbtn">Next level</button><button id="replay" type="button" class="lvlbtn">Replay</button><button id="levelsback" type="button" class="lvlbtn">Level select</button></div></div><style>.lvlbtn{padding:10px 18px;border-radius:24px;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.12);color:#e8d9bf;font-size:15px}</style>
 <div id="camstick" class="stick"><div class="knob"></div></div>
 <div id="movestick" class="stick"><div class="knob"></div></div>
@@ -4877,6 +4878,59 @@ function nextMode(mode){ return MODE_ORDER[(MODE_ORDER.indexOf(mode) + 1) % MODE
 // ---- trial rooms (depth item 30): master one obstacle to earn its relic. A trial is that obstacle's test room at its
 // minLevel + levelOffset. One crossing is one page load: it counts as clean when the hero took no death and reached the
 // far end within need.time seconds. The trial passes after need.crossings clean crossings in a row.
+// ---- cosmetics (depth item 5): hats, outfits and trails. Cosmetic only: nothing here touches sim.mods.
+// Cost is in wallet gems. A cost of 0 means owned from the start.
+const COSMETICS = {
+  hat: {
+    fedora: {name: 'Fedora', cost: 0},
+    pith: {name: 'Pith helmet', cost: 40, color: 0xe6dcc0},
+    crown: {name: 'Crown', cost: 400, color: 0xd9a441}
+  },
+  outfit: {
+    explorer: {name: 'Explorer', cost: 0},
+    desert: {name: 'Desert', cost: 60, shirt: 0xd8c49a, pants: 0x7a5c3a},
+    jungle: {name: 'Jungle', cost: 90, shirt: 0x4f7a3a, pants: 0x2e4a22},
+    night: {name: 'Night', cost: 120, shirt: 0x2a3050, pants: 0x161a2e}
+  },
+  trail: {
+    none: {name: 'None', cost: 0},
+    dust: {name: 'Dust', cost: 30, color: 0xc8b48a},
+    sparkle: {name: 'Sparkle', cost: 150, color: 0xfff2a0},
+    embers: {name: 'Embers', cost: 200, color: 0xff6a2a}
+  }
+};
+const COSMETIC_DEFAULTS = {hat: 'fedora', outfit: 'explorer', trail: 'none'};
+function cosmeticsOf(save){
+  const c = save.cosmetics && typeof save.cosmetics === 'object' ? save.cosmetics : {};
+  return {owned: Array.isArray(c.owned) ? c.owned : [], worn: c.worn && typeof c.worn === 'object' ? c.worn : {}};
+}
+function cosmeticOwned(save, slot, id){
+  const item = COSMETICS[slot] && COSMETICS[slot][id];
+  if (!item) return false;
+  if (item.cost === 0) return true;
+  return cosmeticsOf(save).owned.includes(slot + '.' + id);
+}
+function wornCosmetic(save, slot){
+  const id = cosmeticsOf(save).worn[slot];
+  return id && cosmeticOwned(save, slot, id) ? id : COSMETIC_DEFAULTS[slot];
+}
+// buying takes the price from the wallet and records the item; it never touches the run's mods
+function buyCosmetic(save, slot, id){
+  if (!COSMETICS[slot] || !COSMETICS[slot][id]) return {ok: false, why: 'unknown'};
+  if (cosmeticOwned(save, slot, id)) return {ok: false, why: 'owned'};
+  const cost = COSMETICS[slot][id].cost;
+  if ((save.wallet || 0) < cost) return {ok: false, why: 'wallet'};
+  save.wallet = (save.wallet || 0) - cost;
+  const c = cosmeticsOf(save);
+  save.cosmetics = {owned: [...c.owned, slot + '.' + id], worn: c.worn};
+  return {ok: true, cost};
+}
+function wearCosmetic(save, slot, id){
+  if (!cosmeticOwned(save, slot, id)) return false;
+  const c = cosmeticsOf(save);
+  save.cosmetics = {owned: c.owned, worn: Object.assign({}, c.worn, {[slot]: id})};
+  return true;
+}
 const TRIAL_CFG = {levelOffset: 4, seed: 1, unlockAhead: 1};
 const TRIALS = {
   stones:      {need:{crossings:3, time:9},  reward:'stonesight'},
@@ -4907,7 +4961,7 @@ function trialUnlocked(kind, cleared){
   return cleared + TRIAL_CFG.unlockAhead >= OBSTACLES[kind].minLevel;
 }
 
-const TOMB = {MODES, nextMode, TRIAL_CFG, TRIALS, trialLevel, trialAfter, trialUnlocked, GEMS, placeGems, CURSES, CURSE_RULES, placeCurses, applyCurse, bankGems, SETS, SET_CFG, creditSet, setDots, STARS, starsFor, BADGES, BADGE_CFG, runStats, newBadges,
+const TOMB = {COSMETICS, COSMETIC_DEFAULTS, cosmeticOwned, wornCosmetic, buyCosmetic, wearCosmetic, MODES, nextMode, TRIAL_CFG, TRIALS, trialLevel, trialAfter, trialUnlocked, GEMS, placeGems, CURSES, CURSE_RULES, placeCurses, applyCurse, bankGems, SETS, SET_CFG, creditSet, setDots, STARS, starsFor, BADGES, BADGE_CFG, runStats, newBadges,
   RELICS, SLOTS, RELIC_UNLOCK, RELIC_CFG, RELIC_DEFAULTS, relicMods, slotCount, unlockedRelics, equippedRelics, gemWorth,
   DAILY, LEADERBOARD, dailySpec, dailyUpdate, dailyShare, prevDay, localYmd, dayOfYear, fmtClock, LIGHTING, PHYS, FAIR, RULES, OBSTACLES, HANDMADE, makeRng, generateLevel, buildTestLevel, routeOK, createSim, simStep, dieSim,
   assemble, genLayout, slabIndexAt, groundAtSim, canMoveSim, RW, worldRect};
@@ -5325,6 +5379,118 @@ heroTorch.position.set(0.3, 1.6, 0.2); hero.add(heroTorch);
 const heroRig = makeBody(HERO_LOOK);
 hero.add(heroRig.root);
 
+// ---- cosmetics (depth item 5), render side. Reads the save only; the sim never sees these.
+const WEAR_TRAIL_CFG = {spawnEvery: 0.06, life: 0.5, lift: 0.15, back: 0.4, opacity: 0.7};
+const wornIds = {hat: 'fedora', outfit: 'explorer', trail: 'none'};
+const hatGroup = new THREE.Group();
+const trailGeo = new THREE.SphereGeometry(0.09, 6, 4);
+const wearTrails = [];
+let trailClock = 0, heroGltf = null;
+function hatMesh(id){
+  const col = COSMETICS.hat[id].color !== undefined ? COSMETICS.hat[id].color : 0x5a3b22;
+  const mt = new THREE.MeshLambertMaterial({color: col});
+  const g = new THREE.Group();
+  if (id === 'crown'){
+    const band = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.24, 0.14, 10), mt); band.position.y = 0.07; g.add(band);
+    for (let i = 0; i < 5; i++){
+      const s = new THREE.Mesh(new THREE.ConeGeometry(0.04, 0.1, 4), mt), a = i / 5 * Math.PI * 2;
+      s.position.set(Math.cos(a) * 0.18, 0.19, Math.sin(a) * 0.18); g.add(s);
+    }
+  } else if (id === 'pith'){
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(0.26, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2), mt); dome.scale.y = 0.7; g.add(dome);
+    const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.03, 14), mt); g.add(brim);
+  } else {
+    const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.03, 14), mt); g.add(brim);
+    const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.2, 0.2, 12), mt); crown.position.y = 0.1; g.add(crown);
+  }
+  return g;
+}
+function wearHat(){
+  while (hatGroup.children.length) hatGroup.remove(hatGroup.children[0]);
+  hatGroup.add(hatMesh(wornIds.hat));
+}
+// recolour by material name (glTF) or by the box rig's own colours; untouched parts keep their base colour
+function paintOutfit(root, outfitId){
+  const o = COSMETICS.outfit[outfitId];
+  root.traverse(obj => {
+    if (!obj.isMesh) return;
+    (Array.isArray(obj.material) ? obj.material : [obj.material]).forEach(mt => {
+      if (!mt || !mt.color) return;
+      if (mt.userData.baseColor === undefined) mt.userData.baseColor = mt.color.getHex();
+      const base = mt.userData.baseColor;
+      let hex = base;
+      if (o.shirt !== undefined && (/shirt|torso|jacket|top/i.test(mt.name || '') || base === HERO_LOOK.torso)) hex = o.shirt;
+      if (o.pants !== undefined && (/pants|trouser|legs?/i.test(mt.name || '') || base === HERO_LOOK.legs)) hex = o.pants;
+      mt.color.setHex(hex); mt.needsUpdate = true;
+    });
+  });
+}
+function refreshCosmetics(){
+  const s = loadSave();
+  for (const slot of Object.keys(COSMETIC_DEFAULTS)) wornIds[slot] = wornCosmetic(s, slot);
+  wearHat();
+  paintOutfit(heroRig.root, wornIds.outfit);
+  if (heroGltf) paintOutfit(heroGltf, wornIds.outfit);
+}
+// trail puffs spawn behind the explorer while moving and fade out
+function updateTrail(dt, moving){
+  const trail = COSMETICS.trail[wornIds.trail];
+  trailClock -= dt;
+  if (moving && trail && wornIds.trail !== 'none' && trailClock <= 0){
+    trailClock = WEAR_TRAIL_CFG.spawnEvery;
+    const mt = new THREE.MeshBasicMaterial({color: trail.color, transparent: true, opacity: WEAR_TRAIL_CFG.opacity});
+    const sp = new THREE.Mesh(trailGeo, mt), back = WEAR_TRAIL_CFG.back, ry = hero.rotation.y;
+    sp.position.set(p.x - Math.sin(ry) * back, p.y + WEAR_TRAIL_CFG.lift, p.z - Math.cos(ry) * back);
+    scene.add(sp); wearTrails.push({sp, life: WEAR_TRAIL_CFG.life});
+  }
+  for (let i = wearTrails.length - 1; i >= 0; i--){
+    const tr = wearTrails[i]; tr.life -= dt;
+    tr.sp.material.opacity = Math.max(0, tr.life / WEAR_TRAIL_CFG.life) * WEAR_TRAIL_CFG.opacity;
+    if (tr.life <= 0){ scene.remove(tr.sp); tr.sp.material.dispose(); wearTrails.splice(i, 1); }
+  }
+}
+function renderWardrobe(box){
+  const s = loadSave();
+  box.textContent = '';
+  const head = document.createElement('div');
+  head.textContent = 'Wallet: ' + (s.wallet || 0);
+  box.appendChild(head);
+  for (const slot of Object.keys(COSMETICS)){
+    const h = document.createElement('div'); h.textContent = slot[0].toUpperCase() + slot.slice(1) + 's';
+    box.appendChild(h);
+    for (const id of Object.keys(COSMETICS[slot])){
+      const it = COSMETICS[slot][id], owned = cosmeticOwned(s, slot, id), worn = wornCosmetic(s, slot) === id;
+      const card = document.createElement('button'); card.type = 'button';
+      card.textContent = it.name + (owned ? '' : ' - ' + it.cost + ' wallet') + (worn ? ' [worn]' : '');
+      card.addEventListener('click', e => {
+        e.stopPropagation();
+        const cur = loadSave();
+        if (!cosmeticOwned(cur, slot, id)){
+          const r = buyCosmetic(cur, slot, id);
+          if (!r.ok){ showToast(r.why === 'wallet' ? 'Not enough wallet for ' + it.name : 'Cannot buy ' + it.name); return; }
+        }
+        wearCosmetic(cur, slot, id); writeSave(cur); refreshCosmetics(); renderWardrobe(box);
+      });
+      box.appendChild(card);
+    }
+  }
+}
+function openWardrobe(){
+  let w = document.getElementById('wardrobe');
+  if (!w){
+    w = document.createElement('div'); w.id = 'wardrobe';
+    w.style.cssText = 'display:none;position:fixed;inset:0;z-index:12;background:rgba(18,14,11,.94);color:#e8d9bf;font-family:system-ui,sans-serif;padding:18px;box-sizing:border-box;overflow-y:auto';
+    const close = document.createElement('button'); close.type = 'button'; close.textContent = 'Close';
+    close.addEventListener('click', e => { e.stopPropagation(); w.style.display = 'none'; });
+    const box = document.createElement('div'); box.id = 'wardrobe-body';
+    w.appendChild(close); w.appendChild(box); document.body.appendChild(w);
+  }
+  renderWardrobe(document.getElementById('wardrobe-body'));
+  w.style.display = 'block';
+}
+document.getElementById('lvlwardrobe').addEventListener('click', e => { e.stopPropagation(); openWardrobe(); });
+heroRig.head.add(hatGroup); hatGroup.position.set(0, 0.25, 0);
+
 
 let heroMixer = null, heroActs = {}, heroCur = null;
 function playHero(name){
@@ -5340,6 +5506,12 @@ function updateHero(m, dt){
   L.load('walter/walter.json', g => {
     heroRig.root.visible = false;
     hero.add(g.scene);
+    // the hat rides the head bone when the model has one; otherwise it sits above the explorer
+    let headBone = null; g.scene.traverse(o => { if (!headBone && /head/i.test(o.name || '')) headBone = o; });
+    document.documentElement.dataset.headBone = headBone ? headBone.name : 'none';
+    if (headBone){ headBone.add(hatGroup); hatGroup.position.set(0, 0.15, 0); }
+    else { hero.add(hatGroup); hatGroup.position.set(0, 1.75, 0); }
+    heroGltf = g.scene; refreshCosmetics();
     heroMixer = new THREE.AnimationMixer(g.scene);
     L.load('motions/motions.json', mg => {
       for (const c of mg.animations) if (['idle','jog','hurdle'].includes(c.name)) heroActs[c.name] = heroMixer.clipAction(c);
@@ -6069,6 +6241,7 @@ function frame(now){
   if (!photo.on) simStep(level, SIM, {mx: wx, mz: wz, jump}, dt);
   if (m>0.1) hero.rotation.y = Math.atan2(wx,wz);
   updateHero(m, dt);
+  updateTrail(dt, m > 0.1);
   if (SIM.event) { const r = SIM.event; SIM.event = null; recordDeath(SIM.lastKill); respawn(r); }
   if (SIM.won && !won) { won = true; overlay.style.display = 'flex'; onWin(); }
   }
@@ -6122,6 +6295,7 @@ function frame(now){
   renderer.render(scene, cam);
   requestAnimationFrame(frame);
 }
+refreshCosmetics();   // after SAVE_KEY exists: reads the saved wardrobe at page load
 requestAnimationFrame(frame);
 
 // intro popup and first-open banner

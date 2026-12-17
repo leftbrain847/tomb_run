@@ -105,3 +105,8 @@ PR #15 also carries one line in docs/depth_plan.md. CLAUDE.md wants referee chan
 - Wall jumps can be chained up any wall with no limit. A bot flew over a 28-unit pit at height 94 and skipped a whole hazard room. J likes it; keep it.
 - Options to discuss later: (a) keep as is, (b) add a height ceiling just above the tallest wall, (c) limit to one jump per wall face.
 - Default: (a), no code change.
+## 13. Item 13 (whip): swings may cross into other rooms over open space
+- Item: 13 (whip swing, PR c, branch depth_13_whip), review round 1. The swing now skips any anchor whose line of sight is blocked by a wall, and ends (the body falls, no teleport) at the first step that would leave the bounds, enter a pillar or cross a wall.
+- Blocked: nothing. A swing can still cross into another room over open space (no wall in between), so a whip can skip a whole room, as the wall jump does. The rule is the one the sim already uses for walls: walls are the segments in lv.walls, and adjacent rooms share an open edge.
+- Options: (a) keep: whip swings may cross into other rooms over open space; (b) limit swings to the anchor's own room.
+- Default: (a), matching your taste for big moves that skip rooms. Option (b) is one check in startSwingSim and in swingPathOK (compare the room of the body and the landing).

@@ -10,6 +10,9 @@
 5. **Per-item cap.** After 3 failed attempts, or about 90 minutes on one item, log it, add it to the questions file, commit what is safe on its branch, and move on.
 6. **Resume, don't redo.** On every wake-up message: run `git branch --show-current`, `git status --short`, and read the last 5 Log lines in `docs/depth_plan.md`. Continue from there.
 7. **Wake-ups.** Hourly messages arrive saying "Continue the depth plan". Treat each one as "keep going". If you are mid-step, finish the step, commit, and carry on.
+8. **Your last message in a turn is a status line, never an offer.** It says what you just finished and what you are doing next, and the next step must already be started. These are banned as the end of a turn, because each one stopped the run on 2026-12-17 and J had to poke it: "Should I ...?", "Do you want me to ...?", "Want me to ...?", "I can start X whenever you want", "Nothing is running on my side", "I'm waiting on you for ...". If you catch yourself writing one, delete it, put the decision in `docs/questions_for_j.md`, and start the next unblocked item in the same turn.
+9. **When J asks "still working?" or similar,** answer in one line and keep working in the same turn. It is a status check, not a stop signal.
+10. **A decision only J can make blocks one item, never the run.** Write it down, then pick the next unblocked item. There is always one until every item in the Suggested PR order is done or logged as blocked.
 
 
 These are the rules for every item in `docs/depth_steps/*.md`. Each item file tells you **what** to build. This file tells you **how** to build it safely. Follow it exactly.

@@ -2,19 +2,17 @@
 // generated levels in headless Chrome, fails on console errors or too few frames, and writes
 // build/shots/*.png plus build/contact_sheet.png for J. Usage: node scripts/browser_check.mjs
 import { spawnSync } from 'node:child_process';
-import { createServer } from 'node:http';
 import { readFileSync, mkdirSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const KINDS = { stones: 2, blades: 2, lava: 3, spikes: 3, jets: 4, log: 4, bridge: 5, timed_stones: 5, arrows: 6, blocks: 7, sliding_wall: 8, boulder: 9 };
 const b = spawnSync('node', [join(root, 'scripts', 'build_live.mjs')], { stdio: 'inherit' });
 if (b.status !== 0) process.exit(1);
-const page = readFileSync(join(root, 'build', 'tomb_run.html'));
-const server = createServer((req, res) => { res.writeHead(200, { 'content-type': 'text/html' }); res.end(page); });
-await new Promise(r => server.listen(0, '127.0.0.1', r));
-const base = `http://127.0.0.1:${server.address().port}/`;
+// open the built file directly: spawnSync blocks this process, so a server in it could not answer Chrome
+const base = pathToFileURL(join(root, 'build', 'tomb_run.html')).href;
 const shots = join(root, 'build', 'shots');
 rmSync(shots, { recursive: true, force: true }); mkdirSync(shots, { recursive: true });
 
@@ -39,7 +37,6 @@ for (const t of targets) {
   console.log(`${bad.length ? 'FAIL' : 'ok  '} ${t.name} frames=${frames} hazards=${hazards}${bad.length ? ' : ' + bad.join('; ') : ''}`);
   if (bad.length) failures.push(t.name);
 }
-server.close();
 spawnSync('montage', [join(shots, '*.png'), '-tile', '6x', '-geometry', '195x422+4+4', '-label', '%t', join(root, 'build', 'contact_sheet.png')], { shell: false });
 console.log('contact sheet: build/contact_sheet.png');
 if (failures.length) { console.log('browser check FAILED: ' + failures.join(', ')); process.exit(1); }

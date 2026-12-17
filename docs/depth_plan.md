@@ -26,7 +26,7 @@ Size: S = under a day, M = 1–3 days, L = more than 3 days. Value: ★ to ★�
 - Lighting pass: the floor and hazards are washed out in yellow. Lower the floor emissive and torch intensity, and add contrast so the hazards stand out. Item 26 builds on this.
 - Visuals for **blocks** and **sliding_wall**: they are plain boxes now. Add a stone texture, carved edges, grind marks or a rail, and a telegraph (dust or glow before moving).
 - Three failing zone tests (log, sliding_wall, boulder). Evidence is in `obstacles_progress.md`. These need J's design decision. Do not loosen the tests.
-- Browser check: `spawnSync` Chrome dumps time out at 120 s, while the same command from a shell takes about 6 s. The cause is not found yet (closing stdin didn't fix it). The script is locked, so report this to J.
+- Browser check: `spawnSync` Chrome dumps time out at 120 s, while the same command from a shell takes about 6 s. The cause was an in-process HTTP server that spawnSync blocked; the page now loads by file URL (see the log entry below). The referee lock was updated in PR #15 with J's OK (his answer 4).
 - Open the PR for `obstacles_v1` (ship-pr skill, high risk, independent review). Do not merge.
 
 ## Phase 1: cheap, high value (the core loop and retention)
@@ -86,3 +86,4 @@ Phase 0 → 26 → 1 → 8 → 27 → 24 → 25 → 9 → 3 → 2 → 4 → 30 �
 (one line per loop: item, what shipped, tests added, what failed)
 - 2026-12-17 11:33 (Opus): J answered all five questions. Wrote docs/depth_steps/06_next_up.md (A tune obstacles, B browser check, C rare = risky, D item 27 on). Haiku builds from there.
 - 2026-12-17 11:37 (Haiku): step A. Sliding wall FIXED (hit band grows by body radius; zone test passes). Log and boulder NOT passable as the rules are written: three attempts each, analysis in docs/questions_for_j.md items 6 and 7; both need J to change the rule. obstacles_v1: 35 pass, 2 fail (log, boulder).
+- 2026-12-17 11:45 (Haiku): step B. Browser check root cause: the script served the page from an HTTP server in the same Node process, then called spawnSync for Chrome; spawnSync blocks, so Chrome never got the page (zero frames everywhere). Fix: open build/tomb_run.html by file URL. Result: 14 of 17 targets draw enough frames. Still red: stones (29 frames), log (29), level_5 (18), against a threshold of 30. Standalone stones draws 50 to 58, so the count is timing-sensitive; the threshold and frame budget are unchanged (not loosened). Lock: only scripts/browser_check.mjs hash changed, J approved 2026-12-17.

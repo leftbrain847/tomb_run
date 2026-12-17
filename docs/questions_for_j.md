@@ -223,3 +223,4 @@ PR #15 also carries one line in docs/depth_plan.md. CLAUDE.md wants referee chan
 - Default: (a), matching your taste for big moves that skip rooms. Option (b) is one check in startSwingSim and in swingPathOK (compare the room of the body and the landing).
 ## 14b. Item 13 (wall jump) with spring boots
 With spring boots, the first press in the air beside a wall is now spent as the double jump, not as a wall kick. Climbing without spring boots is unchanged. Options: (a) keep, (b) make the wall kick win for the first press only when the input pushes into the wall. Default: (a).
+- Reviewer note (PR #23): a cursed gem is collected just by walking into it, so in a narrow first room a player may pick up a curse (e.g. Exile) without choosing it. Options: (a) keep, (b) require a deliberate action such as a jump or a pause on the gem, (c) keep cursed gems out of the main crossing line. Default: (a) until J decides.

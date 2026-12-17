@@ -25,9 +25,9 @@ test('journal: simStep passes the hazard kind to dieSim', () => {
   assert.match(HTML, /if \(r\) \{ dieSim\(lv, sim, r, h\.kind\); if \(sim\.dead\) return; break; \}/);
 });
 
-test('journal: deaths are saved by kind, and the journal has its three tabs', () => {
+test('journal: deaths are saved by kind, and the journal has its four tabs (badges added in item 25)', () => {
   assert.match(HTML, /function recordDeath\(kind\)/);
   assert.match(HTML, /recordDeath\(SIM\.lastKill\); respawn\(r\);/);
-  assert.match(HTML, /\[\['gems','Gems'\], \['levels','Levels'\], \['deaths','Deaths'\]\]/);
+  assert.match(HTML, /\[\['gems','Gems'\], \['levels','Levels'\], \['deaths','Deaths'\], \['badges','Badges'\]\]/);
   assert.match(HTML, /unfound gem kinds|class="unknown"|'unknown'/);
 });

@@ -4442,6 +4442,73 @@ function starsFor(lv, sim){
   };
 }
 
+// ---- badges (depth item 25): pure tests, checked once at the end of a winning run.
+// Each test reads the run (runStats) and the save after this run's gems are credited.
+const BADGE_CFG = {
+  collectorSmall: 10, collectorBig: 100,     // total gems owned
+  clearedFew: 5, clearedMany: 20,            // distinct level numbers cleared
+  threeStarLevels: 10, starsForThree: 3,     // level numbers with at least 3 of the 4 stars
+  wallet: [1000, 10000],
+  stubbornDeaths: 100, repeatKind: 10,       // total deaths; deaths to one kind
+  noDeathLevels: [10, 20],                   // inclusive level range for the careful badge
+  deepLevels: [10, 20, 30],
+  halfPar: 0.5,                              // finish time at most this share of par
+  toastMs: 2000
+};
+// the numbers a finished run is judged on, read from the sim and the level
+function runStats(lv, sim){
+  const N = lv.N ?? 1, kinds = new Set((lv.hazards || []).map(h => h.kind)), st = starsFor(lv, sim);
+  return {level: N, won: !!sim.won, deaths: sim.deaths, gems: sim.bank.size, allGems: st.allGems,
+    stars: STARS.list.filter(k => st[k]).length, time: sim.t, par: STARS.parTime(N, lv),
+    kinds, hasBridge: kinds.has('bridge'), touchedPlank: !!sim.touchedPlank};
+}
+const saveGemTotal = s => Object.values(s.gems || {}).reduce((a, b) => a + (+b || 0), 0);
+const saveDeathTotal = s => Object.values((s.stats && s.stats.deaths) || {}).reduce((a, b) => a + (+b || 0), 0);
+const saveLevelNumbers = (s, pick) => new Set(Object.keys(s.levels || {})
+  .filter(k => pick((s.levels[k] && s.levels[k].stars) || {})).map(k => +k.split(':')[0]));
+const clearedNumbers = s => saveLevelNumbers(s, st => !!st.finish);
+const threeStarNumbers = s => saveLevelNumbers(s, st => STARS.list.filter(k => st[k]).length >= BADGE_CFG.starsForThree);
+const inRange = (n, [a, b]) => n >= a && n <= b;
+const crossed = kind => (r) => r.won && r.kinds.has(kind);
+const BADGES = [
+  {id:'first_gem', name:'Shiny', desc:'Pick up any gem', test: r => r.gems > 0},
+  {id:'first_diamond', name:'Hard Stone', desc:'Own a diamond', test: (r, s) => (s.gems.diamond || 0) > 0},
+  {id:'first_ruby', name:'Red Heart', desc:'Own a ruby shard', test: (r, s) => (s.gems.ruby_shard || 0) > 0},
+  {id:'every_gem_kind', name:'Full Collection', desc:'Own every gem kind', test: (r, s) => GEM_KINDS.every(k => (s.gems[k] || 0) > 0)},
+  {id:'pebble_pocket', name:'Pebble Pocket', desc:'Own 10 gems', test: (r, s) => saveGemTotal(s) >= BADGE_CFG.collectorSmall},
+  {id:'gem_hoard', name:'Gem Hoard', desc:'Own 100 gems', test: (r, s) => saveGemTotal(s) >= BADGE_CFG.collectorBig},
+  {id:'greedy', name:'Greedy', desc:'Bank every gem of a level', test: r => r.won && r.allGems && r.gems > 0},
+  {id:'pocket_full', name:'Pocket Full', desc:'Reach 1000 wallet', test: (r, s) => s.wallet >= BADGE_CFG.wallet[0]},
+  {id:'treasure_hoard', name:'Treasure Hoard', desc:'Reach 10000 wallet', test: (r, s) => s.wallet >= BADGE_CFG.wallet[1]},
+  {id:'first_clear', name:'Out Alive', desc:'Clear a level', test: r => r.won},
+  {id:'five_tombs', name:'Five Tombs', desc:'Clear 5 different levels', test: (r, s) => clearedNumbers(s).size >= BADGE_CFG.clearedFew},
+  {id:'twenty_tombs', name:'Twenty Tombs', desc:'Clear 20 different levels', test: (r, s) => clearedNumbers(s).size >= BADGE_CFG.clearedMany},
+  {id:'halfway_down', name:'Halfway Down', desc:'Clear level 10', test: r => r.won && r.level >= BADGE_CFG.deepLevels[0]},
+  {id:'deep_tomb', name:'Deep Tomb', desc:'Clear level 20', test: r => r.won && r.level >= BADGE_CFG.deepLevels[1]},
+  {id:'bottom_of_pit', name:'Bottom of the Pit', desc:'Clear level 30', test: r => r.won && r.level >= BADGE_CFG.deepLevels[2]},
+  {id:'three_star_levels', name:'Three Stars', desc:'Earn 3 stars on 10 levels', test: (r, s) => threeStarNumbers(s).size >= BADGE_CFG.threeStarLevels},
+  {id:'perfect_tomb', name:'Perfect Tomb', desc:'Earn all 4 stars on one run', test: r => r.won && r.stars === STARS.list.length},
+  {id:'flawless', name:'Unmarked', desc:'Clear a level with no deaths', test: r => r.won && r.deaths === 0},
+  {id:'careful_mid', name:'Careful Tomb', desc:'No deaths on a level from 10 to 20', test: r => r.won && r.deaths === 0 && inRange(r.level, BADGE_CFG.noDeathLevels)},
+  {id:'half_par', name:'Speed Run', desc:'Finish in half of par time or less', test: r => r.won && r.time <= r.par * BADGE_CFG.halfPar},
+  {id:'on_schedule', name:'On Schedule', desc:'Finish within par time', test: r => r.won && r.time <= r.par},
+  {id:'light_footed', name:'Light Footed', desc:'Cross a bridge without touching a plank', test: r => r.won && r.hasBridge && !r.touchedPlank},
+  {id:'log_walker', name:'Log Walker', desc:'Clear a level with a swinging log', test: crossed('log')},
+  {id:'through_fire', name:'Through the Fire', desc:'Clear a level with fire jets', test: crossed('jets')},
+  {id:'boulder_dodger', name:'Boulder Dodger', desc:'Clear a level with a boulder', test: crossed('boulder')},
+  {id:'blade_dodger', name:'Blade Dodger', desc:'Clear a level with blades', test: crossed('blades')},
+  {id:'wall_watcher', name:'Wall Watcher', desc:'Clear a level with a sliding wall', test: crossed('sliding_wall')},
+  {id:'first_death', name:'Ouch', desc:'Die once', test: (r, s) => saveDeathTotal(s) >= 1},
+  {id:'repeat_customer', name:'Repeat Customer', desc:'Die 10 times to one obstacle', test: (r, s) => Object.values((s.stats && s.stats.deaths) || {}).some(n => n >= BADGE_CFG.repeatKind)},
+  {id:'thorough', name:'Thorough', desc:'Die to every obstacle once', test: (r, s) => [...Object.keys(OBSTACLES), 'fell'].every(k => ((s.stats && s.stats.deaths) || {})[k] > 0)},
+  {id:'stubborn', name:'Stubborn', desc:'Die 100 times in total', test: (r, s) => saveDeathTotal(s) >= BADGE_CFG.stubbornDeaths}
+];
+// badges this run earns that the save does not have yet
+function newBadges(run, save){
+  const have = (save && save.badges) || {};
+  return BADGES.filter(b => !have[b.id] && b.test(run, save));
+}
+
 // Passability: a search over floor slabs from the start to the ruby (topology only, hazards ignored).
 function routeOK(lv){
   const S = lv.slabs, n = S.length, sp = lv.checkpoints[0], rp = lv.ruby;
@@ -4544,7 +4611,7 @@ function createSim(lv, {respawn = false} = {}){
   const cp = lv.checkpoints[0];
   return {t: 0, p: {x: cp.x, y: cp.y, z: cp.z, vy: 0, grounded: true}, cp: 0, dead: null, event: null,
     won: false, respawn, deaths: 0, gone: lv.slabs.map(() => false), touch: lv.slabs.map(() => null),
-    goneT: lv.slabs.map(() => null), got: new Set(), bank: new Set(), gemEvents: []};
+    goneT: lv.slabs.map(() => null), got: new Set(), bank: new Set(), gemEvents: [], touchedPlank: false};
 }
 function dieSim(lv, sim, reason, kind = null){
   sim.lastKill = kind || reason;
@@ -4577,7 +4644,7 @@ function simStep(lv, sim, input, dt){
     if (!s.crumble) continue;
     if (sim.gone[i]) { if (sim.t - sim.goneT[i] > s.crumble.back) sim.gone[i] = false; continue; }
     const under = slabIndexAt(lv, sim, p.x, p.z);
-    if (under === i && p.grounded) { if (sim.touch[i] === null) sim.touch[i] = sim.t; }
+    if (under === i && p.grounded) { if (sim.touch[i] === null) sim.touch[i] = sim.t; if (s.plank) sim.touchedPlank = true; }
     else if (sim.touch[i] !== null) sim.touch[i] = null;
     if (sim.touch[i] !== null && sim.t - sim.touch[i] > s.crumble.delay) { sim.gone[i] = true; sim.goneT[i] = sim.t; sim.touch[i] = null; }
   }
@@ -4596,7 +4663,7 @@ function simStep(lv, sim, input, dt){
   if (!sim.won && Math.hypot(p.x - lv.ruby.x, p.z - lv.ruby.z) < 1.8){ sim.won = true; bankGems(sim); }
 }
 
-const TOMB = {GEMS, placeGems, bankGems, STARS, starsFor, LIGHTING, PHYS, FAIR, RULES, OBSTACLES, HANDMADE, makeRng, generateLevel, buildTestLevel, routeOK, createSim, simStep, dieSim,
+const TOMB = {GEMS, placeGems, bankGems, STARS, starsFor, BADGES, BADGE_CFG, runStats, newBadges, LIGHTING, PHYS, FAIR, RULES, OBSTACLES, HANDMADE, makeRng, generateLevel, buildTestLevel, routeOK, createSim, simStep, dieSim,
   assemble, genLayout, slabIndexAt, groundAtSim, canMoveSim, RW, worldRect};
 
 // ==== LEVEL GEN END ====
@@ -5281,10 +5348,33 @@ function renderStars(){
   }
   document.getElementById('startotal').textContent = 'Stars across levels: ' + starTotals(s);
 }
+function checkBadges(){
+  try {
+    const s = loadSave(), earned = newBadges(runStats(level, SIM), s);
+    if (!earned.length) return;
+    const day = new Date().toISOString().slice(0, 10);
+    for (const b of earned) s.badges[b.id] = day;
+    writeSave(s);
+    showBadgeToast(earned);
+  } catch (e) { /* a badge problem must never stop the win screen */ }
+}
+function showBadgeToast(list){
+  let el = document.getElementById('badge-toast');
+  if (!el){
+    el = document.createElement('div'); el.id = 'badge-toast';
+    el.style.cssText = 'position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:9;padding:10px 16px;border-radius:14px;background:rgba(18,14,11,.9);color:#ffd98a;font-family:system-ui,-apple-system,sans-serif;font-size:15px;pointer-events:none;display:none';
+    document.body.appendChild(el);
+  }
+  el.textContent = 'Badge: ' + list.map(b => b.name).join(', ');
+  el.style.display = 'block';
+  clearTimeout(showBadgeToast.timer);
+  showBadgeToast.timer = setTimeout(() => { el.style.display = 'none'; }, BADGE_CFG.toastMs);
+}
 function onWin(){
   SOUNDS.win.forEach((f, i) => setTimeout(() => tone({freq: f, type: 'triangle', dur: 0.25, gain: 0.2}), i * 140));
   saveWinGems();
   renderStars();
+  checkBadges();
   try { localStorage.setItem(PROGRESS_KEY, String(Math.max(clearedLevel(), LEVEL_NO))); } catch (e) {}
   overlay.children[0].textContent = 'Level ' + LEVEL_NO + ' cleared';
   overlay.children[1].textContent = 'Next is level ' + (LEVEL_NO+1) + '. Replay rolls a new layout.';
@@ -5424,6 +5514,19 @@ function journalTab(name){
     }
     if (!rows.length){ const p = document.createElement('div'); p.textContent = 'No levels cleared yet.'; box.appendChild(p); }
     else box.appendChild(t);
+  } else if (name === 'badges'){
+    const earned = BADGES.filter(b => sv.badges && sv.badges[b.id]);
+    const p = document.createElement('div'); p.textContent = earned.length + ' of ' + BADGES.length + ' earned'; box.appendChild(p);
+    const t = document.createElement('table');
+    t.innerHTML = '<tr><th>Badge</th><th>Earned</th></tr>';
+    for (const b of BADGES){
+      const day = sv.badges && sv.badges[b.id], tr = document.createElement('tr');
+      tr.innerHTML = '<td></td><td></td>';
+      if (day){ tr.children[0].textContent = b.name + ' - ' + b.desc; tr.children[1].textContent = day; }
+      else { tr.children[0].className = 'unknown'; tr.children[0].textContent = '???'; tr.children[1].className = 'unknown'; tr.children[1].textContent = 'locked'; }
+      t.appendChild(tr);
+    }
+    box.appendChild(t);
   } else {
     const rows = Object.entries(sv.stats.deaths || {}).sort((a, b) => b[1] - a[1]);
     const t = document.createElement('table');
@@ -5439,7 +5542,7 @@ function openJournal(){
   if (!j){
     j = document.createElement('div'); j.id = 'journal';
     const top = document.createElement('div'); top.className = 'tabs';
-    for (const [id, label] of [['gems','Gems'], ['levels','Levels'], ['deaths','Deaths']]){
+    for (const [id, label] of [['gems','Gems'], ['levels','Levels'], ['deaths','Deaths'], ['badges','Badges']]){
       const b = document.createElement('button'); b.type = 'button'; b.textContent = label;
       b.addEventListener('click', e => { e.stopPropagation(); journalTab(id); });
       top.appendChild(b);

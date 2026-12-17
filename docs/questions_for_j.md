@@ -141,3 +141,10 @@ PR #15 also carries one line in docs/depth_plan.md. CLAUDE.md wants referee chan
 - Deaths are part of the run, because the replay is deterministic and reproduces them. A run with a cursed gem is not stored, because curse pickups change the sim outside the inputs. Trials, camp and test levels store and show no ghost.
 - The ghost is a translucent copy of the hero's rig at its rest pose (no animation, no hat or outfit). Default: keep this for now and add the animated copy later if you want it.
 - Default for all of this: as built. Say if you want best-30 by time instead of newest-30, or curse runs stored.
+
+## 19. Item 23 (async friend challenges): your name, the friend's relics, and the share UI (Haiku builder 2026-12-17)
+- Built: a link is `?level=N&seed=S&t=TIME&name=ABC&vs=GHOST`. Opening it races the friend's ghost with a blue banner ("Beat ABC: 12.5 s"). The win shows "You beat ABC by 1.4 s" and a "Share back" link with your own ghost. A link whose ghost makes the query over 1800 characters keeps the time only. Cursed runs share time only.
+- Not built: a name entry, so your share links say RUN (`CHALLENGE_CFG.nameDefault`). The LEADERBOARD flag is untouched.
+- Default: the ghost replays with the receiver's relics, mode and unlocked moves, because a link does not carry them. Say if you want the link to carry them instead.
+- Not built: a "challenge a friend" button on the level select or the win screen. Links are made only by the win screen's share-back line.
+- Default: keep as built and add a name field later. Say if you want a name field first.

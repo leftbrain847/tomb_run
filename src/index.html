@@ -7,6 +7,8 @@ canvas{display:block}
 #gems{position:fixed;top:56px;right:14px;color:#e8d9bf;font-size:14px;pointer-events:none}
 #keys{position:fixed;top:78px;right:14px;color:#e8c27a;font-size:14px;pointer-events:none}
 #keys[hidden]{display:none}
+#challenge{position:fixed;top:104px;right:14px;color:#9fd3ff;font-size:13px;pointer-events:none}
+#challenge[hidden]{display:none}
 #journalbtn{position:fixed;top:130px;right:14px;z-index:4;width:34px;height:34px;border-radius:50%;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.12);font-size:16px;padding:0}
 #journal{display:none;position:fixed;inset:0;z-index:11;background:rgba(18,14,11,.94);color:#e8d9bf;font-family:system-ui,-apple-system,sans-serif;padding:18px;box-sizing:border-box;overflow-y:auto}
 #journal .tabs button{margin-right:6px;padding:8px 12px;border-radius:18px;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.1);color:#e8d9bf;font-size:14px}
@@ -37,6 +39,7 @@ body.photo > *:not(canvas):not(#photobar):not(#camstick):not(#movestick){visibil
 <div id="room">room_1</div>
 <div id="gems">💎 0</div>
 <div id="keys" hidden>🗝 key</div>
+<div id="challenge" hidden></div>
 <div id="endless" hidden style="position:fixed;top:44px;left:12px;z-index:3;font-size:14px;color:#ffd98a;font-family:system-ui,-apple-system,sans-serif"></div>
 <button id="campbtn" type="button" hidden style="position:fixed;left:50%;bottom:150px;transform:translateX(-50%);z-index:8;padding:10px 16px;border-radius:14px;border:1px solid rgba(255,255,255,.4);background:rgba(18,14,11,.9);color:#ffd98a;font-size:15px"></button>
 <div id="lore" hidden style="position:fixed;left:12px;right:12px;bottom:70px;z-index:9;padding:12px 14px;border-radius:14px;background:rgba(18,14,11,.92);color:#f1e3c6;font-family:system-ui,-apple-system,sans-serif;font-size:15px;line-height:1.4"></div>
@@ -5632,7 +5635,48 @@ function ghostTrim(ghosts, keep = GHOST_CFG.keep){
   return out;
 }
 
-const TOMB = {GHOST_CFG, fixedSteps, packInput, unpackInput, encodeGhost, decodeGhost, ghostFromSave, ghostIsBetter, ghostTrim, COSMETICS, COSMETIC_DEFAULTS, cosmeticOwned, wornCosmetic, buyCosmetic, wearCosmetic, MODES, nextMode, TRIAL_CFG, TRIALS, trialLevel, trialAfter, trialUnlocked, ESCAPE, makeEscape, escapeArc, escapeStep, GEMS, placeGems, CURSES, CURSE_RULES, placeCurses, applyCurse, bankGems, SETS, SET_CFG, creditSet, setDots, STARS, starsFor, BADGES, BADGE_CFG, runStats, newBadges,
+// ---- async friend challenges (depth item 23). Pure. A challenge link is plain query text: the level and seed, the
+// sender's time, a three-letter name and, when it fits, the sender's ghost (the item 22 encoding). No server.
+const CHALLENGE_CFG = {
+  maxQuery: 1800,        // a query over this drops the ghost and keeps the time only (the link stays under 2000 characters)
+  nameLen: 3,            // letters kept from a name
+  nameDefault: 'RUN'     // the name a share link carries until the player sets one (question 23)
+};
+// a name as letters only, upper case, cut to nameLen; an empty name gives the default
+function challengeName(s){
+  const t = (s == null ? '' : String(s)).replace(/[^A-Za-z]/g, '').toUpperCase().slice(0, CHALLENGE_CFG.nameLen);
+  return t || CHALLENGE_CFG.nameDefault;
+}
+// the query string of a challenge: {level, seed, t, name, data}. data is the sender's encoded ghost, or null
+function challengeQuery({level, seed, t, name, data}){
+  const p = new URLSearchParams();
+  p.set('level', String(level)); p.set('seed', String(seed >>> 0));
+  p.set('t', Number(t).toFixed(2)); p.set('name', challengeName(name));
+  if (data){
+    p.set('vs', data);
+    if (p.toString().length > CHALLENGE_CFG.maxQuery) p.delete('vs');
+  }
+  return p.toString();
+}
+// a challenge from a query string, or null when level, seed or time is missing. steps is the decoded ghost or null
+function challengeParse(search){
+  const p = new URLSearchParams(search);
+  const level = parseInt(p.get('level'), 10), seed = parseInt(p.get('seed'), 10), t = parseFloat(p.get('t'));
+  if (!(level >= 1) || !Number.isFinite(seed) || !(t > 0)) return null;
+  let steps = null;
+  if (p.has('vs')){ try { steps = decodeGhost(p.get('vs')); } catch (e) { steps = null; } }
+  return {level, seed: seed >>> 0, t, name: challengeName(p.get('name')), steps};
+}
+function challengeLink(base, c){ return base + '?' + challengeQuery(c); }
+// the line after a challenge win: the player's time against the friend's (lower is faster)
+function challengeResult(mine, theirs, name){
+  const d = Math.abs(mine - theirs).toFixed(1);
+  if (mine < theirs) return 'You beat ' + name + ' by ' + d + ' s';
+  if (mine > theirs) return name + ' beat you by ' + d + ' s';
+  return 'Dead heat with ' + name;
+}
+
+const TOMB = {GHOST_CFG, fixedSteps, packInput, unpackInput, encodeGhost, decodeGhost, ghostFromSave, ghostIsBetter, ghostTrim, CHALLENGE_CFG, challengeName, challengeQuery, challengeParse, challengeLink, challengeResult, COSMETICS, COSMETIC_DEFAULTS, cosmeticOwned, wornCosmetic, buyCosmetic, wearCosmetic, MODES, nextMode, TRIAL_CFG, TRIALS, trialLevel, trialAfter, trialUnlocked, ESCAPE, makeEscape, escapeArc, escapeStep, GEMS, placeGems, CURSES, CURSE_RULES, placeCurses, applyCurse, bankGems, SETS, SET_CFG, creditSet, setDots, STARS, starsFor, BADGES, BADGE_CFG, runStats, newBadges,
   RELICS, SLOTS, RELIC_UNLOCK, RELIC_CFG, RELIC_DEFAULTS, relicMods, slotCount, unlockedRelics, equippedRelics, gemWorth,
   SECRETS, placeSecrets, secretStepSim, segDist, KEYS, placeDoors, routeOKKeys, keyStepSim,
   LORE, LORE_CFG, loreSlot, loreComplete, placeTablet, tabletStepSim, SAVE_KEY_V1,
@@ -6422,18 +6466,36 @@ function beginRun(){
   runCfg = {relics: startRelics(), mode: RUN_MODE, moves: startMoves()};
   runRec = []; simAcc = 0; pendingJump = false;
   ghostBest = null; ghostSim = null; ghostSteps = [];
-  if (!TEST_LV && !TRIAL_KIND && !CAMP_MODE){
+  if (CHALLENGE){   // a friend's ghost races instead of your own (depth item 23); a link without one is time only
+    if (CHALLENGE.steps) ghostBest = {t: CHALLENGE.t, relics: runCfg.relics, mode: runCfg.mode, moves: runCfg.moves, steps: CHALLENGE.steps};
+  } else if (!TEST_LV && !TRIAL_KIND && !CAMP_MODE){
     try { ghostBest = ghostFromSave(loadSave().ghosts[LEVEL_NO + ':' + SEED]); } catch (e) { ghostBest = null; }
   }
   if (ghostMesh) ghostMesh.visible = false;
   document.documentElement.dataset.ghost = ghostBest ? '1' : '0';   // headless check: a ghost is racing
+  challengeBanner();
   if (!ghostBest) return;
   ghostSim = createSim(level, {respawn: true, relics: ghostBest.relics, mode: ghostBest.mode});
   ghostSim.moves = new Set(ghostBest.moves);
   ghostSteps = ghostBest.steps;
   if (!ghostMesh) ghostMesh = makeGhostMesh();
   ghostMesh.visible = true;
-  note = 'Racing your ghost: ' + fmtClock(ghostBest.t); noteT = 2.5;
+  note = CHALLENGE ? 'Racing ' + CHALLENGE.name + ' (' + CHALLENGE.t.toFixed(1) + ' s)' : 'Racing your ghost: ' + fmtClock(ghostBest.t); noteT = 2.5;
+}
+// the challenge banner: the target time of the link (headless check: data-challenge is the friend's name)
+function challengeBanner(){
+  const el = document.getElementById('challenge');
+  if (!CHALLENGE){ el.hidden = true; delete document.documentElement.dataset.challenge; return; }
+  el.textContent = 'Beat ' + CHALLENGE.name + ': ' + CHALLENGE.t.toFixed(1) + ' s';
+  el.hidden = false; document.documentElement.dataset.challenge = CHALLENGE.name;
+}
+// after a challenge win: your time against the friend's, and a share-back link with your own ghost (time only when
+// curses changed the run, as saveGhost also refuses those)
+function challengeWin(){
+  const data = SIM.curses.length ? null : encodeGhost(runRec);
+  const link = challengeLink(location.origin + location.pathname, {level: LEVEL_NO, seed: SEED, t: SIM.t, name: CHALLENGE_CFG.nameDefault, data});
+  overlay.children[0].textContent = challengeResult(SIM.t, CHALLENGE.t, CHALLENGE.name);
+  overlay.children[1].textContent = 'Share back: ' + link;
 }
 // one ghost step for the main step just recorded (same index, same input)
 function ghostStep(){
@@ -6463,6 +6525,8 @@ function saveGhost(){
     writeSave(s);
   } catch (e) {}
 }
+// a friend's challenge from the link (depth item 23); none in the test, trial and camp modes
+const CHALLENGE = (!TEST_LV && !TRIAL_KIND && !CAMP_MODE) ? challengeParse(location.search) : null;
 beginRun();
 const raycaster = new THREE.Raycaster();
 const aim = new THREE.Vector2();
@@ -6859,6 +6923,7 @@ function onWin(){
   if (!DAILY_RUN) { try { localStorage.setItem(PROGRESS_KEY, String(Math.max(clearedLevel(), LEVEL_NO))); } catch (e) {} }
   overlay.children[0].textContent = TRIAL_KIND ? 'Trial: ' + OBSTACLES[TRIAL_KIND].name : 'Level ' + LEVEL_NO + ' cleared';
   overlay.children[1].textContent = TRIAL_KIND ? trialText() : 'Next is level ' + (LEVEL_NO+1) + '. Replay rolls a new layout.';
+  if (CHALLENGE) challengeWin();
   document.getElementById('restart').style.display = 'none';
   document.getElementById('lvlbtns').style.display = 'flex';
   document.getElementById('nextlvl').style.display = TRIAL_KIND ? 'none' : '';

@@ -100,3 +100,9 @@ PR #15 also carries one line in docs/depth_plan.md. CLAUDE.md wants referee chan
 - Default: (a) until you see it on a phone. Each biome's ambient and palette are one line in BIOMES to change.
 - Also: pearl is in GEMS.kinds at rarity 0, so it is never placed at random. Each biome's gem is config only; placing it needs a decision (one per level, or a set).
 - Update (Haiku, 2026-12-17 14:12 ET): the shots were retaken with &shot=1 (intro and help hidden) at levels 5, 15, 25, 35, 45, seed 4, saved as build/shots/depth06_{sand,jungle,ice,flooded,volcano}.png (build/ not committed). Sand and volcano show their floor, walls and colour clearly. The ice shot shows the floor and walls, but the pale floor reads cream-yellow under the warm hero torch, not clearly icy. Still option (b) or (c) above; default (a) unchanged.
+
+## 12. Item 13 (whip): swings may cross into other rooms over open space
+- Item: 13 (whip swing, PR c, branch depth_13_whip), review round 1. The swing now skips any anchor whose line of sight is blocked by a wall, and ends (the body falls, no teleport) at the first step that would leave the bounds, enter a pillar or cross a wall.
+- Blocked: nothing. A swing can still cross into another room over open space (no wall in between), so a whip can skip a whole room, as the wall jump does. The rule is the one the sim already uses for walls: walls are the segments in lv.walls, and adjacent rooms share an open edge.
+- Options: (a) keep: whip swings may cross into other rooms over open space; (b) limit swings to the anchor's own room.
+- Default: (a), matching your taste for big moves that skip rooms. Option (b) is one check in startSwingSim and in swingPathOK (compare the room of the body and the landing).

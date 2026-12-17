@@ -106,3 +106,8 @@ PR #15 also carries one line in docs/depth_plan.md. CLAUDE.md wants referee chan
 - Blocked: the step file says a gem goes "at a spot reachable only with an unlocked move (e.g. above a ledge, under a low gap)", and that routeOK must still pass without moves. It does not say how to prove a spot is move-only. A walkability search with the moves off would answer it, but it needs a rule for what counts as move-only.
 - Options: (a) a raised slab top (over 0.6 above the room floor) that the body can reach only by a ledge grab or a whip landing; (b) a spot under a low gap that only a slide clears; (c) skip step 7.
 - Default: (c) skipped until you pick a rule. The move unlocks still work without it.
+
+## 13. Item 15 (hidden rooms): secret gems and bumps (Haiku builder 2026-12-17)
+- Item: 15, depth_15_hidden. The alcove gems are built and picked up once the wall opens (sim.secretGot), but they are separate from the gem bank and the gem value.
+- Open points: (a) should alcove gems add to the run's gem bank and score, or stay a separate count? (b) should opened walls stay open after a death (built: yes)? (c) the step file says "walks into it 3 times" only before the moves exist; the build counts bumps on every level.
+- Default: (a) separate count for now, not banked; (b) yes, stay open; (c) bumps always work, as a fallback that needs no move. Change in SECRETS or in secretStepSim if you pick otherwise.

@@ -4714,9 +4714,69 @@ function generateLevel(N, seed, {gems = true} = {}){
     lv.lighting = LIGHTING.at(N);
     lv.biome = biomeOf(N);
     const taught = KIND_ORDER.every(k => OBSTACLES[k].minLevel !== N || lv.hazards.some(h => h.kind === k));
-    if (taught && routeOK(lv)){ lv.gems = gems ? placeGems(lv, N, seed) : []; lv.cursed = gems ? placeCurses(lv, N, seed) : []; return lv; }
+    if (taught && routeOK(lv)){ lv.gems = gems ? placeGems(lv, N, seed) : []; lv.cursed = gems ? placeCurses(lv, N, seed) : []; lv.secrets = placeSecrets(lv, N, seed); return lv; }
   }
   throw new Error('no route for level ' + N + ' seed ' + seed);
+}
+
+// ---- hidden rooms (depth item 15): at most one cracked wall per level, with a small alcove behind it. The alcove
+// floor joins lv.slabs and its footprint joins lv.bounds; its gems live in lv.secrets, not lv.gems. Own rng stream.
+const SECRETS = {
+  salt: 0x85ebca6b,
+  minLevel: 3,
+  chance(N){ return Math.min(0.6, 0.15 + N*0.01); },
+  tries: 60,
+  segHalf: 0.8,           // half length of the cracked wall section
+  alcoveHalf: 1.2,        // half width of the alcove
+  depth: 4,               // how far the alcove runs behind the wall
+  margin: 0.3,            // clearance from other rooms and alcoves
+  gemCount: [2, 4],       // gems in the alcove (min, max)
+  gemKind: 'sapphire',
+  gemDepth: [2.2, 3.2],   // gem distance behind the wall (kept beyond the pickup radius from the wall)
+  gemSide: 0.6,           // gem offset across the alcove
+  gemY: 0.9,              // height above the alcove floor
+  contact: 0.35,          // the body is blocked this close to the cracked wall
+  reach: 1.0,             // a whip press, or a jump while sliding, this close opens it
+  pushDot: 0.5,           // moving this straight into the wall counts as a bump
+  bumpsToOpen: 3          // bumps into the wall that open it without a move
+};
+// distance from (px, pz) to the segment a-b
+function segDist(px, pz, a, b){
+  const dx = b.x - a.x, dz = b.z - a.z, L2 = dx*dx + dz*dz;
+  let t = L2 > 0 ? ((px - a.x)*dx + (pz - a.z)*dz) / L2 : 0;
+  t = Math.min(1, Math.max(0, t));
+  return Math.hypot(px - (a.x + dx*t), pz - (a.z + dz*t));
+}
+// two axis-aligned rects overlap, grown by margin m
+const rectsClash = (a, b, m) => a.x0 < b.x1 + m && b.x0 < a.x1 + m && a.z0 < b.z1 + m && b.z0 < a.z1 + m;
+// the hidden room for a generated level: one cracked side wall of a middle room with clear space behind it
+function placeSecrets(lv, N, seed){
+  const S = SECRETS, rng = makeRng((seed ^ S.salt) >>> 0);
+  lv.secrets = [];
+  if (N < S.minLevel || !(rng() < S.chance(N))) return lv.secrets;
+  const rooms = lv.rooms;
+  if (!rooms || rooms.length < 3) return lv.secrets;
+  for (let k = 0; k < S.tries && !lv.secrets.length; k++){
+    const ri = 1 + Math.floor(rng() * (rooms.length - 2));
+    const R = rooms[ri], sg = rng() < 0.5 ? -1 : 1;
+    if (R.type === 'plaza' || R.type === 'stairs' || R.l < 2*S.alcoveHalf + 0.5) continue;
+    const uMid = S.alcoveHalf + rng() * (R.l - 2*S.alcoveHalf);
+    const alc = worldRect(R, uMid - S.alcoveHalf, uMid + S.alcoveHalf, sg*R.w/2, sg*(R.w/2 + S.depth));
+    if (lv.bounds.some(b => b.name !== 'room_' + ri && rectsClash(b, alc, S.margin))) continue;
+    const a = RW(R, uMid - S.segHalf, sg*R.w/2), b = RW(R, uMid + S.segHalf, sg*R.w/2);
+    const n = {x: sg*R.perp.x, z: sg*R.perp.z};
+    const nG = S.gemCount[0] + Math.floor(rng() * (S.gemCount[1] - S.gemCount[0] + 1));
+    const gems = [];
+    for (let i = 0; i < nG; i++){
+      const lat = (rng()*2 - 1) * S.gemSide, dep = S.gemDepth[0] + rng() * (S.gemDepth[1] - S.gemDepth[0]);
+      const p = RW(R, uMid + lat, sg*(R.w/2 + dep));
+      gems.push({id: 'secret0_g' + i, kind: S.gemKind, x: p.x, y: R.base + S.gemY, z: p.z});
+    }
+    lv.slabs.push({...rectSlab(R, uMid - S.alcoveHalf, uMid + S.alcoveHalf, sg*R.w/2, sg*(R.w/2 + S.depth), R.base)});
+    lv.bounds.push({name: 'secret', ...alc});
+    lv.secrets.push({id: 'secret0', room: ri, a, b, n, bounds: alc, gems});
+  }
+  return lv.secrets;
 }
 
 // Biome decor (item 6, PR a): cosmetic props along room edges from their own RNG stream.
@@ -4846,6 +4906,8 @@ function pillarHitSim(lv, x, z, pad){
   return lv.pillars.some(c => Math.hypot(x-c.x, z-c.z) < c.r + pad);
 }
 function blockedSim(lv, sim, x, z){
+  // a cracked wall (depth item 15) blocks until it opens
+  if ((lv.secrets || []).some(s => !(sim.opened && sim.opened.has(s.id)) && segDist(x, z, s.a, s.b) < SECRETS.contact)) return true;
   for (const h of lv.hazards) {
     const o = OBSTACLES[h.kind];
     if (o.blocks && o.blocks(h, x, z, sim.ht)) return true;
@@ -4945,6 +5007,8 @@ function createSim(lv, {respawn = false, relics = [], curses = [], mode = 'norma
     phase: 'run', escT: 0, front: 0, escAt: null, collapsed: lv.slabs.map(() => false),
     moves: new Set(moves.filter(k => MOVES[k])), slideT: 0, slideCool: 0, slideReq: false, coyoteT: 0, swing: null, whipReq: false, kick: null};
   for (const id of curses) applyCurse(sim, id);
+  // hidden rooms (depth item 15): opened walls, bump counts, and the alcove gems picked up
+  Object.assign(sim, {opened: new Set(), openT: {}, bumps: {}, pushing: {}, secretGot: new Set()});
   return sim;
 }
 function dieSim(lv, sim, reason, kind = null){
@@ -5005,10 +5069,34 @@ function wallNormalSim(lv, sim, p){
   if (touch(p.x, p.z + d)) return {x: 0, z: -1};
   return null;
 }
+// hidden rooms (depth item 15): a cracked wall opens by a whip press or a jump while sliding within reach of it, or after
+// bumpsToOpen bumps (each a fresh push into it). Opened walls stay open. Alcove gems are picked up once opened.
+function secretStepSim(lv, sim, input){
+  if (!lv.secrets || !lv.secrets.length || sim.dead || sim.won) return;
+  const S = SECRETS, p = sim.p, open = s => { sim.opened.add(s.id); sim.openT[s.id] = sim.t; };
+  for (const s of lv.secrets){
+    if (sim.opened.has(s.id)) continue;
+    if (segDist(p.x, p.z, s.a, s.b) > S.reach){ sim.pushing[s.id] = false; continue; }
+    const whipHit = (input.whip || sim.whipReq) && sim.moves.has('whip');
+    const slideJump = !!input.jump && sim.slideT > 0 && sim.moves.has('slide');
+    if (whipHit || slideJump){ open(s); continue; }
+    const pushing = (input.mx || 0)*s.n.x + (input.mz || 0)*s.n.z > S.pushDot;   // n points out of the room, into the wall
+    if (pushing && !sim.pushing[s.id]) sim.bumps[s.id] = (sim.bumps[s.id] || 0) + 1;
+    sim.pushing[s.id] = pushing;
+    if ((sim.bumps[s.id] || 0) >= S.bumpsToOpen) open(s);
+  }
+  for (const s of lv.secrets){
+    if (!sim.opened.has(s.id)) continue;
+    for (const g of s.gems){
+      if (!sim.secretGot.has(g.id) && Math.hypot(g.x - p.x, g.z - p.z) < GEMS.R && Math.abs(g.y - p.y) < 1.5) sim.secretGot.add(g.id);
+    }
+  }
+}
 // one step (dt at most 0.05): (mx, mz) is a world direction of length at most 1; jump asks for a jump now
 function simStep(lv, sim, input, dt){
   if (sim.dead || sim.won) return;
   dt = Math.min(dt, 0.05);
+  secretStepSim(lv, sim, input);
   const p = sim.p, M = sim.mods, y0 = p.y;
   // whip (depth item 13, PR c): a press starts a swing; a swinging body ignores move and jump input
   if ((input.whip || sim.whipReq) && !sim.swing && sim.moves.has('whip')) startSwingSim(lv, sim, input.mx || 0, input.mz || 0);
@@ -5200,6 +5288,7 @@ function trialUnlocked(kind, cleared){
 
 const TOMB = {COSMETICS, COSMETIC_DEFAULTS, cosmeticOwned, wornCosmetic, buyCosmetic, wearCosmetic, MODES, nextMode, TRIAL_CFG, TRIALS, trialLevel, trialAfter, trialUnlocked, ESCAPE, makeEscape, escapeArc, escapeStep, GEMS, placeGems, CURSES, CURSE_RULES, placeCurses, applyCurse, bankGems, SETS, SET_CFG, creditSet, setDots, STARS, starsFor, BADGES, BADGE_CFG, runStats, newBadges,
   RELICS, SLOTS, RELIC_UNLOCK, RELIC_CFG, RELIC_DEFAULTS, relicMods, slotCount, unlockedRelics, equippedRelics, gemWorth,
+  SECRETS, placeSecrets, secretStepSim, segDist,
   DAILY, LEADERBOARD, dailySpec, dailyUpdate, dailyShare, prevDay, localYmd, dayOfYear, fmtClock, LIGHTING, PHYS, FAIR, RULES, OBSTACLES, HANDMADE, makeRng, generateLevel, buildTestLevel, routeOK, createSim, simStep, dieSim,
   assemble, genLayout, slabIndexAt, groundAtSim, canMoveSim, RW, worldRect,
   BIOMES, biomeOf, biomeWeight, biomeDecor, DECOR, BIOME_DECOR, MOVES, unlockedMoves};
@@ -5281,11 +5370,13 @@ for (const s of level.slabs) {
   }
 }
 
+const wallMeshes = [];   // every wall piece's mesh, so a cracked section can be hidden once it opens (depth item 15)
 for (const [x1,z1,x2,z2,base,h] of level.walls) {
   const len = Math.hypot(x2-x1, z2-z1);
   const m = addBox(len, h, 0.4, (x1+x2)/2, base+h/2, (z1+z2)/2, stoneMat.clone());
   m.material.transparent = true; occluders.push(m);
   m.rotation.y = -Math.atan2(z2-z1, x2-x1);
+  wallMeshes.push({x1, z1, x2, z2, m});
 }
 
 for (const c of level.pillars) {
@@ -6208,7 +6299,62 @@ document.getElementById('levelsback').addEventListener('click', e => { e.stopPro
 
 
 // slabs follow the sim: crumbled ones are hidden and shake while touched, timed ones fade when off
+// ---- hidden rooms (depth item 15): each cracked wall gets a crack decal and a periodic glint. Once opened, its wall
+// pieces hide, stone chunks fly out, and the alcove gems show until the hero picks them up (sim.secretGot).
+const SECRET_LOOK = {crackH: 2.6, lift: 0.25, glintEvery: 3, glintOn: 0.4, chunks: 6, chunkLife: 1.4, chunkG: 9, gemY: 0.9};
+function secretCrackTex(){
+  const c = document.createElement('canvas'); c.width = 256; c.height = 256;
+  const g = c.getContext('2d'); g.strokeStyle = 'rgba(30,20,12,0.9)'; g.lineWidth = 3;
+  g.beginPath(); g.moveTo(128,0); g.lineTo(118,70); g.lineTo(140,120); g.lineTo(104,190); g.lineTo(122,256);
+  g.moveTo(118,70); g.lineTo(70,100); g.moveTo(140,120); g.lineTo(190,96); g.moveTo(104,190); g.lineTo(60,220); g.stroke();
+  return new THREE.CanvasTexture(c);
+}
+const secretViews = (level.secrets || []).map(s => {
+  const len = Math.hypot(s.b.x - s.a.x, s.b.z - s.a.z), mx = (s.a.x + s.b.x)/2, mz = (s.a.z + s.b.z)/2;
+  const yBase = level.rooms[s.room].base, ux = (s.b.x - s.a.x)/len, uz = (s.b.z - s.a.z)/len;
+  const crack = new THREE.Mesh(new THREE.PlaneGeometry(len, SECRET_LOOK.crackH), new THREE.MeshBasicMaterial({map: secretCrackTex(), transparent: true, depthWrite: false}));
+  crack.position.set(mx + s.n.x*SECRET_LOOK.lift, yBase + SECRET_LOOK.crackH/2, mz + s.n.z*SECRET_LOOK.lift);
+  crack.rotation.y = Math.atan2(s.n.x, s.n.z);
+  scene.add(crack);
+  const glint = new THREE.Sprite(new THREE.SpriteMaterial({map: haloTex, color: 0xfff3c4, transparent: true, opacity: 0, depthWrite: false}));
+  glint.scale.set(0.8, 0.8, 1); glint.position.set(mx + s.n.x*0.4, yBase + 1.4, mz + s.n.z*0.4); scene.add(glint);
+  const chunks = [...Array(SECRET_LOOK.chunks)].map((_, i) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.5, 0.5), stoneMat.clone());
+    m.visible = false; scene.add(m);
+    const side = (i % 2 ? 1 : -1) * (0.6 + 0.15*i);
+    return {m, vx: s.n.x*4 + ux*side, vy: 3 + (i % 3), vz: s.n.z*4 + uz*side};
+  });
+  const gems = s.gems.map(g => {
+    const col = GEMS.kinds[g.kind].color;
+    const mesh = new THREE.Mesh(new THREE.OctahedronGeometry(0.28), new THREE.MeshStandardMaterial({color: col, emissive: col, emissiveIntensity: 0.35, metalness: 0.3, roughness: 0.2}));
+    mesh.position.set(g.x, g.y, g.z); mesh.visible = false; scene.add(mesh);
+    return {g, mesh};
+  });
+  let t0 = null;
+  return {s, update(){
+    const open = !!(SIM.opened && SIM.opened.has(s.id));
+    crack.visible = !open;
+    glint.material.opacity = (!open && (SIM.t % SECRET_LOOK.glintEvery) < SECRET_LOOK.glintOn) ? 0.8 : 0;
+    if (open && t0 === null){
+      t0 = SIM.t;
+      wallMeshes.forEach(w => { if (segDist((w.x1+w.x2)/2, (w.z1+w.z2)/2, s.a, s.b) < SECRETS.segHalf) w.m.visible = false; });
+      chunks.forEach(c => { c.m.position.set(mx, yBase + 1, mz); c.m.visible = true; });
+    }
+    if (t0 !== null){
+      const age = SIM.t - t0, live = age < SECRET_LOOK.chunkLife;
+      chunks.forEach(c => {
+        c.m.position.set(mx + c.vx*age, yBase + 1 + c.vy*age - 0.5*SECRET_LOOK.chunkG*age*age, mz + c.vz*age);
+        c.m.visible = live;
+        c.m.rotation.x += 0.2; c.m.rotation.z += 0.15;
+      });
+    }
+    gems.forEach(({g, mesh}) => { mesh.visible = open && !SIM.secretGot.has(g.id); mesh.rotation.y += 0.02; });
+  }};
+});
+
+document.body.dataset.secrets = String(secretViews.length);   // hidden rooms on this level (depth item 15)
 function updateWorld(){
+  secretViews.forEach(v => v.update());
   cursedMeshes.forEach(({c, mesh}) => {
     mesh.visible = !SIM.cursedGems.has(c.id);
     mesh.rotation.y = t*1.2 + c.x;

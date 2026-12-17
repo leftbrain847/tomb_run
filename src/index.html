@@ -4550,6 +4550,7 @@ function placeGems(lv, N, seed){
   // search up to 20 spots in room ri for one at risk >= need
   const findSpot = (ri, R, need, tries) => {
     if (lv.puzzle && ri === lv.puzzle.room) return null;   // the puzzle room's floor is for blocks and plates
+    if (lv.beams && ri === lv.beams.room) return null;   // and the beam room's is for its mirrors and plate
     for (let c = 0; c < tries; c++){
       const u = 0.8 + grng() * Math.max(0, R.l - 1.6), v = (grng() - 0.5) * Math.max(0, R.w - 1.2);
       const w = RW(R, u, v);
@@ -4805,14 +4806,16 @@ function routeOK(lv){
 // Any level number generates from any seed. A layout that fails the route check is rerolled.
 function generateLevel(N, seed, opts = {}){
   const {gems = true} = opts;
-  const rng = makeRng(seed), prng = makeRng((seed ^ PUZZLE.roomSalt) >>> 0);
+  const rng = makeRng(seed), prng = makeRng((seed ^ PUZZLE.roomSalt) >>> 0), brng = makeRng((seed ^ BEAM.roomSalt) >>> 0);
   for (let a=0; a<400; a++){
     const relax = a < 80 ? 0 : (a < 200 ? 1 : 2);
     const rooms = genLayout(N, rng, relax);
     if (!rooms) continue;
     const pi = pickPuzzleRoom(N, seed, rooms, prng);   // depth item 17, PR c: at most one puzzle room, from level 9
+    const bi = pi < 0 ? pickBeamRoom(N, seed, rooms, brng) : -1;   // depth item 17, PR d: a beam room when there is no block room
     const lv = assemble(N, rng, rooms, {seed});
     if (pi >= 0) buildPuzzleRoom(lv, rooms[pi], pi);
+    if (bi >= 0) buildBeamRoom(lv, rooms[bi], bi);
     lv.lighting = LIGHTING.at(N);
     lv.biome = biomeOf(N);
     if (ATTACKERS.biomeKind[lv.biome]) lv.attacker.kind = ATTACKERS.biomeKind[lv.biome];   // depth item 19: the biome's attacker
@@ -5281,6 +5284,190 @@ function puzzleStepSim(lv, sim, mx, mz, dt){
   Z.blocks[bi] = to; Z.pushT = PUZZLE.pushCool; Z.pushes++;
 }
 
+// ---- light beams (depth item 17, PR d). A 4 x 4 room: a beam source in corner cell [0, 0] shoots east along row 0. Mirrors
+// are solid cells on the beam's path; each turns the beam 90 degrees and has two orientations ('/' = 0, '\' = 1). A bump into
+// a mirror (the hero walks into it) turns it over, at most once per BEAM.rotCool seconds, like a block push. The receiver
+// plate is cell [size-1, gateRow]: it absorbs the beam, and while the beam reaches it the far-face gate is open. Generated from
+// a solved path (a random simple path from the source to the receiver, its turns made mirrors), then the mirrors are
+// randomised. Solvable by construction and checked by solveBeams. A room of type 'beams', only on levels with no block
+// puzzle room. Config in BEAM; the logic reads BEAM and never a bare number (see question 29).
+const BEAM = {
+  size: 4, source: [0, 0], dir: [1, 0], gateRow: 1, entry: [0, 3], minLevel: 9,
+  dirs: [[1, 0], [-1, 0], [0, 1], [0, -1]], salt: 0x51ed270b, roomSalt: 0x1f83d9ab,
+  mirrors: {min: 2, max: 4},   // mirrors on the solved path
+  tries: 60, budget: 4000,     // generator attempts, and search nodes per path search
+  cell: 1.6, gateStrip: 0.4, rotCool: 0.4, body: 0.3,
+  chance: N => (N >= BEAM.minLevel ? Math.min(0.4, 0.1 + 0.01*N) : 0),   // chance of a beam room in a level
+  limit: N => 16 + Math.floor(N/2)   // the most hero moves and bumps the solver may use
+};
+const beamEq = (a, b) => a[0] === b[0] && a[1] === b[1];
+const beamAt = (P, x, y) => P.mirrors.findIndex(m => m[0] === x && m[1] === y);
+// a mirror turns a beam moving d into reflect(d): '/' (0) swaps the axes, '\' (1) swaps them and negates
+function beamReflect(d, o){ return o === 0 ? [d[1], d[0]] : [-d[1], -d[0]]; }
+// the beam from the source, cell by cell: {lit (the receiver is reached), pts (cell centres in grid units, from the source)}
+function beamTrace(P, o){
+  const S = P.size, pts = [[P.source[0] + 0.5, P.source[1] + 0.5]];
+  let x = P.source[0], y = P.source[1], d = P.dir.slice();
+  for (let steps = 0; steps < 4*S*S + 4; steps++){
+    x += d[0]; y += d[1];
+    if (x < 0 || y < 0 || x >= S || y >= S || (x === P.source[0] && y === P.source[1])) break;
+    pts.push([x + 0.5, y + 0.5]);
+    if (x === P.receiver[0] && y === P.receiver[1]) return {lit: true, pts};
+    const mi = beamAt(P, x, y);
+    if (mi >= 0) d = beamReflect(d, o[mi]);
+  }
+  return {lit: false, pts};
+}
+// one hero move from st = {p, o}: {st, goal, rot} or null. A bump into a mirror turns it (rot) and the hero stays put.
+// The gate is entered from the receiver, eastwards, and only while the beam reaches the receiver (goal).
+function beamMove(P, st, d){
+  const S = P.size, nx = st.p[0] + d[0], ny = st.p[1] + d[1];
+  if (nx === S){
+    const ok = beamEq(st.p, P.receiver) && d[0] === 1 && d[1] === 0 && beamTrace(P, st.o).lit;
+    return ok ? {st, goal: true, rot: false} : null;
+  }
+  if (nx < 0 || ny < 0 || nx >= S || ny >= S || (nx === P.source[0] && ny === P.source[1])) return null;
+  const mi = beamAt(P, nx, ny);
+  if (mi >= 0) return {st: {p: st.p, o: st.o.map((v, i) => i === mi ? 1 - v : v)}, goal: false, rot: true};
+  return {st: {p: [nx, ny], o: st.o}, goal: false, rot: false};
+}
+// the shortest list of hero actions [{d, rot}] that opens the gate, within limit actions; or null (breadth-first over hero cell and orientations)
+function solveBeams(P, start, limit){
+  const key = st => st.p[0] + ',' + st.p[1] + '|' + st.o.join('');
+  const seen = new Map([[key(start), {from: null, act: null, n: 0}]]), queue = [start];
+  for (let qi = 0; qi < queue.length; qi++){
+    const st = queue[qi], n = seen.get(key(st)).n;
+    if (n >= limit) continue;
+    for (const d of BEAM.dirs){
+      const r = beamMove(P, st, d);
+      if (!r) continue;
+      const act = {d: d.slice(), rot: r.rot};
+      if (r.goal){
+        const path = [act];
+        let k = key(st);
+        while (seen.get(k).from !== null){ const e = seen.get(k); path.unshift(e.act); k = e.from; }
+        return path;
+      }
+      const k = key(r.st);
+      if (!seen.has(k)){ seen.set(k, {from: key(st), act, n: n + 1}); queue.push(r.st); }
+    }
+  }
+  return null;
+}
+// a random simple path from the source's first cell to the receiver: the turns on it, [{cell, din, dout}], or null.
+// Searched depth first in random order; a path needs between BEAM.mirrors.min and .max turns.
+function beamPath(S, rng, budget){
+  const R = [S - 1, BEAM.gateRow], src = BEAM.source, seen = new Set([src[0] + ',' + src[1]]), turns = [];
+  let nodes = 0;
+  const dfs = (c, d) => {
+    if (beamEq(c, R)) return turns.length >= BEAM.mirrors.min && turns.length <= BEAM.mirrors.max;
+    if (++nodes > budget) return false;
+    const order = BEAM.dirs.map(x => [rng(), x]).sort((a, b) => a[0] - b[0]).map(e => e[1]);
+    for (const nd of order){
+      if (nd[0] === -d[0] && nd[1] === -d[1]) continue;
+      const nx = c[0] + nd[0], ny = c[1] + nd[1], key = nx + ',' + ny;
+      if (nx < 0 || ny < 0 || nx >= S || ny >= S || seen.has(key)) continue;
+      const turn = !beamEq(nd, d);
+      if (turn && turns.length >= BEAM.mirrors.max) continue;
+      if (turn) turns.push({cell: c.slice(), din: d.slice(), dout: nd.slice()});
+      seen.add(key);
+      if (dfs([nx, ny], nd)) return true;
+      seen.delete(key);
+      if (turn) turns.pop();
+    }
+    return false;
+  };
+  const first = [src[0] + BEAM.dir[0], src[1] + BEAM.dir[1]];
+  seen.add(first[0] + ',' + first[1]);
+  return dfs(first, BEAM.dir.slice()) ? turns.slice() : null;
+}
+// the beam room for depth N and seed: {size, source, dir, receiver, mirrors, entry, limit, solved, start}, or null.
+// solved turns the beam onto the receiver; start is the randomised orientation the level begins with (not lit, solvable).
+function makeBeams(N, seed){
+  const S = BEAM.size, rng = makeRng((seed ^ BEAM.salt) >>> 0);
+  for (let attempt = 0; attempt < BEAM.tries; attempt++){
+    const turns = beamPath(S, rng, BEAM.budget);
+    if (!turns) return null;
+    if (turns.some(t => beamEq(t.cell, BEAM.entry))) continue;   // the hero's entry cell is not a mirror
+    const mirrors = turns.map(t => t.cell.slice());
+    const solved = turns.map(t => beamEq(beamReflect(t.din, 0), t.dout) ? 0 : 1);
+    const P = {size: S, source: BEAM.source.slice(), dir: BEAM.dir.slice(), receiver: [S - 1, BEAM.gateRow], mirrors,
+      entry: BEAM.entry.slice(), limit: BEAM.limit(N)};
+    if (!beamTrace(P, solved).lit) return null;   // the solved path reaches the receiver by construction
+    const start = mirrors.map(() => rng() < 0.5 ? 1 : 0);
+    if (beamTrace(P, start).lit) continue;
+    if (!solveBeams(P, {p: P.entry.slice(), o: start}, P.limit)) continue;
+    return Object.assign(P, {start, solved});
+  }
+  return null;
+}
+// picks the beam room (at most one per level, and only when there is no block puzzle room). brng is its own stream.
+function pickBeamRoom(N, seed, rooms, brng){
+  if (!(brng() < BEAM.chance(N))) return -1;
+  const G = BEAM, need = G.size*G.cell + G.gateStrip + 0.6;
+  const cands = [];
+  for (let i = 1; i < rooms.length - 2; i++){   // not the start, the attacker's room or the end plaza
+    const R = rooms[i];
+    if (R.type !== 'room' || !R.kinds.length || R.l < need || R.w < G.size*G.cell + 0.2) continue;
+    if (R.kinds.some(k => k === 'boulder' || OBSTACLES[k].minLevel === N)) continue;
+    cands.push(i);
+  }
+  if (!cands.length) return -1;
+  const ri = cands[Math.floor(brng() * cands.length)];
+  const P = makeBeams(N, seed);
+  if (!P) return -1;
+  const R = rooms[ri];
+  R.type = 'beams'; R.kinds = []; R.beams = P;
+  return ri;
+}
+// wires the beam room into the built level: the far face (shut except the gate row) and lv.beams
+function buildBeamRoom(lv, R, ri){
+  const G = BEAM, P = R.beams, c = G.cell, gridW = G.size*c;
+  const uG = R.l - G.gateStrip, u0 = uG - gridW, v0 = -gridW/2;
+  const gb0 = v0 + G.gateRow*c, gb1 = gb0 + c;
+  const far = (va, vb) => { const a = RW(R, uG, va), b = RW(R, uG, vb); lv.walls.push([a.x, a.z, b.x, b.z, R.base, 4]); };
+  far(-R.w/2, gb0); far(gb1, R.w/2);
+  lv.beams = {room: ri, R, size: G.size, c, u0, uG, v0, gb0, gb1, gateRow: G.gateRow, source: P.source.slice(), dir: P.dir.slice(),
+    receiver: P.receiver.slice(), mirrors: P.mirrors.map(m => m.slice()), entry: P.entry.slice(), start: P.start.slice(), solved: P.solved.slice(), limit: P.limit};
+  return lv.beams;
+}
+// the beam state a sim starts with (and starts over with after a death, at the room's entrance checkpoint)
+function beamInitSim(lv){
+  if (!lv.beams) return null;
+  return {o: lv.beams.start.slice(), rotT: 0, lit: false, rotations: 0};
+}
+// a world point in the beam room's frame: u along the room, v across it
+function beamFrameSim(lv, x, z){
+  const R = lv.beams.R, dx = x - R.O.x, dz = z - R.O.z;
+  return {u: dx*R.dir.x + dz*R.dir.z, v: dx*R.perp.x + dz*R.perp.z};
+}
+// the grid cell [x, y] of a room-frame point, or [-1, -1] off the grid
+function beamCellSim(lv, q){
+  const G = lv.beams, x = Math.floor((q.u - G.u0)/G.c), y = Math.floor((q.v - G.v0)/G.c);
+  return x >= 0 && y >= 0 && x < G.size && y < G.size ? [x, y] : [-1, -1];
+}
+// the beam room's walls for a body: the far face (shut except the gate while the beam reaches the receiver), the source and the mirrors
+function beamBlockedSim(lv, sim, x, z){
+  const G = lv.beams, Z = sim.beams, q = beamFrameSim(lv, x, z), m = BEAM.body;
+  if (Math.abs(q.u - G.uG) < m && !(Z.lit && q.v > G.gb0 && q.v < G.gb1)) return true;
+  for (const b of [G.source, ...G.mirrors]){
+    const bu = G.u0 + b[0]*G.c, bv = G.v0 + b[1]*G.c;
+    if (q.u > bu - m && q.u < bu + G.c + m && q.v > bv - m && q.v < bv + G.c + m) return true;
+  }
+  return false;
+}
+// one sim step: the beam state from the orientations, then a bump into a mirror the body is walking into (one turn per rotCool)
+function beamStepSim(lv, sim, mx, mz, dt){
+  const G = lv.beams, Z = sim.beams;
+  Z.rotT = Math.max(0, Z.rotT - dt);
+  Z.lit = beamTrace(G, Z.o).lit;
+  if ((!mx && !mz) || Z.rotT > 0) return;
+  const ahead = beamCellSim(lv, beamFrameSim(lv, sim.p.x + mx*0.5, sim.p.z + mz*0.5));
+  const mi = G.mirrors.findIndex(m => beamEq(m, ahead));
+  if (mi < 0) return;
+  Z.o[mi] = 1 - Z.o[mi]; Z.rotT = BEAM.rotCool; Z.rotations++;
+}
+
 // ---- escape sequence (depth item 20): grabbing the ruby collapses the tomb. A collapse front starts at the ruby and
 // runs back along the route to the entrance. Slabs behind it fall for good; the hero dies if the front passes them.
 // Only levels from minLevel have one. Tunables are here; the logic reads ESCAPE and never a bare number.
@@ -5535,6 +5722,7 @@ function blockedSim(lv, sim, x, z){
     if (o.blocks && o.blocks(h, x, z, sim.ht)) return true;
   }
   if (lv.puzzle && puzzleBlockedSim(lv, sim, x, z)) return true;   // the puzzle room's far face and blocks (depth item 17, PR c)
+  if (lv.beams && beamBlockedSim(lv, sim, x, z)) return true;   // the beam room's far face, source and mirrors (depth item 17, PR d)
   return false;
 }
 function canMoveSim(lv, sim, x, z, grounded){
@@ -5631,7 +5819,7 @@ function createSim(lv, {respawn = false, relics = [], curses = [], mode = 'norma
     moves: new Set(moves.filter(k => MOVES[k])), slideT: 0, slideCool: 0, carry: 0, slideReq: false, coyoteT: 0, swing: null, whipReq: false, kick: null};
   for (const id of curses) applyCurse(sim, id);
   // hidden rooms (depth item 15): opened walls, bump counts, and the alcove gems picked up
-  Object.assign(sim, {opened: new Set(), openT: {}, bumps: {}, pushing: {}, secretGot: new Set(), keys: new Set(), puzzle: puzzleInitSim(lv)});
+  Object.assign(sim, {opened: new Set(), openT: {}, bumps: {}, pushing: {}, secretGot: new Set(), keys: new Set(), puzzle: puzzleInitSim(lv), beams: beamInitSim(lv)});
   return sim;
 }
 function dieSim(lv, sim, reason, kind = null){
@@ -5648,6 +5836,7 @@ function dieSim(lv, sim, reason, kind = null){
     Object.assign(sim.attacker, attackerInitSim(lv), {alive});
   }
   if (sim.puzzle) sim.puzzle = puzzleInitSim(lv);   // the puzzle room starts over at its entrance checkpoint (depth item 17, PR c)
+  if (sim.beams) sim.beams = beamInitSim(lv);   // the beam room starts over too (depth item 17, PR d)
   if (sim.boss && !sim.boss.beaten) sim.boss.t = 0;   // a death restarts the current phase, not the whole fight (depth item 21)
   sim.event = reason; sim.deaths++;
   if (sim.phase === 'escape') restartEscape(lv, sim);
@@ -5752,6 +5941,7 @@ function simStep(lv, sim, input, dt){
   let mx = input.mx || 0, mz = input.mz || 0;
   const m = Math.hypot(mx, mz); if (m > 1) { mx /= m; mz /= m; }
   if (lv.puzzle) puzzleStepSim(lv, sim, mx, mz, dt);   // gate state and block pushes (depth item 17, PR c)
+  if (lv.beams) beamStepSim(lv, sim, mx, mz, dt);   // beam state and mirror bumps (depth item 17, PR d)
   const wasGrounded = p.grounded;
   const wallN = wasGrounded ? null : wallNormalSim(lv, sim, p);   // the wall the body touches when the step starts
   if (canMoveSim(lv, sim, p.x + mx*sp, p.z, wasGrounded)) p.x += mx*sp;
@@ -6070,7 +6260,8 @@ const TOMB = {GHOST_CFG, fixedSteps, packInput, unpackInput, encodeGhost, decode
   DAILY, LEADERBOARD, dailySpec, dailyUpdate, dailyShare, prevDay, localYmd, dayOfYear, fmtClock, LIGHTING, PHYS, FAIR, RULES, OBSTACLES, HANDMADE, makeRng, generateLevel, buildTestLevel, routeOK, createSim, simStep, dieSim,
   assemble, genLayout, slabIndexAt, groundAtSim, canMoveSim, RW, worldRect,
   BIOMES, biomeOf, biomeWeight, biomeDecor, DECOR, BIOME_DECOR, MOVES, unlockedMoves,
-  pickPuzzleRoom, buildPuzzleRoom, puzzleInitSim, puzzleFrameSim, puzzleCell, puzzleStepSim, puzzleBlockedSim};
+  pickPuzzleRoom, buildPuzzleRoom, puzzleInitSim, puzzleFrameSim, puzzleCell, puzzleStepSim, puzzleBlockedSim,
+  BEAM, beamReflect, beamTrace, beamMove, solveBeams, beamPath, makeBeams, pickBeamRoom, buildBeamRoom, beamInitSim, beamFrameSim, beamCellSim, beamBlockedSim, beamStepSim};
 
 // ==== LEVEL GEN END ====
 const QS = new URLSearchParams(location.search);
@@ -6355,6 +6546,56 @@ function updatePuzzleView(){
   g.scale.y = Z.open ? 0.2 : 1;
   g.position.set(RW(R, G.uG, (G.gb0 + G.gb1)/2).x, R.base + 1.5*g.scale.y, RW(R, G.uG, (G.gb0 + G.gb1)/2).z);
 }
+// ---- light beams (depth item 17, PR d): the source, the mirrors (turned over on a bump), the beam drawn from the sim's trace,
+// the receiver plate and the far gate. Meshes only: the sim decides the orientations, the beam and the gate state.
+const beamView = {mirrors: [], beam: [], recvOff: null, recvOn: null, receiver: null, gate: null};
+const beamWorld = (G, x, y) => RW(G.R, G.u0 + x*G.c, G.v0 + y*G.c);   // grid units: a cell's centre is at +0.5
+function buildBeamView(){
+  const G = level.beams; if (!G) return;
+  const R = G.R, c = G.c, base = R.base;
+  const stone = toon({color:0x5a5040}), mirrorMat = toon({color:0xdfe8ff, emissive:0x223355});
+  beamView.recvOff = toon({color:0x4a4a55}); beamView.recvOn = toon({color:0x9ff7ff, emissive:0x2a7a8a});
+  const src = beamWorld(G, G.source[0] + 0.5, G.source[1] + 0.5);
+  const emitter = new THREE.Mesh(new THREE.BoxGeometry(c - 0.3, 1.0, c - 0.3), stone);
+  emitter.position.set(src.x, base + 0.5, src.z); scene.add(emitter);
+  for (const m of G.mirrors){
+    const p = beamWorld(G, m[0] + 0.5, m[1] + 0.5);
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(c*0.95, 1.1, 0.14), mirrorMat);
+    mesh.position.set(p.x, base + 0.6, p.z); scene.add(mesh); beamView.mirrors.push(mesh);
+  }
+  const beamMat = toon({color:0xfff3a0, emissive:0xffe27a});
+  for (let i = 0; i < 4*G.size*G.size + 4; i++){
+    const s = new THREE.Mesh(new THREE.BoxGeometry(1, 0.12, 0.12), beamMat);
+    s.visible = false; scene.add(s); beamView.beam.push(s);
+  }
+  const rp = beamWorld(G, G.receiver[0] + 0.5, G.receiver[1] + 0.5);
+  beamView.receiver = new THREE.Mesh(new THREE.CylinderGeometry(c*0.36, c*0.36, 0.08, 20), beamView.recvOff);
+  beamView.receiver.position.set(rp.x, base + 0.04, rp.z); scene.add(beamView.receiver);
+  const mid = RW(R, G.uG, (G.gb0 + G.gb1)/2);
+  const gate = new THREE.Mesh(new THREE.BoxGeometry(0.25, 3, c - 0.1), toon({color:0x5a5a66}));
+  gate.rotation.y = Math.atan2(-R.dir.z, R.dir.x);
+  gate.position.set(mid.x, base + 1.5, mid.z); scene.add(gate); beamView.gate = gate;
+}
+function updateBeamView(){
+  const G = level.beams, Z = SIM.beams; if (!G || !Z) return;
+  const R = G.R, tr = beamTrace(G, Z.o);
+  G.mirrors.forEach((m, i) => {   // '/' runs along dir + perp, '\' along dir - perp
+    const s = Z.o[i] === 0 ? 1 : -1;
+    const w = {x: R.dir.x + s*R.perp.x, z: R.dir.z + s*R.perp.z};
+    beamView.mirrors[i].rotation.y = Math.atan2(-w.z, w.x);
+  });
+  const pts = tr.pts.map(p => beamWorld(G, p[0], p[1]));
+  beamView.beam.forEach((seg, i) => {
+    if (i >= pts.length - 1) { seg.visible = false; return; }
+    const a = pts[i], b = pts[i + 1], dx = b.x - a.x, dz = b.z - a.z, len = Math.hypot(dx, dz);
+    seg.visible = true; seg.scale.x = len;
+    seg.position.set((a.x + b.x)/2, R.base + 1.0, (a.z + b.z)/2);
+    seg.rotation.y = Math.atan2(-dz, dx);
+  });
+  beamView.receiver.material = tr.lit ? beamView.recvOn : beamView.recvOff;
+  beamView.gate.scale.y = Z.lit ? 0.2 : 1;
+  beamView.gate.position.y = R.base + 1.5*beamView.gate.scale.y;
+}
 // ---- boss chamber (depth item 21, PR b): the guardian statue (decor, not a hit target; its eyes glow in the telegraph before
 // a phase ends), a red light over the arena in the final phase, and only the current phase's hazards shown. Meshes only.
 const bossView = {statue: null, eyeMat: null, light: null};
@@ -6384,6 +6625,7 @@ function updateBossView(){
   hazardViews.forEach(v => { if (v.obj && isBossHazard(v.h)) v.obj.visible = hazardShown(v.h); });
 }
 buildPuzzleView();
+buildBeamView();
 buildBossView();
 [...level.hazards, ...(level.boss ? level.boss.hazards : [])].forEach(h => {   // boss phase hazards get views too (depth item 21)
   if (h.kind === 'blades') {
@@ -7461,6 +7703,7 @@ document.getElementById('levelsback').addEventListener('click', e => { e.stopPro
 // for a few seconds (tap to close). A biome set that is complete opens its secret route from the next level on.
 const LORE_LOOK = {stone: 0x8a7a62, glyph: 0x3a2e22, w: 0.9, h: 0.9, d: 0.22, shownMs: 4000};
 document.body.dataset.tablet = level.tablet ? level.tablet.id : '';   // the tablet on this level (depth item 16)
+document.body.dataset.beams = level.beams ? level.beams.mirrors.length : '';   // the mirrors in the beam room, if any (depth item 17, PR d)
 function glyphTex(){
   const c = document.createElement('canvas'); c.width = 128; c.height = 128;
   const g = c.getContext('2d'); g.fillStyle = '#8a7a62'; g.fillRect(0, 0, 128, 128);
@@ -7627,6 +7870,7 @@ function updateWorld(){
     }
   });
   updatePuzzleView();   // the puzzle room's blocks, plates and gate (depth item 17, PR c)
+  updateBeamView();     // the beam room's mirrors, beam, receiver and gate (depth item 17, PR d)
   updateBossView();     // the guardian's phase, eyes and light (depth item 21, PR b)
   hazardViews.forEach(v => v.update());
   soundHazards();

@@ -201,3 +201,13 @@ PR #15 also carries one line in docs/depth_plan.md. CLAUDE.md wants referee chan
 ## 29. Item 17 PR d (light beams): not started in this run (Haiku builder 2026-12-17)
 - The run ended after item 21 PR b. Light beams (beam source, rotatable mirrors, receiver that opens the gate; solver tests; render) were not built. Their spec is in docs/depth_steps/05_phase4_5_modes_social_bosses.md, item 17 step 3.
 - Default: build it next, stacked on depth_21_boss_b, once the item 17 PR c and item 21 PR b reviews are in.
+- Built on depth_17_beams (2026-12-17), see question 30.
+
+## 30. Item 17 PR d (light beams): built on depth_17_beams; decisions for J (Haiku builder 2026-12-17)
+- Built: a 4 x 4 beam room (type 'beams') on levels 9 and up. A source in corner [0, 0] shoots east; 2 to 4 mirrors on the solved path turn it 90 degrees ('/' or '\\', random at the start); the receiver plate at [3, 1] absorbs the beam and opens the far gate while lit. Generated from a random solved path, then the mirrors are randomised; the BFS solver (hero cell and mirror orientations) proves each room solvable. Config in BEAM; the pure part and the sim are tested in depth_tests/depth_17_beams.test.mjs (11/11).
+- Decision 1 (default kept): a mirror turns when the hero walks into it (one turn per 0.4 s), like a block push. The spec says tap to rotate. A tap needs a touch control on the render side and a tap target in the sim. Say if you want the tap.
+- Decision 2 (default kept): the beam room takes the place of the block room's chance. It is placed only when the level has no block room, so the block room keeps its layouts and at most one puzzle-type room is on a level. Result: about 8 percent of levels 9 to 40 (26 of 320 in seeds 1 to 10). Say if beams should be a second room on the same level.
+- Decision 3 (default kept): the solver limit is 16 plus N/2 actions (7 to 10 needed in the sample). Difficulty is a tuning call, like question 25.
+- Not verified: the beam room is not in the start view of the level 9 seed 8 screenshot, so the look is not confirmed on screen. Headless load is clean (92 frames, data-beams set).
+- Question 26 is out of date: PR c (commit 19d9f7b) already builds the block room, the sim and the render. Question 22 is answered by that too.
+- Question 24 (depth 13 whip) still fails. On this branch and on the base commit c5ed13a the failing assertion is 'the swing ends' (a jungle swing still running after 40 steps at level 15 seed 1). Question 24 names scarabs as the cause; that may be only part of it. Not changed here.

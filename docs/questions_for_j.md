@@ -93,3 +93,9 @@ PR #15 also carries one line in docs/depth_plan.md. CLAUDE.md wants referee chan
 - Also blocked: `tests/depth_01_gems` ("gems: reaching the ruby banks") pins the ruby as the win. Turning escape on changes that, and a locked-test-style edit to that test was not made. J must approve that test change in his own PR.
 - Default (built in): ESCAPE.enabled = false, so the game is unchanged and every existing test passes. The bot is depth_tests/depth_20_escape_bot.mjs (not a test file; run it by hand). Render (item 20 PR b: shake, rubble, RUN banner, dust, vignette) is NOT built, since it waits on fairness.
 - Options: (a) fix the reverse crossing for lava, spikes and timed stones (obstacle work, like question 1), then enable; (b) let the front wait in every room (ESCAPE.bypass for all kinds) and count only the route, then re-measure; (c) drop escape for now. Default: (a), with the flag left off.
+
+## 11. Temple biomes (depth item 6, PR a): look and what is not built yet
+- Item: 6, branch depth_06_biomes. PR a is config, weights, palette, ambient tint and decor. The nine biome obstacles and each biome's gem placement are not built.
+- Blocked: nothing. Visual question: the ice temple still reads warm in the headless shot (build/shots/depth06_ice.png), because the warm hero torch and the first-visit overlay tint the pale floor. The palette and ambient tint are set in BIOMES (ice ambient 0xd8f0ff). Options: (a) keep as is; (b) cool the hero torch colour on ice (add torchColor to the palette); (c) a second look check with the overlay dismissed.
+- Default: (a) until you see it on a phone. Each biome's ambient and palette are one line in BIOMES to change.
+- Also: pearl is in GEMS.kinds at rarity 0, so it is never placed at random. Each biome's gem is config only; placing it needs a decision (one per level, or a set).

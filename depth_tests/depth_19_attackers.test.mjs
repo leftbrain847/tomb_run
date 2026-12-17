@@ -54,6 +54,7 @@ test('depth 19 kinds: the same level and inputs give the same attacker state', (
 test('depth 19 scarabs: one touch never kills, it slows the hero', () => {
   const lv = withKind('scarabs');
   const sim = startAt(lv);
+  sim.p.y = T.groundAtSim(lv, sim, sim.p.x, sim.p.z);   // stand on the floor at the trigger spot (J, 2026-12-17: scarabs bite feet on the floor)
   T.simStep(lv, sim, {mx: 0, mz: 0, jump: false}, DT);   // turn the swarm on
   const a = sim.attacker;
   for (const s of a.swarm){ s.x = sim.p.x + 50; s.z = sim.p.z + 50; }
@@ -67,6 +68,7 @@ test('depth 19 scarabs: one touch never kills, it slows the hero', () => {
 test('depth 19 scarabs: three touches inside the window kill, spread out they do not', () => {
   const lv = withKind('scarabs');
   const sim = startAt(lv);
+  sim.p.y = T.groundAtSim(lv, sim, sim.p.x, sim.p.z);   // stand on the floor at the trigger spot (J, 2026-12-17: scarabs bite feet on the floor)
   T.simStep(lv, sim, {mx: 0, mz: 0, jump: false}, DT);
   const a = sim.attacker;
   const touch = () => {
@@ -80,6 +82,7 @@ test('depth 19 scarabs: three touches inside the window kill, spread out they do
   assert.equal(sim.lastKill, 'scarabs');
 
   const sim2 = startAt(lv);
+  sim2.p.y = T.groundAtSim(lv, sim2, sim2.p.x, sim2.p.z);   // stand on the floor at the trigger spot (J, 2026-12-17: scarabs bite feet on the floor)
   T.simStep(lv, sim2, {mx: 0, mz: 0, jump: false}, DT);
   const b = sim2.attacker;
   b.hits = [sim2.t - 2.5, sim2.t - 2.2];

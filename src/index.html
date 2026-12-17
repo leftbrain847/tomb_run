@@ -4810,6 +4810,8 @@ function generateLevel(N, seed, opts = {}){
     const lv = assemble(N, rng, rooms, {seed});
     lv.lighting = LIGHTING.at(N);
     lv.biome = biomeOf(N);
+    if (ATTACKERS.biomeKind[lv.biome]) lv.attacker.kind = ATTACKERS.biomeKind[lv.biome];   // depth item 19: the biome's attacker
+    lv.rival = rivalFor(N, seed);
     const taught = KIND_ORDER.every(k => OBSTACLES[k].minLevel !== N || lv.hazards.some(h => h.kind === k));
     if (taught && routeOK(lv)){
       placeDoors(lv, N, seed); if (!routeOKKeys(lv)) continue;
@@ -5169,24 +5171,133 @@ function pillarHitSim(lv, x, z, pad){
 // The render side only copies the position. ATTACKER_CFG holds the pillar clearance and the patrol rate (the render
 // clock used to set the patrol phase; sim time now does).
 const ATTACKER_CFG = {pillarPad: 0.4, patrolRate: 1.6, patrolPeriod: 4};
+// Attacker kinds (depth item 19, rest). classic is the chase above and never hits. The kind comes from the biome
+// (generateLevel sets lv.attacker.kind); a level without one is classic. Every number of the new kinds is here.
+//   mummy: the chase at speedMult; within lunge.range it crouches (telegraph) then lunges in a straight line; a touch kills.
+//   scarabs: a swarm that boids toward the hero; one touch slows the hero, hitsToKill touches inside hitWindow kill.
+//   rival: a race along the checkpoints to the ruby (see rivalInitSim); it does not touch the hero.
+const ATTACKERS = {
+  biomeKind: {sand: 'mummy', jungle: 'scarabs'},
+  rivalMinLevel: 12, rivalChance: 0.25, rivalSalt: 0x510e527f,
+  rivalBestScale: 1.15,     // the rival walks the route in this multiple of the hero's best time (no best, no race)
+  mummy: {speedMult: 0.7, hitR: 0.6, lunge: {range: 2.5, speed: 9, cooldown: 3, crouch: 0.4, dur: 0.35}},
+  scarabs: {count: 12, spread: 1.2, speedMult: 1.1, hitR: 0.6, separation: 0.6, slowMult: 0.6, slowT: 1, hitsToKill: 3, hitWindow: 2}
+};
+function attackerKindOf(lv){ return (lv.attacker && lv.attacker.kind) || 'classic'; }
 function attackerInitSim(lv){
-  return lv.attacker ? {x: lv.attacker.x, z: lv.attacker.z, aggro: false, alive: true} : null;
+  if (!lv.attacker) return null;
+  const A = lv.attacker, kind = attackerKindOf(lv);
+  const a = {x: A.x, z: A.z, aggro: false, alive: true, kind, mummy: {state: 'chase', t: 0, cool: 0, dx: 0, dz: 0}, hits: [], slowT: 0, swarm: []};
+  if (kind === 'scarabs'){
+    const S = ATTACKERS.scarabs;
+    for (let i = 0; i < S.count; i++){
+      const an = i / S.count * Math.PI * 2;
+      a.swarm.push({x: A.x + Math.cos(an)*S.spread, z: A.z + Math.sin(an)*S.spread, touch: false});
+    }
+  }
+  return a;
 }
 function attackerStepSim(lv, sim, dt){
   const a = sim.attacker, A = lv.attacker, p = sim.p;
   if (!a || !a.alive || !A) return;
+  const kind = attackerKindOf(lv);
+  if (a.slowT > 0) a.slowT = Math.max(0, a.slowT - dt);
   const T = A.trig;
   if (p.x > T.x0 && p.x < T.x1 && p.z > T.z0 && p.z < T.z1) a.aggro = true;
+  if (kind === 'scarabs'){ if (a.aggro) scarabStepSim(lv, sim, dt); return; }
   if (a.aggro){
+    if (kind === 'mummy' && a.mummy.state !== 'chase'){ mummyLungeStep(lv, sim, dt); return; }
     const dx = p.x - a.x, dz = p.z - a.z, d = Math.hypot(dx, dz) || 1;
-    const stepLen = A.speed*sim.mods.attackerSpeedMult*dt, nx = a.x + dx/d*stepLen, nz = a.z + dz/d*stepLen;
+    const kmul = kind === 'mummy' ? ATTACKERS.mummy.speedMult : 1;
+    const stepLen = A.speed*sim.mods.attackerSpeedMult*kmul*dt, nx = a.x + dx/d*stepLen, nz = a.z + dz/d*stepLen;
     const ok = (x, z) => inBoundsSim(lv, x, z) && !pillarHitSim(lv, x, z, ATTACKER_CFG.pillarPad);
     if (ok(nx, a.z)) a.x = nx;
     if (ok(a.x, nz)) a.z = nz;
+    if (kind === 'mummy') mummyStartLunge(sim, dt);
   } else {
     const ph = (sim.t*ATTACKER_CFG.patrolRate/ATTACKER_CFG.patrolPeriod) % 2, P = A.patrol, f = ph < 1 ? ph : 2 - ph;
     a.x = P.ax + (P.bx - P.ax)*f; a.z = P.az + (P.bz - P.az)*f;
   }
+}
+// mummy: the cooldown runs down; in range and ready, it starts the crouch (no movement, a telegraph)
+function mummyStartLunge(sim, dt){
+  const a = sim.attacker, M = a.mummy, L = ATTACKERS.mummy.lunge, p = sim.p;
+  M.cool = Math.max(0, M.cool - dt);
+  if (M.cool <= 0 && Math.hypot(p.x - a.x, p.z - a.z) <= L.range){ M.state = 'crouch'; M.t = L.crouch; }
+}
+// mummy: crouch, then a straight lunge along the line to the hero's spot at the crouch's end. A touch queues a kill
+// (sim.pendingKill, handled in simStep). The lunge stops at a wall and ends after dur.
+function mummyLungeStep(lv, sim, dt){
+  const a = sim.attacker, M = a.mummy, L = ATTACKERS.mummy.lunge, H = ATTACKERS.mummy, p = sim.p;
+  M.t -= dt;
+  if (M.state === 'crouch'){
+    if (M.t <= 0){
+      const d = Math.hypot(p.x - a.x, p.z - a.z) || 1;
+      M.dx = (p.x - a.x)/d; M.dz = (p.z - a.z)/d; M.state = 'lunge'; M.t = L.dur;
+    }
+    return;
+  }
+  const nx = a.x + M.dx*L.speed*dt, nz = a.z + M.dz*L.speed*dt;
+  if (inBoundsSim(lv, nx, nz)){ a.x = nx; a.z = nz; }
+  if (Math.hypot(p.x - a.x, p.z - a.z) < H.hitR && !sim.pendingKill){ sim.pendingKill = {reason: 'the mummy caught you', kind: 'mummy'}; }
+  if (M.t <= 0 || !inBoundsSim(lv, a.x, a.z)){ M.state = 'chase'; M.cool = L.cooldown; }
+}
+// scarabs: boids toward the hero with separation; a scarab counts one touch when it first reaches the hero.
+function scarabStepSim(lv, sim, dt){
+  const a = sim.attacker, S = ATTACKERS.scarabs, p = sim.p, A = lv.attacker;
+  const sp = A.speed*sim.mods.attackerSpeedMult*S.speedMult*dt;
+  for (let i = 0; i < a.swarm.length; i++){
+    const s = a.swarm[i];
+    const tx = p.x - s.x, tz = p.z - s.z, td = Math.hypot(tx, tz) || 1;
+    let mx = tx/td, mz = tz/td;
+    for (let j = 0; j < a.swarm.length; j++){
+      if (j === i) continue;
+      const o = a.swarm[j], ex = s.x - o.x, ez = s.z - o.z, ed = Math.hypot(ex, ez);
+      if (ed > 0 && ed < S.separation){ const w = (S.separation - ed)/S.separation; mx += ex/ed*w; mz += ez/ed*w; }
+    }
+    const m = Math.hypot(mx, mz) || 1, nx = s.x + mx/m*sp, nz = s.z + mz/m*sp;
+    if (inBoundsSim(lv, nx, nz)){ s.x = nx; s.z = nz; }
+  }
+  for (const s of a.swarm){
+    const hit = Math.hypot(p.x - s.x, p.z - s.z) < S.hitR;
+    if (!hit){ s.touch = false; continue; }
+    if (s.touch) continue;
+    s.touch = true;
+    a.hits = a.hits.filter(t => sim.t - t <= S.hitWindow);
+    a.hits.push(sim.t);
+    if (a.hits.length >= S.hitsToKill){ if (!sim.pendingKill) sim.pendingKill = {reason: 'the scarabs swarmed you', kind: 'scarabs'}; return; }
+    a.slowT = S.slowT;
+  }
+}
+// rival (depth item 19, rest): walks the checkpoints in order, then the ruby, at a speed that finishes the route in
+// rivalTime seconds. Reaching the ruby first loses the level (sim.lost); the gems stay banked. It keeps running after a
+// death, because it is a race. Null when the level has no rival or no time is given (no best time: no race).
+function rivalFor(N, seed){
+  if (N < ATTACKERS.rivalMinLevel) return null;
+  const r = makeRng((seed ^ ATTACKERS.rivalSalt) >>> 0);
+  return r() < ATTACKERS.rivalChance ? {on: true} : null;
+}
+function rivalInitSim(lv, rivalTime){
+  if (!lv.rival || !(rivalTime > 0)) return null;
+  const wps = lv.checkpoints.map(c => ({x: c.x, z: c.z}));
+  wps.push({x: lv.ruby.x, z: lv.ruby.z});
+  let len = 0;
+  for (let i = 1; i < wps.length; i++) len += Math.hypot(wps[i].x - wps[i-1].x, wps[i].z - wps[i-1].z);
+  return {x: wps[0].x, z: wps[0].z, wps, i: 1, len, speed: len/rivalTime, t: 0, done: false};
+}
+function rivalStepSim(lv, sim, dt){
+  const r = sim.rival;
+  if (!r || r.done || sim.won || sim.lost) return;
+  r.t += dt;
+  let step = r.speed*dt;
+  while (step > 0 && !r.done){
+    const w = r.wps[r.i], d = Math.hypot(w.x - r.x, w.z - r.z);
+    if (d <= step){
+      r.x = w.x; r.z = w.z; step -= d;
+      if (r.i === r.wps.length - 1) r.done = true; else r.i++;
+    } else { r.x += (w.x - r.x)/d*step; r.z += (w.z - r.z)/d*step; step = 0; }
+  }
+  if (r.done){ sim.lost = true; sim.rivalWon = true; bankGems(sim); }
 }
 function blockedSim(lv, sim, x, z){
   // a cracked wall (depth item 15) blocks until it opens
@@ -5280,14 +5391,14 @@ function unlockedMoves(stars, cleared){
     return (u.stars === undefined || stars >= u.stars) && (u.level === undefined || cleared >= u.level - 1);
   });
 }
-function createSim(lv, {respawn = false, relics = [], curses = [], mode = 'normal', moves = []} = {}){
+function createSim(lv, {respawn = false, relics = [], curses = [], mode = 'normal', moves = [], rivalTime = null} = {}){
   const cp = lv.checkpoints[0], mods = relicMods(relics), M0 = MODES[mode] || MODES.normal;
   for (const k of Object.keys(M0.mods)) addRelicMod(mods, k, M0.mods[k]);
   mods.shields = Math.max(0, mods.shields);
   const sim = {t: 0, ht: 0, p: {x: cp.x, y: cp.y, z: cp.z, vy: 0, grounded: true}, cp: 0, dead: null, event: null,
     won: false, respawn, deaths: 0, gone: lv.slabs.map(() => false), touch: lv.slabs.map(() => null),
     goneT: lv.slabs.map(() => null), got: new Set(), bank: new Set(), gemEvents: [], touchedPlank: false,
-    mods, relics: relics.slice(), shieldsLeft: mods.shields, invulnUntil: -Infinity, jumpsLeft: 0, gemPos: {}, notes: [], attacker: attackerInitSim(lv),
+    mods, relics: relics.slice(), shieldsLeft: mods.shields, invulnUntil: -Infinity, jumpsLeft: 0, gemPos: {}, notes: [], attacker: attackerInitSim(lv), rival: rivalInitSim(lv, rivalTime), lost: false, rivalWon: false, pendingKill: null,
     curses: [], payout: 1, cursedGems: new Set(), curseEvents: [], permadeath: M0.permadeath,
     phase: 'run', escT: 0, front: 0, escAt: null, collapsed: lv.slabs.map(() => false),
     moves: new Set(moves.filter(k => MOVES[k])), slideT: 0, slideCool: 0, carry: 0, slideReq: false, coyoteT: 0, swing: null, whipReq: false, kick: null};
@@ -5305,7 +5416,10 @@ function dieSim(lv, sim, reason, kind = null){
   const cp = lv.checkpoints[sim.cp];
   Object.assign(sim.p, {x: cp.x, y: cp.y, z: cp.z, vy: 0, grounded: true});
   sim.shieldsLeft = sim.mods.shields; sim.invulnUntil = -Infinity; sim.jumpsLeft = 0; sim.gemPos = {}; sim.slideT = 0; sim.carry = 0; sim.swing = null; sim.kick = null;
-  if (sim.attacker){ sim.attacker.aggro = false; sim.attacker.x = lv.attacker.x; sim.attacker.z = lv.attacker.z; }   // the attacker starts over (depth item 19)
+  if (sim.attacker){   // the attacker starts over (depth item 19); a boomerang kill stays a kill
+    const alive = sim.attacker.alive;
+    Object.assign(sim.attacker, attackerInitSim(lv), {alive});
+  }
   sim.event = reason; sim.deaths++;
   if (sim.phase === 'escape') restartEscape(lv, sim);
 }
@@ -5380,7 +5494,7 @@ function secretStepSim(lv, sim, input){
 }
 // one step (dt at most 0.05): (mx, mz) is a world direction of length at most 1; jump asks for a jump now
 function simStep(lv, sim, input, dt){
-  if (sim.dead || sim.won) return;
+  if (sim.dead || sim.won || sim.lost) return;
   dt = Math.min(dt, 0.05);
   secretStepSim(lv, sim, input);
   keyStepSim(lv, sim);
@@ -5405,7 +5519,7 @@ function simStep(lv, sim, input, dt){
   // speed tech (depth item 14): a slide jump's carry adds part of the slide speed bonus while airborne and after landing;
   // it fades at decay per second once grounded. Zero carry (no slide unlock, or no slide jump) leaves the speed unchanged.
   if (p.grounded && sim.carry > 0) sim.carry = Math.max(0, sim.carry - MOMENTUM.decay*dt);
-  const sp = PHYS.SPEED*M.speedMult*dt*(sliding ? MOVES.slide.speedMult : 1 + sim.carry*(MOVES.slide.speedMult - 1));
+  const sp = PHYS.SPEED*M.speedMult*dt*(sliding ? MOVES.slide.speedMult : 1 + sim.carry*(MOVES.slide.speedMult - 1))*(sim.attacker && sim.attacker.slowT > 0 ? ATTACKERS.scarabs.slowMult : 1);
   let mx = input.mx || 0, mz = input.mz || 0;
   const m = Math.hypot(mx, mz); if (m > 1) { mx /= m; mz /= m; }
   const wasGrounded = p.grounded;
@@ -5421,6 +5535,7 @@ function simStep(lv, sim, input, dt){
   }
   sim.t += dt; sim.ht = sim.t*M.hazardTimeMult;
   attackerStepSim(lv, sim, dt);
+  rivalStepSim(lv, sim, dt);
   const g = groundAtSim(lv, sim, p.x, p.z), gy = g === null ? -1e9 : g;
   // the first jump needs ground, as before; extra jumps (spring boots) come back on landing and are spent in the air
   if (p.grounded) sim.jumpsLeft = M.jumpCount - 1;
@@ -5472,13 +5587,15 @@ function simStep(lv, sim, input, dt){
       sim.cp = i; if (!M.noCheckpointBank) bankGems(sim); sim.shieldsLeft = M.shields;
     }
   }
+  // a kill queued by the attacker kinds (mummy lunge, scarab swarm) lands here, like a hazard hit
+  if (sim.pendingKill){ const k = sim.pendingKill; sim.pendingKill = null; dieSim(lv, sim, k.reason, k.kind); if (sim.dead) return; }
   for (const h of lv.hazards){
     const r = OBSTACLES[h.kind].hit(h, p, sim.ht);
     if (r && sim.t < sim.invulnUntil) break;   // a ward was just used: no hit lands during its window
     if (r && sim.shieldsLeft > 0){ sim.shieldsLeft--; sim.invulnUntil = sim.t + RELIC_CFG.shieldInvuln; sim.notes.push('Ward broke'); break; }
     if (r) { dieSim(lv, sim, r, h.kind); if (sim.dead) return; break; }
   }
-  if (sim.phase === 'run' && !sim.won && Math.hypot(p.x - lv.ruby.x, p.z - lv.ruby.z) < 1.8){
+  if (sim.phase === 'run' && !sim.won && !sim.lost && Math.hypot(p.x - lv.ruby.x, p.z - lv.ruby.z) < 1.8){
     if (lv.escape) startEscape(sim); else { sim.won = true; bankGems(sim); }
   }
   if (sim.phase === 'escape' && !sim.won && !sim.dead) escapeStep(lv, sim, dt);
@@ -5709,7 +5826,7 @@ function challengeResult(mine, theirs, name){
   return 'Dead heat with ' + name;
 }
 
-const TOMB = {GHOST_CFG, fixedSteps, packInput, unpackInput, encodeGhost, decodeGhost, ghostFromSave, ghostIsBetter, ghostTrim, CHALLENGE_CFG, challengeName, challengeQuery, challengeParse, challengeLink, challengeResult, MOMENTUM, ATTACKER_CFG, attackerInitSim, attackerStepSim, COSMETICS, COSMETIC_DEFAULTS, cosmeticOwned, wornCosmetic, buyCosmetic, wearCosmetic, MODES, nextMode, TRIAL_CFG, TRIALS, trialLevel, trialAfter, trialUnlocked, ESCAPE, makeEscape, escapeArc, escapeStep, GEMS, placeGems, CURSES, CURSE_RULES, placeCurses, applyCurse, bankGems, SETS, SET_CFG, creditSet, setDots, STARS, starsFor, BADGES, BADGE_CFG, runStats, newBadges,
+const TOMB = {GHOST_CFG, fixedSteps, packInput, unpackInput, encodeGhost, decodeGhost, ghostFromSave, ghostIsBetter, ghostTrim, CHALLENGE_CFG, challengeName, challengeQuery, challengeParse, challengeLink, challengeResult, MOMENTUM, ATTACKER_CFG, attackerInitSim, attackerStepSim, ATTACKERS, attackerKindOf, rivalFor, rivalInitSim, rivalStepSim, biomeOf, generateLevel, mummyStartLunge, COSMETICS, COSMETIC_DEFAULTS, cosmeticOwned, wornCosmetic, buyCosmetic, wearCosmetic, MODES, nextMode, TRIAL_CFG, TRIALS, trialLevel, trialAfter, trialUnlocked, ESCAPE, makeEscape, escapeArc, escapeStep, GEMS, placeGems, CURSES, CURSE_RULES, placeCurses, applyCurse, bankGems, SETS, SET_CFG, creditSet, setDots, STARS, starsFor, BADGES, BADGE_CFG, runStats, newBadges,
   RELICS, SLOTS, RELIC_UNLOCK, RELIC_CFG, RELIC_DEFAULTS, relicMods, slotCount, unlockedRelics, equippedRelics, gemWorth,
   SECRETS, placeSecrets, secretStepSim, segDist, KEYS, placeDoors, routeOKKeys, keyStepSim,
   LORE, LORE_CFG, loreSlot, loreComplete, placeTablet, tabletStepSim, SAVE_KEY_V1,
@@ -6131,6 +6248,23 @@ function animateBody(rig, speed, airborne, dt){
 const attacker = {...level.attacker, alive:true, aggro:false, grp:new THREE.Group(), rig:makeBody(ENEMY_LOOK)};
 attacker.grp.add(attacker.rig.root);
 scene.add(attacker.grp);
+// depth item 19 (rest): the scarab swarm and the rival are drawn from the sim's positions (the sim owns them)
+const swarmGrp = new THREE.Group(), swarmMeshes = [];
+scene.add(swarmGrp); swarmGrp.visible = false;
+for (let i = 0; i < ATTACKERS.scarabs.count; i++){
+  const m = new THREE.Mesh(new THREE.SphereGeometry(0.22, 8, 6), new THREE.MeshLambertMaterial({color: 0x2a2418}));
+  m.scale.set(1, 0.6, 1.3); swarmGrp.add(m); swarmMeshes.push(m);
+}
+const rival = {grp: new THREE.Group(), rig: makeBody({...ENEMY_LOOK, torso: 0x3b6f9a, head: 0xe0d6c0, legs: 0x2d4a66})};
+rival.grp.add(rival.rig.root); rival.grp.visible = false; scene.add(rival.grp);
+function updateRival(dt){
+  const r = SIM.rival;
+  rival.grp.visible = !!r;
+  if (!r) return;
+  rival.grp.position.set(r.x, groundAt(r.x, r.z) ?? -4, r.z);
+  rival.grp.rotation.y = Math.atan2(p.x - r.x, p.z - r.z);
+  animateBody(rival.rig, r.done ? 0 : 1, false, dt);
+}
 let atkMixer = null, atkActs = {}, atkCur = null;
 function playAtk(name){
   const a = atkActs[name]; if (!a || atkCur === a) return;
@@ -6141,7 +6275,7 @@ function playAtk(name){
   L.load('amos/amos.json', g => {
     attacker.rig.root.visible = false;
     attacker.grp.add(g.scene);
-    const tint = level.attacker.color;
+    const tint = attackerKindOf(level) === 'mummy' ? 0xe8e0c8 : level.attacker.color;   // the mummy is bound in pale linen
     if (tint !== undefined) g.scene.traverse(o => {
       if (!o.isMesh) return;
       (Array.isArray(o.material) ? o.material : [o.material]).forEach(m => { if (m.color) { m.map = null; m.color.setHex(tint); m.needsUpdate = true; } });
@@ -6460,7 +6594,28 @@ const SAVE_KEY = SAVE_KEY_V1;
 // the relics a run starts with: equipped in the save, owned, within the slot count
 function startMoves(){ try { const s = loadSave(); return unlockedMoves(starTotals(s), clearedLevel()); } catch (e) { return []; } }
 function startRelics(){ try { const s = loadSave(); return equippedRelics(s, starTotals(s)); } catch (e) { return []; } }
+// the rival races at the speed of your best time on this level (depth item 19); no best time, no race
+function rivalTimeFor(){
+  try { const g = loadSave().ghosts[LEVEL_NO + ':' + SEED]; return g && g.t ? g.t * ATTACKERS.rivalBestScale : null; } catch (e) { return null; }
+}
+// a lost level (the rival took the ruby) keeps the gems banked this run, without the stars or set rewards of a win
+function saveLostGems(){
+  try {
+    if (TRIAL_KIND || !SIM.bank.size) return;
+    const s = loadSave(), key = LEVEL_NO + ':' + SEED, rec = s.levels[key] || {};
+    const prev = rec.bestGems || [];
+    for (const id of SIM.bank){
+      const g = GEM_BY_ID[id];
+      if (!g || prev.includes(id)) continue;
+      s.gems[g.kind] = (s.gems[g.kind] || 0) + 1;
+      s.wallet += gemWorth(g.kind, SIM.mods, SIM.payout);
+    }
+    s.levels[key] = {...rec, bestGems: [...new Set([...prev, ...SIM.bank])]};
+    writeSave(s);
+  } catch (e) { /* a save problem must never stop the game loop */ }
+}
 let SIM = createSim(level, {respawn: true, relics: startRelics(), mode: RUN_MODE}), p = SIM.p;
+SIM.rival = rivalInitSim(level, rivalTimeFor());   // depth item 19: a rival races only with a best time to match
 SIM.moves = new Set(startMoves());   // unlocked moves (depth item 13); the createSim line stays as it was
 document.getElementById('slide').hidden = !SIM.moves.has('slide');
 document.getElementById('whip').hidden = !SIM.moves.has('whip');
@@ -6636,9 +6791,16 @@ function respawn(reason){
 }
 
 function updateAttacker(dt){
-  if (!attacker.alive) return;
+  updateRival(dt);
+  if (!attacker.alive || !SIM.attacker){ swarmGrp.visible = false; return; }
   // the chase and patrol are stepped in the sim (depth item 19, PR a); the render only copies them
   attacker.x = SIM.attacker.x; attacker.z = SIM.attacker.z; attacker.aggro = SIM.attacker.aggro;
+  if (SIM.attacker.kind === 'scarabs'){   // depth item 19: the swarm replaces the attacker model
+    attacker.grp.visible = false; swarmGrp.visible = true;
+    SIM.attacker.swarm.forEach((s, i) => swarmMeshes[i].position.set(s.x, (groundAt(s.x, s.z) ?? -4) + 0.25, s.z));
+    return;
+  }
+  swarmGrp.visible = false; attacker.grp.visible = true;
   attacker.grp.position.set(attacker.x, groundAt(attacker.x, attacker.z) ?? -4, attacker.z);
   attacker.grp.rotation.y = Math.atan2(p.x-attacker.x, p.z-attacker.z);
   if (atkMixer) { atkMixer.update(dt); playAtk(attacker.aggro ? 'run' : 'walk'); }
@@ -6716,7 +6878,7 @@ fitCanvas();
 renderer.domElement.addEventListener('pointerdown', e => { if (!photo.on) throwBoomerang(e.clientX, e.clientY); });
 const overlay = document.getElementById('over');
 function restart(){
-  won = false; SIM = createSim(level, {respawn: true, relics: startRelics(), mode: RUN_MODE}); p = SIM.p; SIM.moves = new Set(startMoves());
+  won = false; SIM = createSim(level, {respawn: true, relics: startRelics(), mode: RUN_MODE}); p = SIM.p; SIM.rival = rivalInitSim(level, rivalTimeFor()); SIM.moves = new Set(startMoves());
   beginRun();
   attacker.alive = true; attacker.grp.visible = true;
   respawn(null); noteT = 0; overlay.style.display = 'none';
@@ -6913,6 +7075,12 @@ function trialText(){
   const r = TRIAL_RESULT, n = r.need.crossings;
   if (r.passed) return 'Trial passed: ' + n + ' clean crossings in a row. Relic: ' + RELICS[TRIALS[TRIAL_KIND].reward].name + '.';
   return (r.clean ? 'Clean crossing' : 'Not clean (a death, or over ' + r.need.time + ' s)') + '. Streak ' + r.streak + ' of ' + n + '. Replay for the next crossing.';
+}
+let lostShown = false;
+function onRivalWon(){
+  saveLostGems();
+  note = 'The rival took the ruby. Your gems are kept.'; noteT = 3;
+  setTimeout(() => { location.search = ''; }, 2500);
 }
 function onWin(){
   SOUNDS.win.forEach((f, i) => setTimeout(() => tone({freq: f, type: 'triangle', dur: 0.25, gain: 0.2}), i * 140));
@@ -7466,6 +7634,7 @@ function frame(now){
   updateTrail(dt, m > 0.1);
   if (SIM.event) { const r = SIM.event; SIM.event = null; recordDeath(SIM.lastKill); respawn(r); }
   if (SIM.won && !won) { won = true; overlay.style.display = 'flex'; onWin(); }
+  if (SIM.lost && !lostShown) { lostShown = true; onRivalWon(); }   // depth item 19: the rival took the ruby
   }
 
   updateAttacker(dt);

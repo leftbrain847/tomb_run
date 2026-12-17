@@ -5577,7 +5577,8 @@ const ATTACKERS = {
   rivalMinLevel: 12, rivalChance: 0.25, rivalSalt: 0x510e527f,
   rivalBestScale: 1.15,     // the rival walks the route in this multiple of the hero's best time (no best, no race)
   mummy: {speedMult: 0.7, hitR: 0.6, lunge: {range: 2.5, speed: 9, cooldown: 3, crouch: 0.4, dur: 0.35}},
-  scarabs: {count: 12, spread: 1.2, speedMult: 1.1, hitR: 0.6, separation: 0.6, slowMult: 0.6, slowT: 1, hitsToKill: 3, hitWindow: 2}
+  // feetOnFloor: scarabs bite only while the hero's feet are on the floor (not jumping, falling or on a whip swing) (J, 2026-12-17)
+  scarabs: {count: 12, spread: 1.2, speedMult: 1.1, hitR: 0.6, separation: 0.6, slowMult: 0.6, slowT: 1, hitsToKill: 3, hitWindow: 2, feetOnFloor: true}
 };
 function attackerKindOf(lv){ return (lv.attacker && lv.attacker.kind) || 'classic'; }
 function attackerInitSim(lv){
@@ -5638,7 +5639,7 @@ function mummyLungeStep(lv, sim, dt){
   if (Math.hypot(p.x - a.x, p.z - a.z) < H.hitR && !sim.pendingKill){ sim.pendingKill = {reason: 'the mummy caught you', kind: 'mummy'}; }
   if (M.t <= 0 || !inBoundsSim(lv, a.x, a.z)){ M.state = 'chase'; M.cool = L.cooldown; }
 }
-// scarabs: boids toward the hero with separation; a scarab counts one touch when it first reaches the hero.
+// scarabs: boids toward the hero with separation; a scarab counts one touch when it first reaches the hero's feet on the floor.
 function scarabStepSim(lv, sim, dt){
   const a = sim.attacker, S = ATTACKERS.scarabs, p = sim.p, A = lv.attacker;
   const sp = A.speed*sim.mods.attackerSpeedMult*S.speedMult*dt;
@@ -5654,8 +5655,9 @@ function scarabStepSim(lv, sim, dt){
     const m = Math.hypot(mx, mz) || 1, nx = s.x + mx/m*sp, nz = s.z + mz/m*sp;
     if (inBoundsSim(lv, nx, nz)){ s.x = nx; s.z = nz; }
   }
+  const canBite = !S.feetOnFloor || (p.grounded && !sim.swing);
   for (const s of a.swarm){
-    const hit = Math.hypot(p.x - s.x, p.z - s.z) < S.hitR;
+    const hit = canBite && Math.hypot(p.x - s.x, p.z - s.z) < S.hitR;
     if (!hit){ s.touch = false; continue; }
     if (s.touch) continue;
     s.touch = true;

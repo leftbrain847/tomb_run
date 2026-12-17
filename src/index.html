@@ -21,6 +21,7 @@ body.photo > *:not(canvas):not(#photobar):not(#camstick):not(#movestick){visibil
 #camstick{left:24px}
 #movestick{right:24px}
 #jump{position:fixed;left:50px;bottom:172px;width:72px;height:72px;border-radius:50%;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.3);color:#e8d9bf;font-size:13px}
+#slide{position:fixed;left:140px;bottom:172px;width:72px;height:72px;border-radius:50%;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.3);color:#e8d9bf;font-size:13px}
 #banner{position:fixed;z-index:4;top:42%;left:50%;transform:translate(-50%,-50%);background:#2a211a;color:#e8d9bf;border:3px solid #d9a441;border-radius:14px;padding:12px 20px;font-weight:700;font-size:18px;text-align:center;pointer-events:none;transition:opacity .4s;white-space:nowrap}
 #banner.hide{opacity:0}
 #help{position:fixed;z-index:6;top:14px;right:14px;width:34px;height:34px;border-radius:50%;border:1px solid rgba(217,164,65,.6);background:rgba(42,33,26,.85);color:#d9a441;font-size:18px;font-weight:700}
@@ -56,6 +57,7 @@ body.photo > *:not(canvas):not(#photobar):not(#camstick):not(#movestick){visibil
 <div id="camstick" class="stick"><div class="knob"></div></div>
 <div id="movestick" class="stick"><div class="knob"></div></div>
 <button id="jump">Jump</button>
+<button id="slide" hidden>Slide</button>
 <script>/**
  * @license
  * Copyright 2010-2021 Three.js Authors
@@ -3875,7 +3877,7 @@ OBSTACLES.blades = {
   },
   hit(h, b, t){
     const a = h.amp*Math.sin(TAU*t/h.period + h.phase);
-    const off = h.L*Math.sin(a), ty = h.y0 - h.L*Math.cos(a), py = b.y + 0.9;
+    const off = h.L*Math.sin(a), ty = h.y0 - h.L*Math.cos(a), py = b.y + (b.h ?? PHYS.BODY_H)/2;   // body centre: standing = 0.9, a slide lowers it
     if (h.swing === 'x') {
       const qx = h.x - off;
       if (segDist(b.x, py, h.x, h.y0, qx, ty) < 0.45 && Math.abs(b.z-h.z) < 0.4) return 'blade';
@@ -4075,7 +4077,7 @@ OBSTACLES.arrows = {
     if (m >= h.flight) return null;
     const {u, v} = RLOCAL(h.frame, b.x, b.z);
     const tip = h.side*(h.w/2 - h.speed*m);      // leaves the launcher's wall and crosses the room
-    if (Math.abs(u - h.lu) < 0.35 && Math.abs(v - tip) < 0.35 && b.y - 0.1 <= h.hz && b.y + PHYS.BODY_H >= h.hz) return 'arrow';
+    if (Math.abs(u - h.lu) < 0.35 && Math.abs(v - tip) < 0.35 && b.y - 0.1 <= h.hz && b.y + (b.h ?? PHYS.BODY_H) >= h.hz) return 'arrow';
     return null;
   }
 };
@@ -4894,7 +4896,22 @@ function pullGem(q, p, R, dt){
   const s = Math.min(d, RELIC_CFG.pullSpeed*dt) / d;
   q.x += (p.x - q.x)*s; q.z += (p.z - q.z)*s;
 }
-function createSim(lv, {respawn = false, relics = [], curses = [], mode = 'normal'} = {}){
+// New moves (depth item 13). Each move unlocks from the save: stars total, or the cleared level.
+// Only the slide is wired so far (PR a); the other moves are config for their own PRs.
+const MOVES = {
+  slide:    {unlock:{stars:8}, dur:0.6, height:0.9, speedMult:1.25, cooldown:0.4},
+  ledge:    {unlock:{level:10}, grace:0.25, reach:0.45},
+  whip:     {unlock:{level:15}, range:5.5, swingT:0.9},
+  walljump: {unlock:{level:25}, push:6, up:8.5}
+};
+// level unlocks follow the trial rule: reaching level N means level N-1 is cleared
+function unlockedMoves(stars, cleared){
+  return Object.keys(MOVES).filter(k => {
+    const u = MOVES[k].unlock;
+    return (u.stars === undefined || stars >= u.stars) && (u.level === undefined || cleared >= u.level - 1);
+  });
+}
+function createSim(lv, {respawn = false, relics = [], curses = [], mode = 'normal', moves = []} = {}){
   const cp = lv.checkpoints[0], mods = relicMods(relics), M0 = MODES[mode] || MODES.normal;
   for (const k of Object.keys(M0.mods)) addRelicMod(mods, k, M0.mods[k]);
   mods.shields = Math.max(0, mods.shields);
@@ -4903,7 +4920,8 @@ function createSim(lv, {respawn = false, relics = [], curses = [], mode = 'norma
     goneT: lv.slabs.map(() => null), got: new Set(), bank: new Set(), gemEvents: [], touchedPlank: false,
     mods, relics: relics.slice(), shieldsLeft: mods.shields, invulnUntil: -Infinity, jumpsLeft: 0, gemPos: {}, notes: [],
     curses: [], payout: 1, cursedGems: new Set(), curseEvents: [], permadeath: M0.permadeath,
-    phase: 'run', escT: 0, front: 0, escAt: null, collapsed: lv.slabs.map(() => false)};
+    phase: 'run', escT: 0, front: 0, escAt: null, collapsed: lv.slabs.map(() => false),
+    moves: new Set(moves.filter(k => MOVES[k])), slideT: 0, slideCool: 0, slideReq: false};
   for (const id of curses) applyCurse(sim, id);
   return sim;
 }
@@ -4915,7 +4933,7 @@ function dieSim(lv, sim, reason, kind = null){
   if (!sim.respawn) { sim.dead = reason; return; }
   const cp = lv.checkpoints[sim.cp];
   Object.assign(sim.p, {x: cp.x, y: cp.y, z: cp.z, vy: 0, grounded: true});
-  sim.shieldsLeft = sim.mods.shields; sim.invulnUntil = -Infinity; sim.jumpsLeft = 0; sim.gemPos = {};
+  sim.shieldsLeft = sim.mods.shields; sim.invulnUntil = -Infinity; sim.jumpsLeft = 0; sim.gemPos = {}; sim.slideT = 0;
   sim.event = reason; sim.deaths++;
   if (sim.phase === 'escape') restartEscape(lv, sim);
 }
@@ -4924,7 +4942,19 @@ function simStep(lv, sim, input, dt){
   if (sim.dead || sim.won) return;
   dt = Math.min(dt, 0.05);
   const p = sim.p, M = sim.mods;
-  const sp = PHYS.SPEED*M.speedMult*dt;
+  // slide (depth item 13, PR a): a press on the ground starts MOVES.slide.dur of low, fast movement
+  sim.slideCool = Math.max(0, sim.slideCool - dt);
+  if (sim.slideT > 0){   // the cooldown starts when the slide ends
+    sim.slideT = Math.max(0, sim.slideT - dt);
+    if (sim.slideT <= 1e-9){ sim.slideT = 0; sim.slideCool = MOVES.slide.cooldown; }
+  }
+  const slidePress = !!(input.slide || sim.slideReq); sim.slideReq = false;
+  if (slidePress && p.grounded && sim.moves.has('slide') && sim.slideT <= 0 && sim.slideCool <= 0){
+    sim.slideT = MOVES.slide.dur; sim.slideCool = MOVES.slide.cooldown;
+  }
+  const sliding = sim.slideT > 0;
+  p.h = sliding ? MOVES.slide.height : PHYS.BODY_H;
+  const sp = PHYS.SPEED*M.speedMult*dt*(sliding ? MOVES.slide.speedMult : 1);
   let mx = input.mx || 0, mz = input.mz || 0;
   const m = Math.hypot(mx, mz); if (m > 1) { mx /= m; mz /= m; }
   const wasGrounded = p.grounded;
@@ -5078,7 +5108,7 @@ const TOMB = {COSMETICS, COSMETIC_DEFAULTS, cosmeticOwned, wornCosmetic, buyCosm
   RELICS, SLOTS, RELIC_UNLOCK, RELIC_CFG, RELIC_DEFAULTS, relicMods, slotCount, unlockedRelics, equippedRelics, gemWorth,
   DAILY, LEADERBOARD, dailySpec, dailyUpdate, dailyShare, prevDay, localYmd, dayOfYear, fmtClock, LIGHTING, PHYS, FAIR, RULES, OBSTACLES, HANDMADE, makeRng, generateLevel, buildTestLevel, routeOK, createSim, simStep, dieSim,
   assemble, genLayout, slabIndexAt, groundAtSim, canMoveSim, RW, worldRect,
-  BIOMES, biomeOf, biomeWeight, biomeDecor, DECOR, BIOME_DECOR};
+  BIOMES, biomeOf, biomeWeight, biomeDecor, DECOR, BIOME_DECOR, MOVES, unlockedMoves};
 
 // ==== LEVEL GEN END ====
 const QS = new URLSearchParams(location.search);
@@ -5656,7 +5686,7 @@ function updateHero(m, dt){
   }, undefined, e => console.warn('walter', e));
 })();
 
-const input = {cx:0, cy:0, mx:0, my:0, jump:false};
+const input = {cx:0, cy:0, mx:0, my:0, jump:false, slide:false};
 const keys = {};
 // ---- photo mode (depth item 28): freezes the world, the camera orbits and zooms, the shutter saves a PNG
 const PHOTO_CFG = {minDist: 3, maxDist: 18, gameDist: 10.5, zoomRate: 8, fileName: 'tomb_run'};
@@ -5680,7 +5710,7 @@ function takePhoto(){
   document.body.appendChild(a); a.click(); a.remove();
   showToast('Photo saved');
 }
-addEventListener('keydown', e => { keys[e.code]=true; if(e.code==='Space'){ input.jump=true; e.preventDefault(); } });
+addEventListener('keydown', e => { keys[e.code]=true; if(e.code==='Space'){ input.jump=true; e.preventDefault(); } if(e.code==='ShiftLeft'){ input.slide=true; } });
 addEventListener('keyup', e => { keys[e.code]=false; });
 
 function makeStick(el, setter){
@@ -5701,6 +5731,8 @@ makeStick(document.getElementById('camstick'), (x,y)=>{ input.cx = x; input.cy =
 makeStick(document.getElementById('movestick'), (x,y)=>{ input.mx = x; input.my = y; });
 const jumpBtn = document.getElementById('jump');
 jumpBtn.addEventListener('pointerdown', e => { input.jump = true; e.preventDefault(); });
+// slide (depth item 13): shown only once the save unlocks it (see startMoves)
+document.getElementById('slide').addEventListener('pointerdown', e => { input.slide = true; e.preventDefault(); });
 
 // ground and bounds for the render side; the sim owns the player's physics
 const groundAt = (x,z) => groundAtSim(level, SIM, x, z);
@@ -5723,8 +5755,11 @@ function segDist(px,py,ax,ay,bx,by){
 
 const SAVE_KEY = 'tomb_run_save_v1';
 // the relics a run starts with: equipped in the save, owned, within the slot count
+function startMoves(){ try { const s = loadSave(); return unlockedMoves(starTotals(s), clearedLevel()); } catch (e) { return []; } }
 function startRelics(){ try { const s = loadSave(); return equippedRelics(s, starTotals(s)); } catch (e) { return []; } }
 let SIM = createSim(level, {respawn: true, relics: startRelics(), mode: RUN_MODE}), p = SIM.p;
+SIM.moves = new Set(startMoves());   // unlocked moves (depth item 13); the createSim line stays as it was
+document.getElementById('slide').hidden = !SIM.moves.has('slide');
 let won = false, theta = 0, pitch = 0.95, t = 0, last = performance.now();
 let FRAME_DT = 0.016;
 let boom = null, note = "", noteT = 0, shownLabel = "", FRAMES = 0;
@@ -5838,7 +5873,7 @@ fitCanvas();
 renderer.domElement.addEventListener('pointerdown', e => { if (!photo.on) throwBoomerang(e.clientX, e.clientY); });
 const overlay = document.getElementById('over');
 function restart(){
-  won = false; SIM = createSim(level, {respawn: true, relics: startRelics(), mode: RUN_MODE}); p = SIM.p;
+  won = false; SIM = createSim(level, {respawn: true, relics: startRelics(), mode: RUN_MODE}); p = SIM.p; SIM.moves = new Set(startMoves());
   attacker.alive = true; attacker.grp.visible = true;
   respawn(null); noteT = 0; overlay.style.display = 'none';
   document.getElementById('lvlbtns').style.display = 'none'; document.getElementById('restart').style.display = '';
@@ -6374,6 +6409,8 @@ function frame(now){
   let wx = rx*mx + fx*my, wz = rz*mx + fz*my;
   const m = Math.hypot(wx,wz); if (m>1){ wx/=m; wz/=m; }
   const jump = input.jump; input.jump = false;
+  const slide = input.slide; input.slide = false;
+  if (slide && !photo.on) SIM.slideReq = true;   // a slide press; simStep consumes it
   if (!photo.on) simStep(level, SIM, {mx: wx, mz: wz, jump}, dt);
   if (m>0.1) hero.rotation.y = Math.atan2(wx,wz);
   updateHero(m, dt);

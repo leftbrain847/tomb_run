@@ -100,3 +100,9 @@ PR #15 also carries one line in docs/depth_plan.md. CLAUDE.md wants referee chan
 - Default: (a) until you see it on a phone. Each biome's ambient and palette are one line in BIOMES to change.
 - Also: pearl is in GEMS.kinds at rarity 0, so it is never placed at random. Each biome's gem is config only; placing it needs a decision (one per level, or a set).
 - Update (Haiku, 2026-12-17 14:12 ET): the shots were retaken with &shot=1 (intro and help hidden) at levels 5, 15, 25, 35, 45, seed 4, saved as build/shots/depth06_{sand,jungle,ice,flooded,volcano}.png (build/ not committed). Sand and volcano show their floor, walls and colour clearly. The ice shot shows the floor and walls, but the pale floor reads cream-yellow under the warm hero torch, not clearly icy. Still option (b) or (c) above; default (a) unchanged.
+
+## 12. Item 13 step 7: gems that need a move (blocked, Haiku builder 2026-12-17)
+- Item: 13, depth_13_move_gems. Steps 1 to 6 and 8 (slide, ledge, whip, wall jump, render) are done in PRs #30 to #33.
+- Blocked: the step file says a gem goes "at a spot reachable only with an unlocked move (e.g. above a ledge, under a low gap)", and that routeOK must still pass without moves. It does not say how to prove a spot is move-only. A walkability search with the moves off would answer it, but it needs a rule for what counts as move-only.
+- Options: (a) a raised slab top (over 0.6 above the room floor) that the body can reach only by a ledge grab or a whip landing; (b) a spot under a low gap that only a slide clears; (c) skip step 7.
+- Default: (c) skipped until you pick a rule. The move unlocks still work without it.

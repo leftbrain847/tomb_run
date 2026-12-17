@@ -6,7 +6,7 @@ canvas{display:block}
 #room{position:fixed;top:14px;left:14px;color:#e8d9bf;font-size:14px;pointer-events:none}
 #gems{position:fixed;top:56px;right:14px;color:#e8d9bf;font-size:14px;pointer-events:none}
 #journalbtn{position:fixed;top:130px;right:14px;z-index:4;width:34px;height:34px;border-radius:50%;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.12);font-size:16px;padding:0}
-#journal{display:none;position:fixed;inset:0;z-index:7;background:rgba(18,14,11,.94);color:#e8d9bf;font-family:system-ui,-apple-system,sans-serif;padding:18px;box-sizing:border-box;overflow-y:auto}
+#journal{display:none;position:fixed;inset:0;z-index:11;background:rgba(18,14,11,.94);color:#e8d9bf;font-family:system-ui,-apple-system,sans-serif;padding:18px;box-sizing:border-box;overflow-y:auto}
 #journal .tabs button{margin-right:6px;padding:8px 12px;border-radius:18px;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.1);color:#e8d9bf;font-size:14px}
 #journal table{border-collapse:collapse;width:100%;font-size:14px;margin-top:12px}
 #journal td,#journal th{border-bottom:1px solid rgba(255,255,255,.12);padding:6px 4px;text-align:left}
@@ -44,7 +44,7 @@ canvas{display:block}
 <button id="introOk" type="button">Got it</button>
 </div></div>
 
-<div id="levels" style="position:fixed;inset:0;background:#120e0b;color:#e8d9bf;z-index:10;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;font-family:system-ui,sans-serif;text-align:center"><div style="font-size:24px">Next level</div><div id="lvlinfo" style="font-size:14px;opacity:.85;max-width:320px;min-height:60px"></div><button id="lvlplay" type="button" class="lvlbtn">Play</button><button id="lvlreplay" type="button" class="lvlbtn" style="display:none">Replay</button></div>
+<div id="levels" style="position:fixed;inset:0;background:#120e0b;color:#e8d9bf;z-index:10;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;font-family:system-ui,sans-serif;text-align:center"><div style="font-size:24px">Next level</div><div id="lvlinfo" style="font-size:14px;opacity:.85;max-width:320px;min-height:60px"></div><button id="lvlplay" type="button" class="lvlbtn">Play</button><button id="lvlreplay" type="button" class="lvlbtn" style="display:none">Replay</button><button id="lvljournal" type="button" class="lvlbtn">Journal</button></div>
 <div id="over" style="display:none;position:fixed;inset:0;background:rgba(18,14,11,.85);color:#e8d9bf;flex-direction:column;align-items:center;justify-content:center;gap:16px;z-index:5"><div style="font-size:24px">Game over</div><div style="font-size:14px;opacity:.7">You reached the ruby</div><button id="restart" style="padding:12px 28px;border-radius:24px;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.12);color:#e8d9bf;font-size:16px">Restart</button><div id="lvlbtns" style="display:none;gap:10px;flex-wrap:wrap;justify-content:center"><button id="nextlvl" type="button" class="lvlbtn">Next level</button><button id="replay" type="button" class="lvlbtn">Replay</button><button id="levelsback" type="button" class="lvlbtn">Level select</button></div></div><style>.lvlbtn{padding:10px 18px;border-radius:24px;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.12);color:#e8d9bf;font-size:15px}</style>
 <div id="camstick" class="stick"><div class="knob"></div></div>
 <div id="movestick" class="stick"><div class="knob"></div></div>
@@ -5455,6 +5455,7 @@ function openJournal(){
   journalTab('gems');
 }
 document.getElementById('journalbtn').addEventListener('click', e => { e.stopPropagation(); openJournal(); });
+document.getElementById('lvljournal').addEventListener('click', e => { e.stopPropagation(); openJournal(); });
 
 // ---- gems: one mesh per gem, hidden once picked up; a sparkle burst and "+value" on pickup; run total top-right
 const GEM_BY_ID = Object.fromEntries((level.gems || []).map(g => [g.id, g]));

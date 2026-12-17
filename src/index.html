@@ -4378,7 +4378,8 @@ function genLayout(N, rng, relax){
     if (!R) return null;
     rooms.push(R); prev = R;
   }
-  const endPl = {type:'plaza', O: W(prev, prev.l, 0), dir: prev.dir, perp: prev.perp, w:7, l:6, base: prev.top, top: prev.top, kinds: []};
+  const arena = bossLevel(N) > 0;   // a boss level ends in a bigger arena (depth item 21)
+  const endPl = {type:'plaza', O: W(prev, prev.l, 0), dir: prev.dir, perp: prev.perp, w: arena ? BOSS.arena.w : 7, l: arena ? BOSS.arena.l : 6, base: prev.top, top: prev.top, kinds: [], boss: arena};
   if (rooms.some(o => overlaps(footprint(endPl), footprint(o)))) return null;
   if (!opensInto(footprint(endPl), footprint(prev))) return null;
   rooms.push(endPl);
@@ -4478,7 +4479,7 @@ function assemble(N, rng, rooms, opts = {}){
   checkpoints.unshift({name:'start', x:sp.x, y:0, z:sp.z});
   const attRoom = rooms[rooms.length-2], endR = rooms[rooms.length-1];
   const A = RW(attRoom, attRoom.l - 1.5 - RULES.attackerSpan(N), 0), B = RW(attRoom, attRoom.l - 1.5, 0);
-  const rp = RW(endR, 3.5, 0);
+  const rp = RW(endR, endR.boss ? BOSS.ruby : 3.5, 0);
   const attacker = opts.test
     ? {x: rp.x, z: rp.z, trig: footprint(attRoom), patrol:{ax:rp.x, az:rp.z, bx:rp.x, bz:rp.z}, speed: 1, color: 0}
     : {x:A.x, z:A.z, trig: footprint(attRoom), patrol:{ax:A.x, az:A.z, bx:B.x, bz:B.z}, speed: RULES.attackerSpeed(N), color: rng() * ATK_COLORS.length | 0};
@@ -4821,6 +4822,7 @@ function generateLevel(N, seed, opts = {}){
       lv.secrets = placeSecrets(lv, N, seed, {force: lv.secretRoute});
       if (lv.secretRoute && !lv.secrets.length) continue;
       lv.tablet = placeTablet(lv, N, seed);
+      lv.boss = placeBoss(lv, N, seed);   // depth item 21: null unless a boss level
       return lv;
     }
   }
@@ -5081,6 +5083,43 @@ function buildTestLevel(kind, N, seed, opts = {}){
 }
 
 
+// ---- boss chambers (depth item 21): every 10th level from 10 ends in a 14 x 14 arena (the end plaza, made bigger) with a
+// guardian. Its phases are registry obstacles built on the arena with their own rng stream. Each phase is live for its dur;
+// the ruby opens when the last one ends. Phase hazards live in lv.bossHazards (not lv.hazards), tagged with their phase.
+const BOSS = {
+  every: 10, arena: {w: 14, l: 14}, ruby: 11.5, zones: [1.5, 7.5], salt: 0x1b873593,
+  // one entry per boss; a level past 50 cycles through the five (60 is Sand Guardian again, with its own seed)
+  table: {
+    10: {name: 'Sand Guardian', phases: [{kind:'blades', dur:12}, {kind:'jets', dur:12}, {kind:'boulder', dur:10}]},
+    20: {name: 'Vine Mother', phases: [{kind:'spikes', dur:10}, {kind:'sliding_wall', dur:10}, {kind:'blades', dur:12}]},
+    30: {name: 'Ice Warden', phases: [{kind:'lava', dur:10}, {kind:'jets', dur:12}, {kind:'spikes', dur:10}]},
+    40: {name: 'Flood Serpent', phases: [{kind:'jets', dur:12}, {kind:'sliding_wall', dur:10}, {kind:'lava', dur:10}]},
+    50: {name: 'Volcano Tyrant', phases: [{kind:'blades', dur:12}, {kind:'boulder', dur:10}, {kind:'jets', dur:12}]}
+  }
+};
+function bossLevel(N){ return N >= BOSS.every && N % BOSS.every === 0 ? N : 0; }
+function bossKey(N){ return (((N / BOSS.every) - 1) % 5 + 1) * BOSS.every; }
+// the boss of a level, or null. Its hazards are built on the arena (the last room), two zones along its length.
+function placeBoss(lv, N, seed){
+  if (!bossLevel(N)) return null;
+  const R = lv.rooms[lv.rooms.length - 1], cfg = BOSS.table[bossKey(N)];
+  const rng = makeRng((seed ^ BOSS.salt) >>> 0);
+  const box = worldRect(R, 0, R.l, -R.w/2, R.w/2);
+  const phases = [], bossHazards = [];
+  cfg.phases.forEach((ph, i) => {
+    phases.push({kind: ph.kind, dur: ph.dur});
+    for (const zs of BOSS.zones){
+      // slabs are not used by these kinds (their floor is the arena itself); boulder alcoves join the walkable bounds
+      const out = OBSTACLES[ph.kind].build(R, zs, N, rng, () => false);
+      for (const h of out.hazards){ h.phase = i; bossHazards.push(h); }
+      if (out.bounds && out.bounds.length) lv.bounds.push(...out.bounds);
+    }
+  });
+  const c = RW(R, 1.2, 0);
+  lv.checkpoints.push({name: 'the arena', x: c.x, y: R.base, z: c.z});
+  return {name: cfg.name, box, phases, hazards: bossHazards};
+}
+
 // ---- escape sequence (depth item 20): grabbing the ruby collapses the tomb. A collapse front starts at the ruby and
 // runs back along the route to the entrance. Slabs behind it fall for good; the hero dies if the front passes them.
 // Only levels from minLevel have one. Tunables are here; the logic reads ESCAPE and never a bare number.
@@ -5299,6 +5338,32 @@ function rivalStepSim(lv, sim, dt){
   }
   if (r.done){ sim.lost = true; sim.rivalWon = true; bankGems(sim); }
 }
+// boss (depth item 21): the phase clock starts when the hero first enters the arena and runs on sim time. A phase ends
+// after its dur; past the last one the boss is beaten. Phase hazards hit only in their own phase.
+function bossInsideSim(lv, p){
+  const b = lv.boss.box;
+  return p.x > b.x0 && p.x < b.x1 && p.z > b.z0 && p.z < b.z1;
+}
+function bossStepSim(lv, sim, dt){
+  const B = sim.boss;
+  if (!B || B.beaten) return;
+  if (!B.started){ if (bossInsideSim(lv, sim.p)){ B.started = true; B.t = 0; } return; }
+  B.t += dt;
+  if (B.t >= lv.boss.phases[B.phase].dur){
+    B.phase++; B.t = 0;
+    if (B.phase >= lv.boss.phases.length) B.beaten = true;
+  }
+}
+function bossHitSim(lv, sim){
+  const B = sim.boss;
+  if (!B || !B.started || B.beaten) return null;
+  for (const h of lv.boss.hazards){
+    if (h.phase !== B.phase) continue;
+    const r = OBSTACLES[h.kind].hit(h, sim.p, sim.ht);
+    if (r) return {reason: r, kind: h.kind};
+  }
+  return null;
+}
 function blockedSim(lv, sim, x, z){
   // a cracked wall (depth item 15) blocks until it opens
   if ((lv.secrets || []).some(s => !(sim.opened && sim.opened.has(s.id)) && segDist(x, z, s.a, s.b) < SECRETS.contact)) return true;
@@ -5398,7 +5463,7 @@ function createSim(lv, {respawn = false, relics = [], curses = [], mode = 'norma
   const sim = {t: 0, ht: 0, p: {x: cp.x, y: cp.y, z: cp.z, vy: 0, grounded: true}, cp: 0, dead: null, event: null,
     won: false, respawn, deaths: 0, gone: lv.slabs.map(() => false), touch: lv.slabs.map(() => null),
     goneT: lv.slabs.map(() => null), got: new Set(), bank: new Set(), gemEvents: [], touchedPlank: false,
-    mods, relics: relics.slice(), shieldsLeft: mods.shields, invulnUntil: -Infinity, jumpsLeft: 0, gemPos: {}, notes: [], attacker: attackerInitSim(lv), rival: rivalInitSim(lv, rivalTime), lost: false, rivalWon: false, pendingKill: null,
+    mods, relics: relics.slice(), shieldsLeft: mods.shields, invulnUntil: -Infinity, jumpsLeft: 0, gemPos: {}, notes: [], attacker: attackerInitSim(lv), rival: rivalInitSim(lv, rivalTime), lost: false, rivalWon: false, pendingKill: null, boss: lv.boss ? {phase: 0, t: 0, started: false, beaten: false} : null,
     curses: [], payout: 1, cursedGems: new Set(), curseEvents: [], permadeath: M0.permadeath,
     phase: 'run', escT: 0, front: 0, escAt: null, collapsed: lv.slabs.map(() => false),
     moves: new Set(moves.filter(k => MOVES[k])), slideT: 0, slideCool: 0, carry: 0, slideReq: false, coyoteT: 0, swing: null, whipReq: false, kick: null};
@@ -5420,6 +5485,7 @@ function dieSim(lv, sim, reason, kind = null){
     const alive = sim.attacker.alive;
     Object.assign(sim.attacker, attackerInitSim(lv), {alive});
   }
+  if (sim.boss && !sim.boss.beaten) sim.boss.t = 0;   // a death restarts the current phase, not the whole fight (depth item 21)
   sim.event = reason; sim.deaths++;
   if (sim.phase === 'escape') restartEscape(lv, sim);
 }
@@ -5536,6 +5602,7 @@ function simStep(lv, sim, input, dt){
   sim.t += dt; sim.ht = sim.t*M.hazardTimeMult;
   attackerStepSim(lv, sim, dt);
   rivalStepSim(lv, sim, dt);
+  bossStepSim(lv, sim, dt);
   const g = groundAtSim(lv, sim, p.x, p.z), gy = g === null ? -1e9 : g;
   // the first jump needs ground, as before; extra jumps (spring boots) come back on landing and are spent in the air
   if (p.grounded) sim.jumpsLeft = M.jumpCount - 1;
@@ -5589,13 +5656,15 @@ function simStep(lv, sim, input, dt){
   }
   // a kill queued by the attacker kinds (mummy lunge, scarab swarm) lands here, like a hazard hit
   if (sim.pendingKill){ const k = sim.pendingKill; sim.pendingKill = null; dieSim(lv, sim, k.reason, k.kind); if (sim.dead) return; }
+  const bh = bossHitSim(lv, sim);   // the guardian's current phase (depth item 21)
+  if (bh){ dieSim(lv, sim, bh.reason, bh.kind); if (sim.dead) return; }
   for (const h of lv.hazards){
     const r = OBSTACLES[h.kind].hit(h, p, sim.ht);
     if (r && sim.t < sim.invulnUntil) break;   // a ward was just used: no hit lands during its window
     if (r && sim.shieldsLeft > 0){ sim.shieldsLeft--; sim.invulnUntil = sim.t + RELIC_CFG.shieldInvuln; sim.notes.push('Ward broke'); break; }
     if (r) { dieSim(lv, sim, r, h.kind); if (sim.dead) return; break; }
   }
-  if (sim.phase === 'run' && !sim.won && !sim.lost && Math.hypot(p.x - lv.ruby.x, p.z - lv.ruby.z) < 1.8){
+  if (sim.phase === 'run' && !sim.won && !sim.lost && (!sim.boss || sim.boss.beaten) && Math.hypot(p.x - lv.ruby.x, p.z - lv.ruby.z) < 1.8){
     if (lv.escape) startEscape(sim); else { sim.won = true; bankGems(sim); }
   }
   if (sim.phase === 'escape' && !sim.won && !sim.dead) escapeStep(lv, sim, dt);
@@ -5826,7 +5895,7 @@ function challengeResult(mine, theirs, name){
   return 'Dead heat with ' + name;
 }
 
-const TOMB = {GHOST_CFG, fixedSteps, packInput, unpackInput, encodeGhost, decodeGhost, ghostFromSave, ghostIsBetter, ghostTrim, CHALLENGE_CFG, challengeName, challengeQuery, challengeParse, challengeLink, challengeResult, MOMENTUM, ATTACKER_CFG, attackerInitSim, attackerStepSim, ATTACKERS, attackerKindOf, rivalFor, rivalInitSim, rivalStepSim, biomeOf, generateLevel, mummyStartLunge, COSMETICS, COSMETIC_DEFAULTS, cosmeticOwned, wornCosmetic, buyCosmetic, wearCosmetic, MODES, nextMode, TRIAL_CFG, TRIALS, trialLevel, trialAfter, trialUnlocked, ESCAPE, makeEscape, escapeArc, escapeStep, GEMS, placeGems, CURSES, CURSE_RULES, placeCurses, applyCurse, bankGems, SETS, SET_CFG, creditSet, setDots, STARS, starsFor, BADGES, BADGE_CFG, runStats, newBadges,
+const TOMB = {GHOST_CFG, fixedSteps, packInput, unpackInput, encodeGhost, decodeGhost, ghostFromSave, ghostIsBetter, ghostTrim, CHALLENGE_CFG, challengeName, challengeQuery, challengeParse, challengeLink, challengeResult, MOMENTUM, ATTACKER_CFG, attackerInitSim, attackerStepSim, ATTACKERS, attackerKindOf, rivalFor, rivalInitSim, rivalStepSim, biomeOf, generateLevel, mummyStartLunge, BOSS, bossLevel, bossKey, placeBoss, bossStepSim, bossHitSim, bossInsideSim, OBSTACLES, FAIR, dieSim, COSMETICS, COSMETIC_DEFAULTS, cosmeticOwned, wornCosmetic, buyCosmetic, wearCosmetic, MODES, nextMode, TRIAL_CFG, TRIALS, trialLevel, trialAfter, trialUnlocked, ESCAPE, makeEscape, escapeArc, escapeStep, GEMS, placeGems, CURSES, CURSE_RULES, placeCurses, applyCurse, bankGems, SETS, SET_CFG, creditSet, setDots, STARS, starsFor, BADGES, BADGE_CFG, runStats, newBadges,
   RELICS, SLOTS, RELIC_UNLOCK, RELIC_CFG, RELIC_DEFAULTS, relicMods, slotCount, unlockedRelics, equippedRelics, gemWorth,
   SECRETS, placeSecrets, secretStepSim, segDist, KEYS, placeDoors, routeOKKeys, keyStepSim,
   LORE, LORE_CFG, loreSlot, loreComplete, placeTablet, tabletStepSim, SAVE_KEY_V1,
@@ -6081,7 +6150,7 @@ const fw = (h, u, v) => ({x: h.frame.O.x + h.frame.dir.x*u + h.frame.perp.x*v, z
 // rotation.y that turns local +x onto the room direction, so local +z lies across the room
 const frameYaw = h => Math.atan2(-h.frame.dir.z, h.frame.dir.x);
 const addView = (h, obj, update) => hazardViews.push({h, obj, update});
-level.hazards.forEach(h => {
+[...level.hazards, ...(level.boss ? level.boss.hazards : [])].forEach(h => {   // boss phase hazards get views too (depth item 21)
   if (h.kind === 'blades') {
     const grp = new THREE.Group(); grp.position.set(h.x, h.y0, h.z);
     const bl = new THREE.Mesh(h.swing === 'x' ? new THREE.BoxGeometry(0.14, h.L, 0.5) : new THREE.BoxGeometry(0.5, h.L, 0.14), bladeMat);
@@ -7077,6 +7146,27 @@ function trialText(){
   return (r.clean ? 'Clean crossing' : 'Not clean (a death, or over ' + r.need.time + ' s)') + '. Streak ' + r.streak + ' of ' + n + '. Replay for the next crossing.';
 }
 let lostShown = false;
+// boss bar (depth item 21): the guardian's name, the phase and how far through it the hero is; the beaten note once
+const bossBar = document.createElement('div');
+bossBar.id = 'bossbar';
+bossBar.style.cssText = 'position:fixed;top:44px;left:50%;transform:translateX(-50%);z-index:20;min-width:220px;padding:6px 12px;border-radius:8px;background:rgba(40,8,8,0.78);color:#ffe9d6;font:600 13px system-ui,sans-serif;text-align:center;display:none';
+bossBar.innerHTML = '<div id="bossname"></div><div style="height:6px;margin-top:5px;border-radius:3px;background:#5a2a2a"><div id="bossfill" style="height:6px;width:0;border-radius:3px;background:#e0703a"></div></div>';
+document.body.appendChild(bossBar);
+let bossBeatenShown = false;
+function updateBoss(){
+  const B = SIM.boss, bo = level.boss;
+  if (!B || !bo) { bossBar.style.display = 'none'; return; }
+  if (B.beaten){
+    bossBar.style.display = 'none';
+    if (!bossBeatenShown){ bossBeatenShown = true; showToast('Guardian beaten: ' + bo.name); tone({freq: 880, type: 'triangle', dur: 0.4, gain: 0.2}); }
+    return;
+  }
+  if (!B.started){ bossBar.style.display = 'none'; return; }
+  const ph = bo.phases[B.phase];
+  bossBar.style.display = 'block';
+  document.getElementById('bossname').textContent = bo.name + ' - phase ' + (B.phase + 1) + ' of ' + bo.phases.length + ' (' + ph.kind + ')';
+  document.getElementById('bossfill').style.width = Math.min(100, B.t / ph.dur * 100) + '%';
+}
 function onRivalWon(){
   saveLostGems();
   note = 'The rival took the ruby. Your gems are kept.'; noteT = 3;
@@ -7638,6 +7728,7 @@ function frame(now){
   }
 
   updateAttacker(dt);
+  updateBoss();
   updateBoomerang(dt);
   updateWorld(dt);
   const gemEvs = SIM.gemEvents.splice(0);

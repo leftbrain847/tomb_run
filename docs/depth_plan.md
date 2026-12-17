@@ -85,3 +85,4 @@ Phase 0 → 26 → 1 → 8 → 27 → 24 → 25 → 9 → 3 → 2 → 4 → 30 �
 ## Log
 (one line per loop: item, what shipped, tests added, what failed)
 - 2026-12-17 11:33 (Opus): J answered all five questions. Wrote docs/depth_steps/06_next_up.md (A tune obstacles, B browser check, C rare = risky, D item 27 on). Haiku builds from there.
+- 2026-12-17 11:37 (Haiku): step A. Sliding wall FIXED (hit band grows by body radius; zone test passes). Log and boulder NOT passable as the rules are written: three attempts each, analysis in docs/questions_for_j.md items 6 and 7; both need J to change the rule. obstacles_v1: 35 pass, 2 fail (log, boulder).

@@ -14,3 +14,12 @@ ANSWERED 2026-12-17 (entry 4, browser_check): OK to fix. Own PR on branch browse
 ANSWERED 2026-12-17 (entry 5, gem rarity): Rare = risky. Rare gem tiers must always sit in risky spots. Fix: rare tiers get first pick of risk-2 spots (or a wider candidate search), not a downgrade to topaz.
 
 J, 2026-12-17 11:32 ET: entry 2 confirmed: leave tests/level_generator.test.mjs deleted. Entry 1 confirmed: tuning, not test revision.
+
+## 6. Swinging log cannot be passed as the rule is written (zone test: log, N=4 seed 41)
+What the rule says: the log swings along u on the blade pendulum, and a careful player can always cross it. What the geometry does: the log's swing covers the whole zone, and its centre sits at body height. A player walking through the zone must pass the log's position at some moment; at that moment their body and the log overlap (the hit is 0.75 units in u). No timing gets around that, and a jump can't clear it (the body's lowest point rises to 1.45 at the apex, still under the log's 1.6). Tried: slower and narrower swing (period max(2.6, 4.0-0.1N), amp min(0.6, 0.35+0.01N)): still no crossing from any of 8 start times. Result: the rule is unsatisfiable as written. Options for you: (a) the log swings across the width (v) instead of along u, so a player can time a gap; (b) the log hangs high enough to pass over the head, so you walk under it and it only bites on a jump; (c) drop the log from the registry. This needs a rule change in docs/obstacle_rules.md, which Haiku cannot make.
+
+## 7. Rolling boulder cannot be crossed as built (zone test: boulder, N=9 seed 91)
+The hit covers a band about 8.4 units wide along the hall (the boulder must span the hall, and the test requires that). The alcoves are the only safe places, and even a straight run from the start to the exit with no stops fails from every start time. Tried: (1) period plus the band's passing time: still failed; (2) diagnosis: no leg from the start to the first alcove can be completed; (3) 2.2-unit alcove spacing: still failed. Result: the spacing rule assumes a point boulder, not the 8.4-wide band the hit uses. Options for you: (a) make the boulder hit only where its circle is at body height (a real round hit), (b) allow the alcove run to start from the hall walls, (c) accept a longer period with fewer, wider alcoves and a different rule. This needs a rule change, which Haiku cannot make.
+
+## 8. Sliding wall: fixed (tuning only)
+The wall's hit now reaches the body (the wall band grows by the body radius on each side). Test passes. No rule change.

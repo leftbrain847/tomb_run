@@ -4104,7 +4104,10 @@ OBSTACLES.sliding_wall = {
     return u >= h.u0 && u <= h.u1 && Math.abs(v - c) <= h.wall/2;
   },
   hit(h, b, t){
-    return OBSTACLES.sliding_wall.blocks(h, b.x, b.z, t) && b.y <= h.y + 1.8 ? 'crushed' : null;
+    // the leading face reaches the body: the wall band grows by the body radius on both sides
+    const {u, v} = RLOCAL(h.frame, b.x, b.z), c = OBSTACLES.sliding_wall.centre(h, t);
+    const inBand = u >= h.u0 - PHYS.BODY_R && u <= h.u1 + PHYS.BODY_R && Math.abs(v - c) <= h.wall/2 + PHYS.BODY_R;
+    return inBand && b.y <= h.y + 1.8 ? 'crushed' : null;
   }
 };
 

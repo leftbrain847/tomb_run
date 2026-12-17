@@ -153,3 +153,9 @@ PR #15 also carries one line in docs/depth_plan.md. CLAUDE.md wants referee chan
 - The item says `PHYS.momentum = {slideJumpCarry: 0.6, decay: 3.0}`. I built it as its own object, `MOMENTUM = {slideJumpCarry: 0.6, decay: 3.0}`, because the locked test `tests/obstacles_contract.test.mjs` ("constants are the agreed values") deep-equals PHYS to its five keys. Putting momentum in PHYS fails that locked test, and I cannot edit tests/.
 - Options: (a) keep MOMENTUM as built (default); (b) move the test's expected PHYS in a PR you approve (the test is locked, so this needs you).
 - Behaviour: a jump pressed while sliding on the ground keeps slideJumpCarry of the slide speed bonus (1.25x, so 0.15 of speed) while airborne. It fades by decay per second once landed. With the slide locked, carry stays 0 and speeds are identical (test).
+
+## 21. Item 19 (attacker variety), PR a: the patrol now runs on sim time (Haiku builder 2026-12-17)
+- Built: the chase and patrol of the end-plaza attacker moved from the render side into the sim (`attackerStepSim`, `ATTACKER_CFG`). The render copies the position. A death resets it; a boomerang kill sets `SIM.attacker.alive`.
+- Behaviour change: the patrol phase used the render clock (`t`, real frame time). It now uses sim time, so the patrol is the same for the same inputs. Only the timing of the patrol changes, not its shape.
+- The parity test runs a copy of the old render code over 10 s of scripted play and checks it agrees with the sim at every step.
+- Not built (this PR is only step 2 of item 19): mummy, scarabs, rival, their renders and tests. Say if you want those in this order, or as separate PRs.

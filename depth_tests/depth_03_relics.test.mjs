@@ -1,7 +1,7 @@
 // depth item 3: relics. Each relic changes the sim as specified and nothing else.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { loadTomb, KINDS, MIN_LEVEL } from '../tests/helpers/tomb.mjs';
+import { loadTomb, KINDS, MIN_LEVEL, pageSource } from '../tests/helpers/tomb.mjs';
 import { fairness } from '../tests/helpers/bots.mjs';
 
 const T = loadTomb();
@@ -166,4 +166,63 @@ test('relics: no relic makes a fair level unfair (greed skipped, it is harder by
     }
   }
   assert.ok(checked >= KINDS.length, `only ${checked} fair baselines to check`);
+});
+
+// review fixes on PR #20: relic ids are own keys of RELICS, saves are normalised, the timed-stones warning uses the vanish clock
+test('review: inherited object keys are not relics; a save with them gives no equipped relics and createSim does not throw', () => {
+  const save = { relics: { owned: ['toString', 'constructor'], equipped: ['toString'] } };
+  assert.deepEqual(T.equippedRelics(save, 0), [], 'no equipped relics');
+  assert.deepEqual(T.equippedRelics(save, 90), [], 'no equipped relics even with every slot');
+  assert.equal(T.isRelicId('toString'), false);
+  assert.equal(T.isRelicId('spring_boots'), true);
+  const lv = flatLevel();
+  assert.doesNotThrow(() => T.createSim(lv, { respawn: true, relics: T.equippedRelics(save, 0) }));
+  assert.doesNotThrow(() => T.createSim(lv, { respawn: true, relics: ['toString', 'constructor', 'hasOwnProperty'] }));
+  assert.deepEqual(T.relicMods(['toString', 'constructor']), T.RELIC_DEFAULTS, 'inherited ids add no mods');
+});
+
+test('review: the save normaliser drops non-string and unknown ids and turns non-array lists into []', () => {
+  assert.deepEqual(T.normalizeRelics({ owned: 5, equipped: 'x' }), { owned: [], equipped: [] });
+  assert.deepEqual(T.normalizeRelics({ owned: ['magnet', 'nope', 7, null, 'toString'], equipped: [{}, 'magnet'] }),
+    { owned: ['magnet'], equipped: ['magnet'] });
+  assert.deepEqual(T.normalizeRelics(undefined), { owned: [], equipped: [] });
+  assert.deepEqual(T.equippedRelics({ relics: { owned: 5, equipped: 'x' } }, 12), [], 'a bad record equips nothing');
+  assert.deepEqual(T.equippedRelics({ relics: { owned: 'magnet', equipped: ['magnet'] } }, 12), [], 'a string owned list is not an owned list');
+});
+
+test('review: relics with a non-array owned or equipped list do not change the run', () => {
+  const lv = T.generateLevel(6, 3);
+  const bad = T.equippedRelics({ relics: { owned: 5, equipped: 'x' } }, 90);
+  const a = T.createSim(lv, { respawn: true, relics: bad });
+  const b = T.createSim(lv, { respawn: true, relics: [] });
+  assert.deepEqual(a.mods, b.mods);
+});
+
+test('review: the same input sequence on generateLevel(6,3) gives identical positions with no relics and with an empty list', () => {
+  const lv = T.generateLevel(6, 3);
+  const rng = T.makeRng(11);
+  const inputs = Array.from({ length: 300 }, () => ({ mx: rng() * 2 - 1, mz: rng() * 2 - 1, jump: rng() < 0.1 }));
+  const a = T.createSim(lv, { respawn: true });
+  const b = T.createSim(lv, { respawn: true, relics: [] });
+  for (const input of inputs) {
+    T.simStep(lv, a, input, DT);
+    T.simStep(lv, b, input, DT);
+  }
+  assert.deepEqual({ x: a.p.x, y: a.p.y, z: a.p.z }, { x: b.p.x, y: b.p.y, z: b.p.z });
+  assert.equal(a.deaths, b.deaths);
+});
+
+test('review: the timed-stones warning and the stone vanish use the same clock (source check)', () => {
+  const src = pageSource();
+  const body = name => {
+    const a = src.indexOf('function ' + name + '(');
+    assert.ok(a >= 0, `${name} exists`);
+    return src.slice(a, src.indexOf('\n}\n', a));
+  };
+  const sound = body('soundHazards');
+  const world = body('updateWorld');
+  assert.ok(sound.includes("h.kind === 'timed_stones' ? SIM.t : SIM.ht"), 'the timed-stones warning reads sim.t');
+  assert.ok(!/o\.warn\(h, SIM\.ht\)/.test(sound), 'the warning no longer reads sim.ht');
+  assert.ok(world.includes('slabSolid(s, SIM.t)'), 'the vanish/fade reads sim.t');
+  assert.match(src, /const slabSolid = \(s, t\) => !s\.timed \|\| \(\(t \+ s\.timed\.phase\) % s\.timed\.period\) < s\.timed\.on;/);
 });

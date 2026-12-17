@@ -3675,6 +3675,32 @@ canvas{display:block}
 } )();
 </script>
 <script>
+// ==== LEVEL GEN BEGIN ====
+const PHYS = {SPEED: 6.5, G: 28, JUMP: 9, BODY_H: 1.8, BODY_R: 0.3};
+const FAIR = {SAFE_WINDOW: 0.6, TELEGRAPH: 0.5, SAFE_JUMP: 2.7, ZONE: 6, EDGE: 0.5};
+const OBSTACLES = {};
+// mulberry32: seeded floats in [0, 1)
+function makeRng(seed){
+  let a = seed >>> 0;
+  return function(){
+    a = (a + 0x6D2B79F5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const clampN = (v, a, b) => Math.max(a, Math.min(b, v));
+// level-wide rules that are not obstacle parameters
+const RULES = {
+  rooms: N => Math.min(12, 3 + Math.floor((N-1)/2)),
+  turnChance: N => Math.min(0.85, 0.6 + 0.02*N),
+  obstacleCap: N => Math.min(3, 1 + Math.floor((N-1)/3)),
+  attackerSpeed: N => Math.min(4.5, 2.6 + 0.2*N),
+  attackerSpan: N => Math.min(9, 4 + 0.5*N),
+  hop: {maxGap: 1.6, maxRise: 1.0}
+};
+// Hand-built level 1. Blades and jets are hazards; slabs and walls are as before.
 const HANDMADE = {
   checkpoints: [
     {name:"start", x:5, z:14, y:0},
@@ -3688,23 +3714,21 @@ const HANDMADE = {
     {name:"room_3", x0:7, x1:21, z0:-11, z1:-8},
     {name:"room_4", x0:21, x1:29, z0:-14, z1:-6}
   ],
-  // floor slabs; a gap between slabs is a missing tile
   slabs: [
     {x0:0, x1:10, z0:13.5, z1:16, y:0},
     {x0:0, x1:10, z0:0, z1:6, y:0},
     {x0:3.10, x1:4.30, z0:6.55, z1:7.25, y:-0.8, stone:true},
     {x0:5.70, x1:6.90, z0:7.40, z1:8.10, y:-0.2, stone:true},
-    {x0:3.10, x1:4.30, z0:8.25, z1:8.95, y:0.4, stone:true},
+    {x0:3.10, x1:4.30, z0:8.25, z1:8.95, y:0.4, stone:true, crumble:{delay:0.9, back:3}},
     {x0:5.70, x1:6.90, z0:9.10, z1:9.80, y:0.0, stone:true},
     {x0:3.10, x1:4.30, z0:9.95, z1:10.65, y:-0.6, stone:true},
     {x0:5.70, x1:6.90, z0:10.80, z1:11.50, y:0.2, stone:true},
-    {x0:3.10, x1:4.30, z0:11.65, z1:12.35, y:0.6, stone:true},
+    {x0:3.10, x1:4.30, z0:11.65, z1:12.35, y:0.6, stone:true, crumble:{delay:0.9, back:3}},
     {x0:5.70, x1:6.90, z0:12.50, z1:13.20, y:0.0, stone:true},
     {x0:7, x1:9, z0:-8, z1:0, stair:true},
     {x0:7, x1:21, z0:-11, z1:-8, y:-4},
     {x0:21, x1:29, z0:-14, z1:-6, y:-4}
   ],
-  // [x1, z1, x2, z2, base_y, height]
   walls: [
     [0,16,10,16,0,4],[0,0,0,16,0,4],[10,0,10,16,0,4],[0,0,7,0,0,4],[9,0,10,0,0,4],
     [0,6,0,13.5,-4,4],[10,6,10,13.5,-4,4],
@@ -3713,7 +3737,6 @@ const HANDMADE = {
     [21,-14,21,-11,-4,4],[21,-8,21,-6,-4,4],
     [21,-14,29,-14,-4,4],[21,-6,29,-6,-4,4],[29,-14,29,-6,-4,4]
   ],
-  // collision and visible columns; base and h are per column
   pillars: [
     {x:2.5,z:4,r:.45,base:0,h:4},{x:7.5,z:4,r:.45,base:0,h:4},
     {x:2.5,z:15.5,r:.45,base:0,h:4},{x:7.5,z:15.5,r:.45,base:0,h:4},
@@ -3721,58 +3744,419 @@ const HANDMADE = {
     {x:27.5,z:-10,r:.55,base:-4,h:1.3}
   ],
   torches: [{x:1.0,y:-1.2,z:6.3},{x:9.0,y:-1.2,z:13.2},{x:.4,y:2.6,z:5},{x:9.6,y:2.6,z:5},{x:.4,y:2.6,z:11},{x:9.6,y:2.6,z:11},{x:14,y:-1.4,z:-10.6},{x:25,y:-1.4,z:-13.6}],
-  // count blades share one obstacle: spaced along x by gap, phase offset by stagger
-  blades: [{x:14, z:-9.5, y0:0.2, L:3.3, amp:0.95, period:2.6, phase:0, count:3, gap:1.4, stagger:0.45}],
-  jets: [{side:-1, z:-2.5, period:2.4, on:1.2, phase:0}, {side:1, z:-5.5, period:2.4, on:1.2, phase:1.2}],
+  // hazards: blades (three on one gate, phase-staggered) and two fire jets on the stair wall
+  hazards: [
+    {kind:'blades', group:'hm_blades', x:12.6, z:-9.5, ax:1, az:0, swing:'z', y0:0.2, L:3.3, amp:0.95, period:2.6, phase:0},
+    {kind:'blades', group:'hm_blades', x:14.0, z:-9.5, ax:1, az:0, swing:'z', y0:0.2, L:3.3, amp:0.95, period:2.6, phase:0.45},
+    {kind:'blades', group:'hm_blades', x:15.4, z:-9.5, ax:1, az:0, swing:'z', y0:0.2, L:3.3, amp:0.95, period:2.6, phase:0.9},
+    {kind:'jets', group:'hm_jets_a', x:7.1, z:-2.5, dx:1, dz:0, len:1.8, halfW:0.4, y:-1.5, period:2.4, on:1.2, phase:0, side:-1},
+    {kind:'jets', group:'hm_jets_b', x:7.1, z:-5.5, dx:1, dz:0, len:1.8, halfW:0.4, y:-3, period:2.4, on:1.2, phase:1.2, side:1}
+  ],
   attacker: {x:25, z:-10, trig:{x0:21,x1:29,z0:-14,z1:-6}, patrol:{ax:22.5, az:-10, bx:26.5, bz:-10}, speed:3.0},
   ruby: {x:27.5, z:-10, top:-2.7, r:0.85}
 };
 
-// ---- difficulty rules and level generator ----
-// Level 1 is the hand-built room set. Levels 2 to maxLevel are generated, and every
-// number here is a function of the level L, so harder levels change both how many
-// obstacles there are and how each one behaves.
-const RULES = {
-  // every number is a function of the level number N, so any level can be generated
-  rooms: N => Math.min(12, 3 + Math.floor((N-1)/2)),          // rooms after the start plaza
-  turnChance: N => Math.min(0.85, 0.6 + 0.02*N),               // chance a room turns instead of going on
-  obstacleCap: N => Math.min(3, 1 + Math.floor((N-1)/3)),     // 1..cap obstacles per room
-  stoneCount: N => Math.min(5, 3 + Math.floor(N/4)),          // stones in a pit (at most)
-  stoneStep: N => Math.min(1.5, 0.9 + 0.06*N),                // centre-to-centre distance between stones
-  stoneRise: N => Math.min(0.95, 0.4 + 0.05*N),               // most a stone may rise or drop from the last one
-  bladeCap: N => Math.min(3, 1 + Math.floor(N/3)),            // blades per gate (at most)
-  bladeGap: N => Math.max(1.0, 1.6 - 0.04*N),                 // spacing between blades in one gate
-  bladeAmp: N => Math.min(1.2, 0.8 + 0.03*N),                 // swing angle in radians
-  bladePeriod: N => Math.max(1.6, 3.0 - 0.12*N),              // seconds per full swing
-  attackerSpeed: N => Math.min(4.5, 2.6 + 0.2*N),             // chase speed, its agility
-  attackerSpan: N => Math.min(9, 4 + 0.5*N),                  // patrol length
-  hop: {maxGap: 1.6, maxRise: 1.0}                            // jump limits the route check uses
+const TAU = Math.PI*2;
+// room frame helpers: a room is {O, dir, perp, w, l, base}; (u, v) -> world
+const RW = (R, u, v) => ({x: R.O.x + R.dir.x*u + R.perp.x*v, z: R.O.z + R.dir.z*u + R.perp.z*v});
+const RLOCAL = (fr, x, z) => ({u: (x-fr.O.x)*fr.dir.x + (z-fr.O.z)*fr.dir.z, v: (x-fr.O.x)*fr.perp.x + (z-fr.O.z)*fr.perp.z});
+// the frame copied onto a hazard so hit() can work in room coordinates
+const frameOf = R => ({O:{x:R.O.x, z:R.O.z}, dir:{x:R.dir.x, z:R.dir.z}, perp:{x:R.perp.x, z:R.perp.z}});
+function segDist(px,py,ax,ay,bx,by){
+  const vx=bx-ax, vy=by-ay, wx=px-ax, wy=py-ay;
+  const h = clampN((wx*vx+wy*vy)/((vx*vx+vy*vy)||1), 0, 1);
+  return Math.hypot(wx-vx*h, wy-vy*h);
+}
+// footprint of a room-frame rectangle, as world min/max
+function worldRect(R, u0, u1, v0, v1){
+  const pts = [RW(R,u0,v0), RW(R,u1,v0), RW(R,u0,v1), RW(R,u1,v1)];
+  return {x0: Math.min(...pts.map(p=>p.x)), x1: Math.max(...pts.map(p=>p.x)), z0: Math.min(...pts.map(p=>p.z)), z1: Math.max(...pts.map(p=>p.z))};
+}
+// slab for a room-frame rectangle, with its height
+const rectSlab = (R, u0, u1, v0, v1, y) => ({...worldRect(R,u0,u1,v0,v1), y});
+// the jet fires along its (dx,dz) from its nozzle; its flame is len long and halfW wide
+const jetOn = (h, t) => ((t + h.phase) % h.period) < h.on;
+const jetLine = (h, x, z) => {
+  const rx = x - h.x, rz = z - h.z;
+  return {s: rx*h.dx + rz*h.dz, l: -rx*h.dz + rz*h.dx};
 };
-const LEVEL_NO = Math.max(1, parseInt(new URLSearchParams(location.search).get('level'), 10) || 1);
-const PROGRESS_KEY = 'tomb_run_cleared';
-function clearedLevel(){ try { return parseInt(localStorage.getItem(PROGRESS_KEY), 10) || 0; } catch (e) { return 0; } }
 
-const ZONE = 6;   // length of one obstacle zone along a room
-// attacker colours for generated levels; any non-human colour. The hand-built level keeps the original green.
+// ---- stones: a pit of stepping stones across the whole zone (the pit is the zone)
+OBSTACLES.stones = {
+  name: 'stones', minLevel: 2, roomTypes: ['room', 'hall'],
+  harder: {step: 1, rise: 1},
+  params: N => ({
+    step: Math.min(1.5, 0.9 + 0.06*N),
+    rise: Math.min(0.95, 0.4 + 0.05*N)
+  }),
+  build(R, zs, N, rng){
+    const P = this.params(N), slabs = [], hazards = [], st = [];
+    // spread the stones over the pit so each hop is at most P.step (centre to centre) and the
+    // first and last stones sit 0.5 in from the pit's two edges
+    const cnt = Math.ceil((FAIR.ZONE - 1)/P.step) + 1, step = (FAIR.ZONE - 1)/(cnt - 1);
+    let yy = 0, side = rng() < 0.5 ? 1 : -1;
+    for (let i=0; i<cnt; i++){
+      const cu = zs + 0.5 + i*step;
+      if (i > 0) yy = clampN(yy + (rng()*2-1)*P.rise, -0.6, 0.6);
+      // the first stone sits on the walking line and crumbles, so a walker who stops at the first
+      // gap stands on it until it gives way; the rest zig-zag and some crumble at random
+      const cv = i === 0 ? 0 : side*1.0; if (i > 0) side = -side;
+      const crumble = i === 0 || rng() < 0.25;
+      slabs.push({...rectSlab(R, cu-0.35, cu+0.35, cv-0.35, cv+0.35, R.base + yy), stone:true, crumble: crumble ? {delay: 0.9, back: 3} : null});
+      st.push({u: cu, v: cv, y: R.base + yy});
+    }
+    hazards.push({kind:'stones', group: 'stones', room: -1, zs, u0: zs+0.5, u1: zs+FAIR.ZONE-0.5, v0: -R.w/2, v1: R.w/2,
+      y: R.base, stations: st.map(s => ({u: s.u, v: s.v})), frame: frameOf(R)});
+    return {hazards, slabs, bounds: [], pit: [zs+0.5, zs+FAIR.ZONE-0.5]};
+  },
+  hit(){ return null; }
+};
+
+// ---- blades: a gate of swinging arms, each pivot on the room's centre line
+OBSTACLES.blades = {
+  name: 'blades', minLevel: 2, roomTypes: ['room', 'hall'],
+  harder: {amp: 1, period: -1},
+  params: N => ({
+    amp: Math.min(1.2, 0.8 + 0.03*N),
+    period: Math.max(1.6, 3.0 - 0.12*N),
+    count: 1 + Math.floor(N/3)
+  }),
+  build(R, zs, N, rng){
+    const P = this.params(N), hazards = [];
+    const n = Math.min(P.count, 3), gap = 1.2;
+    const swing = Math.abs(R.perp.x) > 0.5 ? 'x' : 'z';
+    const phase0 = rng()*6.28;
+    for (let i=0; i<n; i++){
+      const o = (i - (n-1)/2)*gap;
+      const pv = RW(R, zs + FAIR.ZONE/2 + o, 0);
+      hazards.push({kind:'blades', group:'blades', room: -1, zs,
+        u0: zs + FAIR.ZONE/2 + o - 0.3, u1: zs + FAIR.ZONE/2 + o + 0.3, v0: -R.w/2, v1: R.w/2,
+        x: pv.x, z: pv.z, ax: R.dir.x, az: R.dir.z, swing, y0: R.base + 3.2, L: 2.6,
+        amp: P.amp, period: P.period, phase: phase0 + i*0.45, frame: frameOf(R)});
+    }
+    return {hazards, slabs: [], bounds: []};
+  },
+  hit(h, b, t){
+    const a = h.amp*Math.sin(TAU*t/h.period + h.phase);
+    const off = h.L*Math.sin(a), ty = h.y0 - h.L*Math.cos(a), py = b.y + 0.9;
+    if (h.swing === 'x') {
+      const qx = h.x - off;
+      if (segDist(b.x, py, h.x, h.y0, qx, ty) < 0.45 && Math.abs(b.z-h.z) < 0.4) return 'blade';
+      if (Math.hypot(b.x-qx, py-ty) < 1.3 && Math.abs(b.z-h.z) < 0.6) return 'blade';
+    } else {
+      const qz = h.z - off;
+      if (segDist(b.z, py, h.z, h.y0, qz, ty) < 0.45 && Math.abs(b.x-h.x) < 0.4) return 'blade';
+      if (Math.hypot(b.z-qz, py-ty) < 1.3 && Math.abs(b.x-h.x) < 0.6) return 'blade';
+    }
+    return null;
+  }
+};
+
+// ---- jets: a flame along (dx,dz) from the nozzle, on for `on` of every `period`
+OBSTACLES.jets = {
+  name: 'jets', minLevel: 4, roomTypes: ['room', 'hall'],
+  harder: {period: -1},
+  params: N => ({ period: Math.max(1.6, 2.6 - 0.05*N) }),
+  build(R, zs, N, rng){
+    const P = this.params(N), hazards = [];
+    const len = R.w - 1.4;               // leaves a 1.4 lane by the far wall
+    const on = Math.max(0.3, P.period - FAIR.SAFE_WINDOW - len/PHYS.SPEED - 0.1);
+    const pz = RW(R, zs + FAIR.ZONE/2, -R.w/2 + 0.0);
+    const phase = rng()*P.period;
+    // a pair on opposite walls: nozzle at each wall, flame across the room, half a period apart
+    const sideA = RW(R, zs + FAIR.ZONE/2, -R.w/2), sideB = RW(R, zs + FAIR.ZONE/2, R.w/2);
+    [[sideA, 1, 0], [sideB, -1, P.period/2]].forEach(([n, sgn, off]) => {
+      const d = {x: R.perp.x*sgn, z: R.perp.z*sgn};
+      hazards.push({kind:'jets', group:'jets', room:-1, zs,
+        u0: zs + 0.5, u1: zs + FAIR.ZONE - 0.5, v0: -R.w/2, v1: R.w/2,
+        x: n.x, z: n.z, dx: d.x, dz: d.z, len, halfW: 0.4, y: R.base,
+        period: P.period, on, phase: phase + off, side: sgn, frame: frameOf(R)});
+    });
+    void pz;
+    return {hazards, slabs: [], bounds: []};
+  },
+  active(h, t){ return jetOn(h, t); },
+  warn(h, t){ return !jetOn(h, t) && ((h.period - ((t + h.phase) % h.period)) % h.period) < FAIR.TELEGRAPH; },
+  hit(h, b, t){
+    if (!jetOn(h, t)) return null;
+    const {s, l} = jetLine(h, b.x, b.z);
+    if (s >= 0 && s <= h.len && Math.abs(l) < h.halfW && b.y <= h.y + 1.55 && b.y >= h.y - 0.85) return 'fire';
+    return null;
+  }
+};
+
+// ---- lava: a static strip across the room, deadly at floor level
+OBSTACLES.lava = {
+  name: 'lava', minLevel: 3, roomTypes: ['room', 'hall'],
+  harder: {len: 1},
+  params: N => ({ len: Math.min(2.6, 1.0 + 0.06*N) }),
+  build(R, zs, N, rng){
+    const L = this.params(N).len, u0 = zs + 0.5 + (FAIR.ZONE - 1 - L)/2;
+    const hz = {kind:'lava', group:'lava', room:-1, zs, u0, u1: u0+L, v0: -R.w/2, v1: R.w/2, y: R.base, frame: frameOf(R)};
+    return {hazards:[hz], slabs: [], bounds: []};
+  },
+  hit(h, b){
+    const {u, v} = RLOCAL(h.frame, b.x, b.z);
+    if (u >= h.u0 && u <= h.u1 && v >= h.v0 && v <= h.v1 && b.y <= h.y + 0.05) return 'lava';
+    return null;
+  }
+};
+
+// ---- spikes: a strip that rises on a cycle; down time is at least SAFE_WINDOW
+OBSTACLES.spikes = {
+  name: 'spikes', minLevel: 3, roomTypes: ['room', 'hall'],
+  harder: {period: -1},
+  params: N => ({ period: Math.max(1.6, 3.0 - 0.08*N), len: Math.min(2.5, 1.2 + 0.05*N) }),
+  build(R, zs, N, rng){
+    const P = this.params(N), u0 = zs + 0.5 + (FAIR.ZONE - 1 - P.len)/2;
+    const down = Math.max(FAIR.SAFE_WINDOW, (P.len + 0.6)/PHYS.SPEED + 0.25);
+    const phase = rng()*P.period;
+    const hz = {kind:'spikes', group:'spikes', room:-1, zs, u0, u1: u0+P.len, v0: -R.w/2, v1: R.w/2,
+      y: R.base, period: P.period, down, phase, frame: frameOf(R)};
+    return {hazards:[hz], slabs: [], bounds: []};
+  },
+  // up (dangerous) once the cycle passes its down time
+  active(h, t){ return ((t + h.phase) % h.period) >= h.down; },
+  warn(h, t){ const m = (t + h.phase) % h.period; return m >= h.down - FAIR.TELEGRAPH && m < h.down; },
+  hit(h, b, t){
+    if (!OBSTACLES.spikes.active(h, t)) return null;
+    const {u, v} = RLOCAL(h.frame, b.x, b.z);
+    if (u >= h.u0 && u <= h.u1 && v >= h.v0 && v <= h.v1 && b.y <= h.y + 0.5) return 'spikes';
+    return null;
+  }
+};
+
+
+// ---- swinging log: a full-width log on a pendulum along u; its bottom clears the floor by 0.4 only
+const LOG_LEN = 2.2, LOG_R = 0.45;
+OBSTACLES.log = {
+  name: 'log', minLevel: 4, roomTypes: ['room', 'hall'],
+  harder: {amp: 1, period: -1},
+  params: N => ({ period: Math.max(2.0, 3.4 - 0.1*N), amp: Math.min(0.8, 0.5 + 0.02*N) }),
+  build(R, zs, N, rng){
+    const P = this.params(N), pu = zs + FAIR.ZONE/2;
+    const hz = {kind:'log', group:'log', room:-1, zs,
+      u0: pu - 1.6 - LOG_R, u1: pu + 1.6 + LOG_R, v0: -R.w/2, v1: R.w/2,
+      pu, pivotY: R.base + LOG_R + 0.4 + LOG_LEN, amp: P.amp, period: P.period, phase: rng()*P.period, frame: frameOf(R), y: R.base};
+    return {hazards:[hz], slabs: [], bounds: []};
+  },
+  centre(h, t){
+    const a = h.amp*Math.sin(TAU*t/h.period + h.phase);
+    return {u: h.pu + LOG_LEN*Math.sin(a), y: h.pivotY - LOG_LEN*Math.cos(a)};
+  },
+  hit(h, b, t){
+    const {u: ub, v} = RLOCAL(h.frame, b.x, b.z);
+    if (Math.abs(v) > (h.v1)) return null;
+    const c = OBSTACLES.log.centre(h, t);
+    if (segDist(c.u, c.y, ub, b.y, ub, b.y + PHYS.BODY_H) < LOG_R + PHYS.BODY_R) return 'log';
+    return null;
+  }
+};
+
+// ---- crumbling bridge: planks across a pit; each plank falls after it is touched
+OBSTACLES.bridge = {
+  name: 'bridge', minLevel: 5, roomTypes: ['room', 'hall'],
+  harder: {delay: -1},
+  params: N => ({ delay: Math.max(0.35, 0.8 - 0.02*N) }),
+  build(R, zs, N, rng){
+    const d = this.params(N).delay, planks = [], slabs = [], hazards = [];
+    for (let i=0; i<5; i++){
+      const u0 = zs + 0.5 + i*1.025, u1 = u0 + 0.9;
+      const pl = {u0, u1, v0: -1.0, v1: 1.0};
+      planks.push(pl);
+      slabs.push({...rectSlab(R, u0, u1, -1.0, 1.0, R.base), crumble: {delay: d, back: 3}, plank: true});
+    }
+    hazards.push({kind:'bridge', group:'bridge', room:-1, zs, u0: zs+0.5, u1: zs+FAIR.ZONE-0.5,
+      v0: -1.0, v1: 1.0, planks, delay: d, y: R.base, frame: frameOf(R)});
+    return {hazards, slabs, bounds: [], pit: [zs+0.5, zs+FAIR.ZONE-0.5]};
+  },
+  hit(){ return null; }
+};
+
+// ---- timed stones: a line of stones that switch on and off in a wave
+OBSTACLES.timed_stones = {
+  name: 'timed_stones', minLevel: 5, roomTypes: ['room', 'hall'],
+  harder: {period: -1},
+  params: N => ({ count: 4 + Math.min(1, Math.floor(N/6)), period: Math.max(2.6, 3.2 - 0.04*N) }),
+  build(R, zs, N, rng){
+    const P = this.params(N), on = 1.1, sh = 0.4;
+    const period = Math.max(P.period, (P.count-1)*sh + on + 0.8);
+    const stones = [], slabs = [], st = [];
+    const n = P.count, step = (FAIR.ZONE - 1)/(n - 1);
+    const base = rng()*period;
+    for (let i=0; i<n; i++){
+      const cu = zs + 0.5 + i*step, phase = base - i*sh;
+      const s = {u: cu, v: 0, period, on, phase: ((phase % period) + period) % period};
+      stones.push(s);
+      slabs.push({...rectSlab(R, cu-0.35, cu+0.35, -0.35, 0.35, R.base), timed: {period, on, phase: s.phase}, stone: true});
+      st.push({u: cu, v: 0});
+    }
+    const hz = {kind:'timed_stones', group:'timed_stones', room:-1, zs, u0: zs+0.5, u1: zs+FAIR.ZONE-0.5,
+      v0: -0.35, v1: 0.35, stones, y: R.base, period, on, stations: st, frame: frameOf(R)};
+    return {hazards:[hz], slabs, bounds: [], pit: [zs+0.5, zs+FAIR.ZONE-0.5]};
+  },
+  solid(s, t){ return ((t + s.phase) % s.period) < s.on; },
+  active(h, t){ return h.stones.some(s => !OBSTACLES.timed_stones.solid(s, t)); },
+  warn(h, t){ return h.stones.some(s => { const m = (t + s.phase) % s.period; return m >= s.on - FAIR.TELEGRAPH && m < s.on; }); },
+  hit(){ return null; }
+};
+
+
+// ---- arrow trap: launchers on a side wall fire across the room; each shot is telegraphed
+OBSTACLES.arrows = {
+  name: 'arrows', minLevel: 6, roomTypes: ['room', 'hall'],
+  harder: {period: -1, speed: 1},
+  params: N => ({ period: Math.max(1.0, 2.0 - 0.04*N), speed: Math.min(14, 9 + 0.2*N) }),
+  build(R, zs, N, rng, solid){
+    const P = this.params(N), hazards = [];
+    const n = 1 + Math.floor(rng()*3), spots = [];
+    for (let i=0; i<n; i++){
+      const u = zs + 1.0 + i*1.7;              // at least 1.2 apart along u
+      if (u > zs + FAIR.ZONE - 1.0) break;
+      spots.push(u);
+    }
+    // a launcher needs a real wall piece: pick a side that is solid at every spot, else no arrows here
+    const sideOk = sg => spots.every(u => solid(u, sg));
+    const side = [-1, 1].filter(sideOk)[0] ?? 0;
+    if (!side) return {hazards: [], slabs: [], bounds: []};
+    spots.forEach((u, i) => {
+      const m = RW(R, u, side*R.w/2);
+      const chest = rng() < 0.5;
+      hazards.push({kind:'arrows', group:'arrows', room:-1, zs,
+        u0: u - 0.35, u1: u + 0.35, v0: -R.w/2, v1: R.w/2,
+        mounts: [{x: m.x, z: m.z}], lu: u, side, chest, hz: R.base + (chest ? 1.1 : 0.3),
+        period: P.period, speed: P.speed, phase: rng()*P.period, flight: R.w/P.speed, w: R.w,
+        frame: frameOf(R), y: R.base});
+    });
+    return {hazards, slabs: [], bounds: []};
+  },
+  // an arrow is in flight: launched at phase 0 of each period and crossing the room in w/speed
+  active(h, t){ const m = (t + h.phase) % h.period; return m < h.flight; },
+  warn(h, t){ const m = (t + h.phase) % h.period; return m >= h.period - FAIR.TELEGRAPH; },
+  hit(h, b, t){
+    const m = (t + h.phase) % h.period;
+    if (m >= h.flight) return null;
+    const {u, v} = RLOCAL(h.frame, b.x, b.z);
+    const tip = h.side*(h.w/2 - h.speed*m);      // leaves the launcher's wall and crosses the room
+    if (Math.abs(u - h.lu) < 0.35 && Math.abs(v - tip) < 0.35 && b.y - 0.1 <= h.hz && b.y + PHYS.BODY_H >= h.hz) return 'arrow';
+    return null;
+  }
+};
+
+// ---- falling ceiling blocks: one tile per hazard, each with its own phase
+OBSTACLES.blocks = {
+  name: 'blocks', minLevel: 7, roomTypes: ['room', 'hall'],
+  harder: {period: -1},
+  params: N => ({ period: Math.max(3.4, 4.2 - 0.04*N) }),
+  build(R, zs, N, rng){
+    const P = this.params(N), k = 3, hazards = [];
+    const tw = R.w / k, u0 = zs + 2.0, u1 = u0 + 1.0;
+    for (let i=0; i<k; i++){
+      const v0 = -R.w/2 + i*tw;
+      hazards.push({kind:'blocks', group:'blocks', room:-1, zs, u0, u1, v0, v1: v0 + tw,
+        period: P.period, phase: i*(P.period/k) + rng()*0.1, frame: frameOf(R), y: R.base});
+    }
+    return {hazards, slabs: [], bounds: []};
+  },
+  // cycle: up (safe), shadow 0.7 s, drop 0.2 s, down 0.8 s, rise (the rest)
+  stage(h, t){ return (t + h.phase) % h.period; },
+  active(h, t){ const m = OBSTACLES.blocks.stage(h, t); return m >= 0.7 && m < 0.9; },
+  warn(h, t){ const m = OBSTACLES.blocks.stage(h, t); return m >= 0.0 && m < 0.7; },
+  blocks(h, x, z, t){
+    const m = OBSTACLES.blocks.stage(h, t);
+    if (m < 0.9 || m >= 1.7) return false;
+    const {u, v} = RLOCAL(h.frame, x, z);
+    return u >= h.u0 && u <= h.u1 && v >= h.v0 && v <= h.v1;
+  },
+  hit(h, b, t){
+    if (!OBSTACLES.blocks.active(h, t)) return null;
+    const {u, v} = RLOCAL(h.frame, b.x, b.z);
+    if (u >= h.u0 && u <= h.u1 && v >= h.v0 && v <= h.v1 && b.y <= h.y + 1.8) return 'crushed';
+    return null;
+  }
+};
+
+// ---- sliding wall: a block that slides across the width; a gap always stays open
+OBSTACLES.sliding_wall = {
+  name: 'sliding_wall', minLevel: 8, roomTypes: ['room', 'hall'],
+  harder: {speed: 1},
+  params: N => ({ speed: Math.min(3.0, 2.0 + 0.05*N) }),
+  build(R, zs, N, rng){
+    const sp = this.params(N).speed, span = 0.4*R.w;      // wall is 0.6w long, the gap 0.4w
+    const period = 2*span/sp;
+    const hz = {kind:'sliding_wall', group:'sliding_wall', room:-1, zs,
+      u0: zs + 2.2, u1: zs + 2.8, v0: -R.w/2, v1: R.w/2, span, sp, period, phase: rng()*period,
+      wall: 0.6*R.w, frame: frameOf(R), y: R.base};
+    return {hazards:[hz], slabs: [], bounds: []};
+  },
+  centre(h, t){
+    const m = ((t + h.phase) % h.period) / h.period;      // 0..1 across a full out-and-back
+    const f = m < 0.5 ? m*2 : 2 - m*2;
+    return -h.span/2 + h.span*f;                           // from one end to the other
+  },
+  blocks(h, x, z, t){
+    const {u, v} = RLOCAL(h.frame, x, z), c = OBSTACLES.sliding_wall.centre(h, t);
+    return u >= h.u0 && u <= h.u1 && Math.abs(v - c) <= h.wall/2;
+  },
+  hit(h, b, t){
+    return OBSTACLES.sliding_wall.blocks(h, b.x, b.z, t) && b.y <= h.y + 1.8 ? 'crushed' : null;
+  }
+};
+
+// ---- rolling boulder (halls only): spans the hall, so it cannot be jumped or sidestepped
+OBSTACLES.boulder = {
+  name: 'boulder', minLevel: 9, roomTypes: ['hall'],
+  harder: {speed: 1},
+  params: N => ({ speed: Math.min(5, 3 + 0.1*N) }),
+  build(R, zs, N, rng){
+    const vb = this.params(N).speed, S = PHYS.SPEED;
+    const radius = (R.w - 0.2)/2, uStart = R.l - 0.5, uEnd = radius + 1.2, endU = uStart + radius + 0.3;
+    // alcove spacing d: the run d/S + 0.4 from one alcove to the next must fit between boulders, so
+    // period = d*(1/S + 1/vb) + 0.4. d is at least the gap from the start point to the first alcove.
+    // alcoves sit evenly between the start point (u = 0.25) and the far end, every gap at most d
+    const span = endU - 0.25, n = Math.max(1, Math.ceil(span/(radius + 2.45 + 0.5)) - 1), d = span/(n + 1);
+    const period = d*(1/S + 1/vb) + 0.45;
+    const alcoves = [];
+    for (let k=1; k<=n; k++) alcoves.push({u: 0.25 + k*d, side: 1, depth: 1.0, width: 1.4});
+    const hz = {kind:'boulder', group:'boulder', room:-1, zs: 0, u0: uEnd, u1: uStart, v0: -R.w/2, v1: R.w/2,
+      uStart, uEnd, speed: vb, radius, period, phase: rng()*period, alcoves, y: R.base, frame: frameOf(R),
+      stations: alcoves.map(a => ({u: a.u, v: a.side*(R.w/2 + 0.5)}))};
+    const bounds = alcoves.map(a => {
+      const p0 = RW(R, a.u - a.width/2, a.side*R.w/2), p1 = RW(R, a.u + a.width/2, a.side*(R.w/2 + a.depth));
+      return {name:'alcove', x0: Math.min(p0.x, p1.x), x1: Math.max(p0.x, p1.x), z0: Math.min(p0.z, p1.z), z1: Math.max(p0.z, p1.z)};
+    });
+    return {hazards:[hz], slabs: [], bounds};
+  },
+  // boulder centres along the hall: u = uStart - speed*(t + phase - k*period) for each whole k
+  centres(h, t){
+    const x = t + h.phase, L = (h.uStart - h.uEnd)/h.speed, out = [];
+    for (let k = Math.ceil((x - L)/h.period); k <= Math.floor(x/h.period); k++){
+      out.push(h.uStart - h.speed*(x - k*h.period));
+    }
+    return out;
+  },
+  hit(h, b, t){
+    const {u, v} = RLOCAL(h.frame, b.x, b.z);
+    if (Math.abs(v) > h.v1) return null;
+    for (const uc of OBSTACLES.boulder.centres(h, t)) if (Math.abs(u - uc) < h.radius + PHYS.BODY_R) return 'boulder';
+    return null;
+  }
+};
+
+
+const ZONE = FAIR.ZONE;
+const KIND_ORDER = ['stones','blades','lava','spikes','jets','log','bridge','timed_stones','arrows','blocks','sliding_wall','boulder'];
 const ATK_COLORS = [0xe2453c, 0x8a5cf0, 0x2bb8a8, 0x3f86e0, 0xd64fb0, 0xe0a020, 0x9be03a];
+const ROOM_DIRS = [{x:1,z:0},{x:0,z:1},{x:-1,z:0},{x:0,z:-1}];
 
-// A room is a rectangle in its own frame: u runs along dir from its near-end centre O,
-// v runs along perp across the width. Halls, rooms and staircases all use this.
-// Each room turns (left or right) or goes straight on, and must differ in size from the room before.
-function genLayout(N, relax){
-  const rnd = (a,b) => a + Math.random()*(b-a);
-  const pick = a => a[Math.floor(Math.random()*a.length)];
+// A room is a rectangle in its own frame: u runs along dir from its near-end centre O, v across the width.
+// layout(N, rng, relax) returns the room list; assemble() turns rooms into a level.
+function genLayout(N, rng, relax){
+  const rnd = (a,b) => a + rng()*(b-a);
+  const pick = a => a[Math.floor(rng()*a.length)];
   const cap = relax >= 2 ? 0 : (relax === 1 ? 1 : RULES.obstacleCap(N));
-  const W = (R,u,v) => ({x: R.O.x + R.dir.x*u + R.perp.x*v, z: R.O.z + R.dir.z*u + R.perp.z*v});
-  const rectOf = (R,u0,u1,v0,v1) => {
-    const pts = [W(R,u0,v0), W(R,u1,v0), W(R,u0,v1), W(R,u1,v1)];
-    return {x0: Math.min(...pts.map(q=>q.x)), x1: Math.max(...pts.map(q=>q.x)),
-            z0: Math.min(...pts.map(q=>q.z)), z1: Math.max(...pts.map(q=>q.z))};
-  };
-  const footprint = R => rectOf(R, 0, R.l, -R.w/2, R.w/2);
+  const footprint = R => worldRect(R, 0, R.l, -R.w/2, R.w/2);
   const overlaps = (a,b) => a.x0 < b.x1-0.05 && b.x0 < a.x1-0.05 && a.z0 < b.z1-0.05 && b.z0 < a.z1-0.05;
-  const inside = (r,x,z) => x > r.x0 && x < r.x1 && z > r.z0 && z < r.z1;
-  // shared edge: grow one room by a little; the strip it then shares with the other is the opening
   const opensInto = (a, b) => {
     const g = 0.35;
     const ix = Math.min(a.x1+g, b.x1) - Math.max(a.x0-g, b.x0);
@@ -3780,41 +4164,54 @@ function genLayout(N, relax){
     if (ix <= 0 || iz <= 0) return false;
     return Math.max(ix, iz) >= 1.5 && Math.min(ix, iz) <= 1.0;
   };
-
-  const plaza = {type:'plaza', O:{x:0,z:0}, dir:{x:1,z:0}, perp:{x:0,z:1}, w:6, l:4, base:0, top:0, kinds: [], rise: 0, steps: 0};
+  const plaza = {type:'plaza', O:{x:0,z:0}, dir:{x:1,z:0}, perp:{x:0,z:1}, w:6, l:4, base:0, top:0, kinds: []};
   const rooms = [plaza];
   const nRooms = RULES.rooms(N);
+  // obstacle kinds this level may use; a kind unlocking at N must be placed once (teaching)
+  const allowed = KIND_ORDER.filter(k => OBSTACLES[k].minLevel <= N);
+  const teach = allowed.filter(k => OBSTACLES[k].minLevel === N);
+  const pending = teach.slice();   // teach kinds not yet placed; each is placed in the first room that fits it
   let prev = plaza;
   for (let k=0; k<nRooms; k++){
     const last = k === nRooms-1;
     let R = null;
     for (let tries=0; tries<40 && !R; tries++){
-      const turn = Math.random() < RULES.turnChance(N) ? (Math.random() < 0.5 ? 1 : -1) : 0;
+      const pendTry = pending.slice();   // teach kinds this try would use; kept only if the room is accepted
+      const turn = rng() < RULES.turnChance(N) ? (rng() < 0.5 ? 1 : -1) : 0;
       const type = pick((last || prev.type==='stairs') ? ['room','hall'] : ['room','room','hall','stairs']);
       let w, l;
       if (type==='hall'){ w = rnd(3.5,4.5); l = rnd(10,16); }
       else if (type==='stairs'){ w = rnd(5,7); l = rnd(8,12); }
       else { w = rnd(7,10); l = rnd(7,10); }
-      if (Math.abs(w-prev.w) < 2 && Math.abs(l-prev.l) < 2) continue;   // must differ from the last room
-      const cnt = (type==='stairs' || cap===0) ? 0 : 1 + Math.floor(Math.random()*cap);
-      const kinds = Array.from({length:cnt}, () => Math.random() < 0.5 ? 'stones' : 'blades');
-      if (kinds.includes('blades') && w > 7) w = 7;          // a blade gate must span the width
-      let len = l;
-      if (cnt > 0) len = Math.max(len, 2 + ZONE*cnt);
-      if (last) len = Math.max(len, 2 + ZONE*cnt + 1.5 + RULES.attackerSpan(N));   // room for the attacker
+      if (Math.abs(w-prev.w) < 2 && Math.abs(l-prev.l) < 2) continue;
+      const cnt = (type==='stairs' || cap===0) ? 0 : 1 + Math.floor(rng()*cap);
+      const kinds = [];
+      for (let i=0; i<cnt; i++){
+        const fit = allowed.filter(kk => OBSTACLES[kk].roomTypes.includes(type) && !kinds.includes(kk) && (kk !== 'boulder' || (cnt === 1 && !last)));
+        if (!fit.length) break;
+        const t = pendTry.find(kk => fit.includes(kk));
+        if (t) pendTry.splice(pendTry.indexOf(t), 1);
+        kinds.push(t || pick(fit));
+      }
+      const isBoulder = kinds[0] === 'boulder';
+      if (isBoulder) w = Math.max(3.5, Math.min(4.5, w));
       const dir = turn === 0 ? prev.dir : (turn > 0 ? prev.perp : {x:-prev.perp.x, z:-prev.perp.z});
       const perp = {x:-dir.z, z:dir.x};
       const O = turn === 0
         ? {x: prev.O.x + prev.dir.x*prev.l, z: prev.O.z + prev.dir.z*prev.l}
         : {x: prev.O.x + prev.dir.x*(prev.l - w/2) + dir.x*(prev.w/2),
            z: prev.O.z + prev.dir.z*(prev.l - w/2) + dir.z*(prev.w/2)};
+      let len = isBoulder ? Math.max(l, 14) : l;
+      if (cnt > 0 && !isBoulder) len = Math.max(len, 2 + ZONE*kinds.length);
+      if (last) len = Math.max(len, 2 + ZONE*kinds.length + 1.5 + RULES.attackerSpan(N));
       const base = prev.top;
-      const steps = type==='stairs' ? (4 + Math.floor(Math.random()*3)) : 0;
+      const steps = type==='stairs' ? (4 + Math.floor(rng()*3)) : 0;
       const rise = steps*0.5;
       const cand = {type, O, dir, perp, w, l:len, base, rise, steps, kinds, top: base + rise};
       const fp = footprint(cand);
-      if (rooms.some(o => overlaps(fp, footprint(o)))) continue;   // no room may cut into another
-      if (!opensInto(fp, footprint(prev))) continue;              // must have an opening to the room before
+      if (rooms.some(o => overlaps(fp, footprint(o)))) continue;
+      if (!opensInto(fp, footprint(prev))) continue;
+      pending.length = 0; pending.push(...pendTry);
       R = cand;
     }
     if (!R) return null;
@@ -3824,25 +4221,84 @@ function genLayout(N, relax){
   if (rooms.some(o => overlaps(footprint(endPl), footprint(o)))) return null;
   if (!opensInto(footprint(endPl), footprint(prev))) return null;
   rooms.push(endPl);
+  if (pending.length) return null;
+  return rooms;
+}
+function W(R, u, v){ return RW(R, u, v); }
 
-  const slabs = [], walls = [], blades = [], torches = [], checkpoints = [], bounds = [];
-  const sp = W(plaza, 1.0, 0);
-  checkpoints.push({name:'start', x:sp.x, y:0, z:sp.z});
+
+// Build a level from a room list. Each room carries its obstacle kinds; each kind builds its own
+// hazards, slabs and bounds in its zone. Floors are the room minus any pit the obstacles cut.
+function assemble(N, rng, rooms, opts = {}){
+  const footprint = R => worldRect(R, 0, R.l, -R.w/2, R.w/2);
+  const inside = (r,x,z) => x > r.x0 && x < r.x1 && z > r.z0 && z < r.z1;
+  const slabs = [], walls = [], torches = [], checkpoints = [], bounds = [], hazards = [];
+  const alcoveRects = [];
+  rooms.forEach(R => R.zones = []);
+  // obstacles, zone by zone
+  // a wall point is solid unless another room opens onto it (the same probe the wall pieces use)
+  const solidAt = (R, idx) => (u, sg) => {
+    const m = RW(R, u, sg*R.w/2), probe = {x: m.x + R.perp.x*sg*0.3, z: m.z + R.perp.z*sg*0.3};
+    return !rooms.some((o, j) => j !== idx && inside(footprint(o), probe.x, probe.z));
+  };
+  rooms.forEach((R, idx) => {
+    R.pits = [];
+    (R.kinds || []).forEach((kind, i) => {
+      const zs = kind === 'boulder' ? 0 : 1 + ZONE*i;
+      const out = OBSTACLES[kind].build(R, zs, N, rng, solidAt(R, idx));
+      out.hazards.forEach(h => { h.room = idx; h.zs = zs; hazards.push(h); });
+      slabs.push(...out.slabs.map(s => ({...s})));
+      bounds.push(...out.bounds);
+      if (out.pit) R.pits.push(out.pit);
+      out.bounds.forEach(bd => { if (bd.name === 'alcove') alcoveRects.push(bd); });
+      R.zones.push(kind);
+    });
+  });
+  // alcove floors and walls (boulder halls only)
+  rooms.forEach((R, idx) => {
+    (R.kinds || []).forEach(kind => {
+      if (kind !== 'boulder') return;
+      const h = hazards.find(hz => hz.room === idx && hz.kind === 'boulder');
+      h.alcoves.forEach(a => {
+        const s = a.side, v0 = s*R.w/2, v1 = s*(R.w/2 + a.depth);
+        slabs.push({...rectSlab(R, a.u - a.width/2, a.u + a.width/2, Math.min(v0,v1), Math.max(v0,v1), R.base)});
+        const back = [RW(R, a.u - a.width/2, v1), RW(R, a.u + a.width/2, v1)];
+        const sideA = [RW(R, a.u - a.width/2, v0), RW(R, a.u - a.width/2, v1)];
+        const sideB = [RW(R, a.u + a.width/2, v0), RW(R, a.u + a.width/2, v1)];
+        for (const [p, q] of [back, sideA, sideB]) walls.push([p.x, p.z, q.x, q.z, R.base, 4]);
+      });
+    });
+  });
+  // floor slabs: the room minus its pits
+  rooms.forEach((R, idx) => {
+    const isStart = idx === 0, isEnd = idx === rooms.length-1;
+    if (R.type === 'stairs'){
+      const t = R.l / R.steps;
+      for (let i=0; i<R.steps; i++) slabs.push({...rectSlab(R, i*t, (i+1)*t, -R.w/2, R.w/2, R.base + (i+1)*0.5), stair: false});
+      return;
+    }
+    let cur = 0;
+    for (const [a,b] of R.pits.slice().sort((u,v) => u[0]-v[0])){
+      if (a > cur) slabs.push({...rectSlab(R, cur, a, -R.w/2, R.w/2, R.base)});
+      cur = b;
+    }
+    if (R.l > cur) slabs.push({...rectSlab(R, cur, R.l, -R.w/2, R.w/2, R.base)});
+    void isStart; void isEnd;
+  });
+  // rooms: bounds, checkpoints, torches, walls
   rooms.forEach((R, idx) => {
     const isStart = idx === 0, isEnd = idx === rooms.length-1;
     const name = isStart ? 'start' : isEnd ? 'end' : 'room_' + idx;
-    bounds.push({name, ...footprint(R)});
-    if (!isStart && !isEnd){ const e = W(R, 0.6, 0); checkpoints.push({name: name+'_entry', x:e.x, y:R.base, z:e.z}); }
-    for (const sg of [-1, 1]){ const q = W(R, 0.8, sg*(R.w/2 - 0.1)); torches.push({x:q.x, y:R.base+2.6, z:q.z}); }
-    // walls on the four sides, except where another room is joined on
+    bounds.unshift({name, ...footprint(R)});
+    if (!isStart && !isEnd){ const e = RW(R, 0.6, 0); checkpoints.push({name: name+'_entry', x:e.x, y:R.base, z:e.z}); }
+    for (const sg of [-1, 1]){ const q = RW(R, 0.8, sg*(R.w/2 - 0.1)); torches.push({x:q.x, y:R.base+2.6, z:q.z}); }
     const sides = [
-      {a:W(R,0,-R.w/2), b:W(R,R.l,-R.w/2), n:{x:-R.perp.x, z:-R.perp.z}},
-      {a:W(R,0,R.w/2),  b:W(R,R.l,R.w/2),  n:R.perp},
-      {a:W(R,0,-R.w/2), b:W(R,0,R.w/2),    n:{x:-R.dir.x, z:-R.dir.z}},
-      {a:W(R,R.l,-R.w/2), b:W(R,R.l,R.w/2), n:R.dir}
+      {a:RW(R,0,-R.w/2), b:RW(R,R.l,-R.w/2), n:{x:-R.perp.x, z:-R.perp.z}},
+      {a:RW(R,0,R.w/2),  b:RW(R,R.l,R.w/2),  n:R.perp},
+      {a:RW(R,0,-R.w/2), b:RW(R,0,R.w/2),    n:{x:-R.dir.x, z:-R.dir.z}},
+      {a:RW(R,R.l,-R.w/2), b:RW(R,R.l,R.w/2), n:R.dir}
     ];
     for (const sd of sides){
-      // cut the side into pieces; a piece that faces another room is an opening, so it is left out
       const PIECES = 12;
       for (let k=0; k<PIECES; k++){
         const t0 = k/PIECES, t1 = (k+1)/PIECES, tm = (t0+t1)/2;
@@ -3851,55 +4307,27 @@ function genLayout(N, relax){
         const m = {x: sd.a.x + (sd.b.x-sd.a.x)*tm, z: sd.a.z + (sd.b.z-sd.a.z)*tm};
         const probe = {x: m.x + sd.n.x*0.3, z: m.z + sd.n.z*0.3};
         if (rooms.some(o => o !== R && inside(footprint(o), probe.x, probe.z))) continue;
+        if (alcoveRects.some(a => inside(a, m.x, m.z))) continue;
         walls.push([pa.x, pa.z, pb.x, pb.z, R.base, 4]);
       }
     }
-    if (R.type === 'stairs'){
-      const t = R.l / R.steps;
-      for (let i=0; i<R.steps; i++) slabs.push({...rectOf(R, i*t, (i+1)*t, -R.w/2, R.w/2), y: R.base + (i+1)*0.5});
-      return;
-    }
-    const pits = [];
-    R.kinds.forEach((kind, i) => {
-      const zs = 1 + ZONE*i;
-      if (kind === 'stones'){
-        pits.push([zs, zs+ZONE]);
-        const step = RULES.stoneStep(N), rise2 = RULES.stoneRise(N);
-        const cnt = Math.min(RULES.stoneCount(N), Math.floor((ZONE-0.3-0.7)/step) + 1);
-        let yy = 0, side = Math.random() < 0.5 ? 1 : -1;
-        for (let st=0; st<cnt; st++){
-          const cu = zs + 0.5 + st*step;
-          if (st > 0) yy = Math.max(-0.6, Math.min(0.6, yy + rnd(-rise2, rise2)));
-          const cv = side*1.0; side = -side;
-          slabs.push({...rectOf(R, cu-0.35, cu+0.35, cv-0.35, cv+0.35), y: R.base + yy, stone:true});
-        }
-      } else {
-        const pv = W(R, zs + ZONE/2, 0);
-        blades.push({x:pv.x, z:pv.z, ax:R.dir.x, az:R.dir.z, swing: Math.abs(R.perp.x) > 0.5 ? 'x' : 'z',
-                     y0: R.base + 3.2, L:2.6, amp: RULES.bladeAmp(N), period: RULES.bladePeriod(N),
-                     phase: rnd(0, 6.28), count: 1 + Math.floor(Math.random()*RULES.bladeCap(N)),
-                     gap: RULES.bladeGap(N), stagger: 0.45});
-      }
-    });
-    let cur = 0;
-    for (const [a,b] of pits.slice().sort((u,v) => u[0]-v[0])){
-      if (a > cur) slabs.push({...rectOf(R, cur, a, -R.w/2, R.w/2), y: R.base});
-      cur = b;
-    }
-    if (R.l > cur) slabs.push({...rectOf(R, cur, R.l, -R.w/2, R.w/2), y: R.base});
   });
-
+  // checkpoint at the start, then the end plaza with the attacker and ruby
+  const sp = RW(rooms[0], 1.0, 0);
+  checkpoints.unshift({name:'start', x:sp.x, y:0, z:sp.z});
   const attRoom = rooms[rooms.length-2], endR = rooms[rooms.length-1];
-  const A = W(attRoom, attRoom.l - 1.5 - RULES.attackerSpan(N), 0), B = W(attRoom, attRoom.l - 1.5, 0);
-  const rp = W(endR, 3.5, 0);
-  return {checkpoints, bounds, slabs, walls, torches, blades, jets: [],
+  const A = RW(attRoom, attRoom.l - 1.5 - RULES.attackerSpan(N), 0), B = RW(attRoom, attRoom.l - 1.5, 0);
+  const rp = RW(endR, 3.5, 0);
+  const attacker = opts.test
+    ? {x: rp.x, z: rp.z, trig: footprint(attRoom), patrol:{ax:rp.x, az:rp.z, bx:rp.x, bz:rp.z}, speed: 1, color: 0}
+    : {x:A.x, z:A.z, trig: footprint(attRoom), patrol:{ax:A.x, az:A.z, bx:B.x, bz:B.z}, speed: RULES.attackerSpeed(N), color: rng() * ATK_COLORS.length | 0};
+  return {N, seed: opts.seed ?? null, rooms: rooms.map(R => ({type:R.type, O:R.O, dir:R.dir, perp:R.perp, w:R.w, l:R.l, base:R.base})),
+    checkpoints, bounds, slabs, walls, torches, hazards, attacker,
     pillars: [{x:rp.x, z:rp.z, r:0.9, base:endR.base, h:0.8}],
-    attacker: {x:A.x, z:A.z, trig: footprint(attRoom), patrol:{ax:A.x, az:A.z, bx:B.x, bz:B.z}, speed: RULES.attackerSpeed(N), color: ATK_COLORS[Math.floor(Math.random()*ATK_COLORS.length)]},
     ruby: {x:rp.x, z:rp.z, top: endR.base + 0.8, r:0.85}};
 }
 
-// Passability: a search over floor slabs from the start to the ruby. Two slabs are linked when
-// the gap between their edges is within the jump reach and their heights differ by a climbable step.
+// Passability: a search over floor slabs from the start to the ruby (topology only, hazards ignored).
 function routeOK(lv){
   const S = lv.slabs, n = S.length, sp = lv.checkpoints[0], rp = lv.ruby;
   const inside = (r,x,z) => x >= r.x0-0.01 && x <= r.x1+0.01 && z >= r.z0-0.01 && z <= r.z1+0.01;
@@ -3916,7 +4344,6 @@ function routeOK(lv){
       const dx = Math.max(0, a.x0 - b.x1, b.x0 - a.x1), dz = Math.max(0, a.z0 - b.z1, b.z0 - a.z1);
       if (Math.hypot(dx, dz) > RULES.hop.maxGap) continue;
       if (Math.abs(a.y - b.y) > RULES.hop.maxRise) continue;
-      // the air between the two slabs must be inside a room, or the player cannot move through it
       const cx = (r) => (r.x0+r.x1)/2, cz = (r) => (r.z0+r.z1)/2;
       const pa = {x: Math.min(Math.max(cx(b), a.x0), a.x1), z: Math.min(Math.max(cz(b), a.z0), a.z1)};
       const pb = {x: Math.min(Math.max(cx(a), b.x0), b.x1), z: Math.min(Math.max(cz(a), b.z0), b.z1)};
@@ -3929,19 +4356,136 @@ function routeOK(lv){
   return false;
 }
 
-// Any level number generates. A layout that fails the route check is rerolled; after
-// repeated failures the level drops its obstacles, which always leaves a route.
-function generateLevel(N){
-  for (let a=0; a<200; a++){
-    const relax = a < 40 ? 0 : (a < 80 ? 1 : 2);
-    const lv = genLayout(N, relax);
-    if (lv && routeOK(lv)) return lv;
+// Any level number generates from any seed. A layout that fails the route check is rerolled.
+function generateLevel(N, seed){
+  const rng = makeRng(seed);
+  for (let a=0; a<400; a++){
+    const relax = a < 80 ? 0 : (a < 200 ? 1 : 2);
+    const rooms = genLayout(N, rng, relax);
+    if (!rooms) continue;
+    const lv = assemble(N, rng, rooms, {seed});
+    const taught = KIND_ORDER.every(k => OBSTACLES[k].minLevel !== N || lv.hazards.some(h => h.kind === k));
+    if (taught && routeOK(lv)) return lv;
   }
-  console.warn('no layout found for level', N, '; using the hand-built level');
-  return HANDMADE;
+  throw new Error('no route for level ' + N + ' seed ' + seed);
 }
 
-const level = LEVEL_NO > 1 ? generateLevel(LEVEL_NO) : HANDMADE;
+// One obstacle kind in a straight test room (docs section 4.6).
+function buildTestLevel(kind, N, seed, opts = {}){
+  const o = OBSTACLES[kind];
+  const rng = makeRng(seed);
+  const orient = opts.orient || 0;
+  const hall = opts.roomType === 'hall' || !o.roomTypes.includes('room');
+  const dir = ROOM_DIRS[((orient % 4) + 4) % 4], perp = {x: -dir.z, z: dir.x};
+  const w = hall ? 4 : 8, len = kind === 'boulder' ? 16 : 8;
+  const plaza = {type:'plaza', O:{x:0,z:0}, dir, perp, w:6, l:4, base:0, top:0, kinds: []};
+  const test = {type: hall ? 'hall' : 'room', O:{x: dir.x*plaza.l, z: dir.z*plaza.l}, dir, perp, w, l: len, base: 0, top: 0, kinds: [kind]};
+  const endE = RW(test, len, 0);
+  const endPl = {type:'plaza', O: endE, dir, perp, w:7, l:6, base:0, top:0, kinds: []};
+  const lv = assemble(N, rng, [plaza, test, endPl], {seed, test: true});
+  lv.seed = seed; lv.N = N; lv.kind = kind; lv.orient = orient;
+  return lv;
+}
+
+
+// ---- simulation: the player's physics and hits, shared by the game frame and the tests
+const slabSolid = (s, t) => !s.timed || ((t + s.timed.phase) % s.timed.period) < s.timed.on;
+// index of the solid slab under (x, z) at time t, or -1
+function slabIndexAt(lv, sim, x, z){
+  const S = lv.slabs;
+  for (let i=0; i<S.length; i++){
+    const s = S[i];
+    if (sim.gone[i] || !slabSolid(s, sim.t)) continue;
+    if (x >= s.x0 && x <= s.x1 && z >= s.z0 && z <= s.z1) return i;
+  }
+  return -1;
+}
+function groundAtSim(lv, sim, x, z){
+  const i = slabIndexAt(lv, sim, x, z);
+  if (i < 0) return null;
+  const s = lv.slabs[i];
+  if (s.stair) { const k = Math.min(7, Math.floor(-z)); return -(k+1)*0.5; }
+  return s.y;
+}
+function inBoundsSim(lv, x, z){
+  return lv.bounds.some(b => x >= b.x0 && x <= b.x1 && z >= b.z0 && z <= b.z1);
+}
+function pillarHitSim(lv, x, z, pad){
+  return lv.pillars.some(c => Math.hypot(x-c.x, z-c.z) < c.r + pad);
+}
+function blockedSim(lv, sim, x, z){
+  for (const h of lv.hazards) {
+    const o = OBSTACLES[h.kind];
+    if (o.blocks && o.blocks(h, x, z, sim.t)) return true;
+  }
+  return false;
+}
+function canMoveSim(lv, sim, x, z, grounded){
+  return inBoundsSim(lv, x, z) && !pillarHitSim(lv, x, z, 0.3) &&
+    (!grounded || groundAtSim(lv, sim, x, z) !== null) && !blockedSim(lv, sim, x, z);
+}
+function createSim(lv, {respawn = false} = {}){
+  const cp = lv.checkpoints[0];
+  return {t: 0, p: {x: cp.x, y: cp.y, z: cp.z, vy: 0, grounded: true}, cp: 0, dead: null, event: null,
+    won: false, respawn, deaths: 0, gone: lv.slabs.map(() => false), touch: lv.slabs.map(() => null),
+    goneT: lv.slabs.map(() => null)};
+}
+function dieSim(lv, sim, reason){
+  if (!sim.respawn) { sim.dead = reason; return; }
+  const cp = lv.checkpoints[sim.cp];
+  Object.assign(sim.p, {x: cp.x, y: cp.y, z: cp.z, vy: 0, grounded: true});
+  sim.event = reason; sim.deaths++;
+}
+// one step (dt at most 0.05): (mx, mz) is a world direction of length at most 1; jump asks for a jump now
+function simStep(lv, sim, input, dt){
+  if (sim.dead || sim.won) return;
+  dt = Math.min(dt, 0.05);
+  const p = sim.p;
+  const sp = PHYS.SPEED*dt;
+  let mx = input.mx || 0, mz = input.mz || 0;
+  const m = Math.hypot(mx, mz); if (m > 1) { mx /= m; mz /= m; }
+  const wasGrounded = p.grounded;
+  if (canMoveSim(lv, sim, p.x + mx*sp, p.z, wasGrounded)) p.x += mx*sp;
+  if (canMoveSim(lv, sim, p.x, p.z + mz*sp, wasGrounded)) p.z += mz*sp;
+  sim.t += dt;
+  const g = groundAtSim(lv, sim, p.x, p.z), gy = g === null ? -1e9 : g;
+  if (input.jump && p.grounded) { p.vy = PHYS.JUMP; p.grounded = false; }
+  p.vy -= PHYS.G*dt; p.y += p.vy*dt;
+  if (p.vy <= 0 && p.y <= gy + 0.6) { p.y = gy; p.vy = 0; p.grounded = true; } else p.grounded = false;
+  if ((slabIndexAt(lv, sim, p.x, p.z) < 0 && p.y < -0.5) || p.y < -12) { dieSim(lv, sim, 'fell'); if (sim.dead) return; }
+  // crumbling slabs: touched for delay seconds, then gone for back seconds
+  for (let i=0; i<lv.slabs.length; i++){
+    const s = lv.slabs[i];
+    if (!s.crumble) continue;
+    if (sim.gone[i]) { if (sim.t - sim.goneT[i] > s.crumble.back) sim.gone[i] = false; continue; }
+    const under = slabIndexAt(lv, sim, p.x, p.z);
+    if (under === i && p.grounded) { if (sim.touch[i] === null) sim.touch[i] = sim.t; }
+    else if (sim.touch[i] !== null) sim.touch[i] = null;
+    if (sim.touch[i] !== null && sim.t - sim.touch[i] > s.crumble.delay) { sim.gone[i] = true; sim.goneT[i] = sim.t; sim.touch[i] = null; }
+  }
+  for (let i=sim.cp+1; i<lv.checkpoints.length; i++){
+    const c = lv.checkpoints[i];
+    if (Math.hypot(p.x-c.x, p.z-c.z) < 1.5 && Math.abs(p.y-c.y) < 1.5) sim.cp = i;
+  }
+  for (const h of lv.hazards){
+    const r = OBSTACLES[h.kind].hit(h, p, sim.t);
+    if (r) { dieSim(lv, sim, r); if (sim.dead) return; break; }
+  }
+  if (!sim.won && Math.hypot(p.x - lv.ruby.x, p.z - lv.ruby.z) < 1.8) sim.won = true;
+}
+
+const TOMB = {PHYS, FAIR, RULES, OBSTACLES, HANDMADE, makeRng, generateLevel, buildTestLevel, routeOK, createSim, simStep,
+  assemble, genLayout, slabIndexAt, groundAtSim, canMoveSim, RW, worldRect};
+
+// ==== LEVEL GEN END ====
+const QS = new URLSearchParams(location.search);
+const LEVEL_NO = Math.max(1, parseInt(QS.get('level'), 10) || 1);
+const SEED = QS.has('seed') ? (parseInt(QS.get('seed'), 10) >>> 0) : (Math.floor(Math.random()*2147483647) >>> 0);
+const TEST_KIND = QS.get('test');
+const TEST_LV = TEST_KIND ? buildTestLevel(TEST_KIND, LEVEL_NO, SEED, {orient: parseInt(QS.get('orient') || '0', 10) || 0}) : null;
+const level = TEST_LV || (LEVEL_NO > 1 ? generateLevel(LEVEL_NO, SEED) : HANDMADE);
+const PROGRESS_KEY = 'tomb_run_cleared';
+function clearedLevel(){ try { return parseInt(localStorage.getItem(PROGRESS_KEY), 10) || 0; } catch (e) { return 0; } }
 
 const G = 28, JUMP = 9, SPEED = 6.5;
 const clamp = (v,a=-1,b=1) => Math.max(a, Math.min(b, v));
@@ -3975,7 +4519,7 @@ for (const s of level.slabs) {
       const top = -(i+1)*0.5;
       addBox(s.x1-s.x0, top+5, 1, (s.x0+s.x1)/2, (top-5)/2, -(i+0.5), floorMat);
     }
-  } else if (!s.stone) {   // stones get their own rounded pebble mesh below
+  } else if (!s.stone && !s.plank && !s.crumble) {   // moving and crumbling slabs get their own mesh below
     addBox(s.x1-s.x0, 0.4, s.z1-s.z0, (s.x0+s.x1)/2, s.y-0.2, (s.z0+s.z1)/2, floorMat);
   }
 }
@@ -4074,19 +4618,22 @@ function pebble(x, z, r, seed, mat){
   scene.add(m); return m;
 }
 
-// stones: one of the two is picked at random to crumble
-const crumbleSet = new Set();
-const nStones = level.slabs.filter(s => s.stone).length;
-while (crumbleSet.size < Math.min(2, Math.max(0, nStones-2))) crumbleSet.add(1 + Math.floor(Math.random()*Math.max(1, nStones-2)));
-const stoneSlabs = level.slabs.filter(s => s.stone);
+// every slab that moves, crumbles or is a plank gets its own mesh; the sim decides when it is solid
 const crackMat = toon({color:0x7a4a33});
-stoneSlabs.forEach((st, i) => {
-  st.crumble = crumbleSet.has(i);
+level.slabs.forEach((s, i) => {
+  if (!(s.stone || s.crumble || s.timed || s.plank)) return;
   const seed = i*1.37 + 0.4;
-  st.mesh = rockMesh(st, st.crumble ? toon({color:0xffffff, map:crackTex, emissive:0x2a0c00}) : toon({color:0xffffff, map:rockTexes[i%3]}), seed);
-  st.baseX = st.mesh.position.x;
-  st.touchT = null; st.goneT = null; st.gone = false;
-  if (st.crumble) { const cr = addBox(0.9, 0.05, 0.08, (st.x0+st.x1)/2, st.y+0.02, (st.z0+st.z1)/2, crackMat); cr.rotation.y = 0.6; }
+  let m;
+  if (s.plank) {
+    m = addBox(s.x1-s.x0, 0.4, s.z1-s.z0, (s.x0+s.x1)/2, s.y-0.2, (s.z0+s.z1)/2, toon({color:0x9a7650, map:rockTexes[i%3]}));
+    // rails along both long edges, so the bridge reads as a crossing, not a floor
+    const railMat = toon({color:0x4a3320, map:rockTexes[1]});
+    [s.z0+0.06, s.z1-0.06].forEach(z => addBox(s.x1-s.x0, 0.32, 0.12, (s.x0+s.x1)/2, s.y+0.16, z, railMat));
+  }
+  else m = rockMesh(s, s.crumble ? toon({color:0xffffff, map:crackTex, emissive:0x2a0c00}) : toon({color:0xffffff, map:rockTexes[i%3]}), seed);
+  if (s.timed) { m.material = m.material.clone(); m.material.transparent = true; }
+  s.mesh = m; s.baseX = m.position.x; s.idx = i;
+  if (s.crumble) { const cr = addBox(0.9, 0.05, 0.08, (s.x0+s.x1)/2, s.y+0.02, (s.z0+s.z1)/2, crackMat); cr.rotation.y = 0.6; }
 });
 const rubbleMat = toon({color:0xbfa088, map:rockTexes[1]});
 for (let i=0;i<7;i++){
@@ -4121,45 +4668,122 @@ for (const tc of level.torches) {
   pl.position.set(tc.x,tc.y,tc.z); scene.add(pl); lights.push(pl);
 }
 
-// one obstacle can hold several blades: spread along x, phase-staggered
+// ---- hazard visuals: one view per hazard, drawn from the same data the sim tests
+const hazardViews = [];
 const bladeMat = toon({color:0xffffff, map:bladeTex});
 const hubMat = toon({color:0xffffff, map:bladeTex});
-const bladeList = level.blades.flatMap(b => {
-  const n = b.count || 1, gap = b.gap || 0, stag = b.stagger || 0, ax = b.ax ?? 1, az = b.az ?? 0;
-  return Array.from({length:n}, (_, i) => { const o = (i - (n-1)/2)*gap;
-    return {...b, x: b.x + ax*o, z: b.z + az*o, phase: b.phase + i*stag, count:1, swing: b.swing || 'z'}; });
-});
-const blades = bladeList.map(b => {
-  const grp = new THREE.Group(); grp.position.set(b.x, b.y0, b.z);
-  const bl = new THREE.Mesh(b.swing === 'x' ? new THREE.BoxGeometry(0.14, b.L, 0.5) : new THREE.BoxGeometry(0.5, b.L, 0.14), bladeMat);
-  bl.position.y = -b.L/2; grp.add(bl);
-  const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.9,0.9,0.12,24), hubMat);
-  disc.rotation.z = Math.PI/2; disc.position.y = -b.L; grp.add(disc);
-  scene.add(grp);
-  return {...b, grp};
-});
-
-const jets = level.jets.map(j => {
-  const wallX = j.side < 0 ? 7 : 9;
-  const hole = new THREE.Mesh(new THREE.CylinderGeometry(0.35,0.35,0.08,16), toon({color:0x1a1210}));
-  hole.rotation.z = Math.PI/2; scene.add(hole);
-  const flame = new THREE.Group(); const cones = [];
-  [[0.36,0xff4a10,0,0],[0.26,0xff8a20,0.05,0.04],[0.17,0xffc040,-0.04,0.05],[0.09,0xfff0a0,0,-0.03]].forEach(([r,c,dy,dz]) => {
-    const cone = new THREE.Mesh(new THREE.ConeGeometry(r,1.9,10), new THREE.MeshBasicMaterial({color:c, transparent:true, opacity:0.8, blending:THREE.AdditiveBlending, depthWrite:false}));
-    cone.rotation.z = -Math.PI/2; cone.position.set(0,dy,dz);
-  });
-  flame.position.x = 8; scene.add(flame);
-  const gj2 = groundAt(8, j.z) ?? -4;
-  const parts = [];
-  for (let i=0;i<44;i++){
-    const sp = new THREE.Sprite(new THREE.SpriteMaterial({map:haloTex, color:0xff7a2a, blending:THREE.AdditiveBlending, transparent:true, depthWrite:false, opacity:0}));
-    scene.add(sp); parts.push({sp, life: i/44, spd: 0.9+Math.random()*0.6, lat:(Math.random()-0.5)*0.5, vert:(Math.random()-0.5)*0.4});
+const lavaMat = toon({color:0xff5a10, emissive:0xff3000});
+const spikeMat = toon({color:0xb8b2a6, map:rockTexes[2], emissive:0x1a1408});
+const woodMat = toon({color:0x6b4a2a});
+const boxMat = toon({color:0x5b4a3a});
+const bronzeMat = toon({color:0xb98b4a});
+// world point at (u, v) of a hazard's room frame
+const fw = (h, u, v) => ({x: h.frame.O.x + h.frame.dir.x*u + h.frame.perp.x*v, z: h.frame.O.z + h.frame.dir.z*u + h.frame.perp.z*v});
+// rotation.y that turns local +x onto the room direction, so local +z lies across the room
+const frameYaw = h => Math.atan2(-h.frame.dir.z, h.frame.dir.x);
+const addView = (h, obj, update) => hazardViews.push({h, obj, update});
+level.hazards.forEach(h => {
+  if (h.kind === 'blades') {
+    const grp = new THREE.Group(); grp.position.set(h.x, h.y0, h.z);
+    const bl = new THREE.Mesh(h.swing === 'x' ? new THREE.BoxGeometry(0.14, h.L, 0.5) : new THREE.BoxGeometry(0.5, h.L, 0.14), bladeMat);
+    bl.position.y = -h.L/2; grp.add(bl);
+    const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.9,0.9,0.12,24), hubMat);
+    disc.rotation.z = Math.PI/2; disc.position.y = -h.L; grp.add(disc);
+    scene.add(grp);
+    addView(h, grp, () => { const a = h.amp*Math.sin(TAU*t/h.period + h.phase); grp.rotation.x = h.swing === 'x' ? 0 : a; grp.rotation.z = h.swing === 'x' ? -a : 0; });
+  } else if (h.kind === 'jets') {
+    const jg = new THREE.Group(); jg.position.set(h.x, h.y+1.25, h.z); jg.rotation.y = Math.atan2(-h.dz, h.dx); scene.add(jg);
+    const hole = new THREE.Mesh(new THREE.CylinderGeometry(0.35,0.35,0.08,16), toon({color:0x1a1210}));
+    hole.rotation.z = Math.PI/2; jg.add(hole);
+    const flame = new THREE.Group(); flame.position.x = h.len/2; jg.add(flame); const cones = [];
+    [[0.36,0xff4a10,0,0],[0.26,0xff8a20,0.05,0.04],[0.17,0xffc040,-0.04,0.05],[0.09,0xfff0a0,0,-0.03]].forEach(([r,c,dy,dz]) => {
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(r,h.len,10), new THREE.MeshBasicMaterial({color:c, transparent:true, opacity:0.8, blending:THREE.AdditiveBlending, depthWrite:false}));
+      cone.rotation.z = -Math.PI/2; cone.position.set(0,dy,dz); flame.add(cone); cones.push(cone);
+    });
+    const halo = new THREE.Sprite(new THREE.SpriteMaterial({map:haloTex, color:0xff7a2a, blending:THREE.AdditiveBlending, transparent:true, depthWrite:false, opacity:0.6}));
+    halo.scale.set(1.5,1.5,1); halo.position.set(-0.1, 0, 0); jg.add(halo);
+    const light = new THREE.PointLight(0xff7a2a, 0, 5); light.position.set(0.5, 0, 0); jg.add(light);
+    const parts = [];
+    for (let i=0;i<44;i++){
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({map:haloTex, color:0xff7a2a, blending:THREE.AdditiveBlending, transparent:true, depthWrite:false, opacity:0}));
+      scene.add(sp); parts.push({sp, life: i/44, spd: 0.9+Math.random()*0.6, lat:(Math.random()-0.5)*0.5, vert:(Math.random()-0.5)*0.4});
+    }
+    addView(h, jg, () => {
+      const on = jetOn(h, t);
+      const untilOn = (h.period - ((t + h.phase) % h.period)) % h.period;
+      hole.material.color.setHex(!on && untilOn < FAIR.TELEGRAPH ? 0xff7a2a : 0x1a1210);
+      flame.scale.x += ((on ? 1 : 0.02) - flame.scale.x) * Math.min(1, FRAME_DT*12);
+      cones.forEach((c,i) => { c.scale.y = c.scale.z = 0.8 + 0.22*Math.sin(t*(21+i*7)+h.phase*3) + 0.08*Math.sin(t*47+i); });
+      halo.material.opacity = on ? 0.5 + 0.3*Math.sin(t*25 + h.phase) : 0.04;
+      light.intensity = on ? 1.4 + 0.5*Math.sin(t*33 + h.phase) : 0;
+      parts.forEach(q => {
+        q.life += FRAME_DT*q.spd*(on ? 1 : 0.5);
+        if (q.life > 1) { q.life -= 1; q.lat = (Math.random()-0.5)*0.5; q.vert = (Math.random()-0.5)*0.4; }
+        const L = q.life;
+        q.sp.position.set(h.x + h.dx*(0.2 + L*h.len), h.y + 1.25 + q.vert*L*1.2 + Math.sin(L*7+q.lat*8)*0.18*L, h.z + h.dz*(0.2 + L*h.len) + q.lat*L*1.3);
+        q.sp.scale.setScalar((0.35 + 0.9*L) * (L < 0.15 ? L/0.15 : 1));
+        q.sp.material.color.setHSL(0.11 - 0.09*L, 1, 0.45 + 0.2*(1-L));
+        q.sp.material.opacity = on ? Math.min(1, (1-L)*1.3) : 0;
+      });
+    });
+  } else if (h.kind === 'lava') {
+    const c = fw(h, (h.u0+h.u1)/2, 0), len = h.u1-h.u0;
+    const m = new THREE.Mesh(new THREE.BoxGeometry(len, 0.1, h.v1-h.v0), lavaMat);
+    m.rotation.y = frameYaw(h); m.position.set(c.x, h.y + 0.02, c.z); scene.add(m);
+  } else if (h.kind === 'spikes') {
+    const spikes = [];
+    const n = Math.max(3, Math.round((h.v1-h.v0)/0.5));
+    for (let i=0; i<n; i++) for (let k=0; k<2; k++){
+      const s = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.8, 12), spikeMat);
+      const q = fw(h, h.u0 + (h.u1-h.u0)*(k+0.5)/2, h.v0 + (h.v1-h.v0)*(i+0.5)/n);
+      s.position.set(q.x, h.y, q.z); scene.add(s); spikes.push(s);
+    }
+    addView(h, null, () => { const up = OBSTACLES.spikes.active(h, t); spikes.forEach(s => { s.position.y = h.y + (up ? 0.3 : -0.1); }); });
+  } else if (h.kind === 'log') {
+    const g = new THREE.Group(); g.rotation.y = frameYaw(h); scene.add(g);
+    const log = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 2*h.v1, 14), woodMat);
+    log.rotation.x = Math.PI/2; g.add(log);
+    addView(h, g, () => { const c = OBSTACLES.log.centre(h, t), q = fw(h, c.u, 0); g.position.set(q.x, c.y, q.z); });
+  } else if (h.kind === 'arrows') {
+    const m = h.mounts[0];
+    const launch = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.4, 0.4), boxMat);
+    launch.position.set(m.x, h.hz, m.z); scene.add(launch);
+    const bolt = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 0.9), bronzeMat);
+    bolt.rotation.y = frameYaw(h); scene.add(bolt);
+    addView(h, bolt, () => {
+      const m2 = (t + h.phase) % h.period;
+      const flying = m2 < h.flight;
+      bolt.visible = flying;
+      if (flying) { const tip = h.side*(h.w/2 - h.speed*m2), q = fw(h, h.lu, tip); bolt.position.set(q.x, h.hz, q.z); }
+    });
+  } else if (h.kind === 'blocks') {
+    const b = new THREE.Mesh(new THREE.BoxGeometry(h.u1-h.u0, 1.0, h.v1-h.v0), boxMat);
+    b.rotation.y = frameYaw(h); scene.add(b);
+    addView(h, b, () => {
+      const m2 = OBSTACLES.blocks.stage(h, t);
+      const up = h.y + 3.0, down = h.y + 0.5;
+      const y = m2 < 0.7 ? up : m2 < 0.9 ? up + (down - up)*(m2-0.7)/0.2 : m2 < 1.7 ? down : down + (up - down)*Math.min(1, (m2-1.7)/1.0);
+      const c = fw(h, (h.u0+h.u1)/2, (h.v0+h.v1)/2);
+      b.position.set(c.x, y + 0.5, c.z);
+    });
+  } else if (h.kind === 'sliding_wall') {
+    const b = new THREE.Mesh(new THREE.BoxGeometry(h.u1-h.u0, 2.2, h.wall), boxMat);
+    b.rotation.y = frameYaw(h); scene.add(b);
+    addView(h, b, () => { const c = OBSTACLES.sliding_wall.centre(h, t), q = fw(h, (h.u0+h.u1)/2, c); b.position.set(q.x, h.y + 1.1, q.z); });
+  } else if (h.kind === 'boulder') {
+    const K = Math.ceil((h.uStart-h.uEnd)/(h.speed*h.period)) + 2, balls = [];
+    for (let k=0; k<K; k++){
+      const ball = new THREE.Mesh(new THREE.SphereGeometry(h.radius, 18, 12), woodMat);
+      scene.add(ball); balls.push(ball);
+    }
+    addView(h, null, () => {
+      const cs = OBSTACLES.boulder.centres(h, t);
+      balls.forEach((b, k) => { if (k < cs.length) { const q = fw(h, cs[k], 0); b.visible = true; b.position.set(q.x, h.y + h.radius, q.z); } else b.visible = false; });
+    });
   }
-  const halo = new THREE.Sprite(new THREE.SpriteMaterial({map:haloTex, color:0xff7a2a, blending:THREE.AdditiveBlending, transparent:true, depthWrite:false, opacity:0.6}));
-  halo.scale.set(1.5,1.5,1); halo.position.set(wallX - j.side*0.1, gj2+1.25, j.z); scene.add(halo);
-  const light = new THREE.PointLight(0xff7a2a, 0, 5); light.position.set(wallX - j.side*0.6, gj2+1.25, j.z); scene.add(light);
-  return {...j, wallX, hole, flame, cones, halo, light, parts};
 });
+document.documentElement.dataset.hazards = String(level.hazards.length);
+document.documentElement.dataset.kinds = [...new Set(level.hazards.map(h => h.kind))].join(',');
 
 const HERO_LOOK = {torso:0x9c6b3a, head:0xe2b58a, limb:0x7a5230, legs:0x3b2d22, accent:0x6b4f2a, scale:1};
 const ENEMY_LOOK = {torso:0xd8cdb4, head:0xe6dcc4, limb:0xd8cdb4, legs:0xc9bd9f, accent:0x6a5a4a, eyes:0xff3a1a, horns:true, scale:1.25};
@@ -4271,16 +4895,8 @@ makeStick(document.getElementById('movestick'), (x,y)=>{ input.mx = x; input.my 
 const jumpBtn = document.getElementById('jump');
 jumpBtn.addEventListener('pointerdown', e => { input.jump = true; e.preventDefault(); });
 
-function slabAt(x,z){
-  for (const s of level.slabs) if (!s.gone && x>=s.x0 && x<=s.x1 && z>=s.z0 && z<=s.z1) return s;
-  return null;
-}
-function groundAt(x,z){
-  const s = slabAt(x,z);
-  if (!s) return null;
-  if (s.stair) { const i = Math.min(7, Math.floor(-z)); return -(i+1)*0.5; }
-  return s.y;
-}
+// ground and bounds for the render side; the sim owns the player's physics
+const groundAt = (x,z) => groundAtSim(level, SIM, x, z);
 function inBounds(x,z){
   return level.bounds.some(b => x>=b.x0 && x<=b.x1 && z>=b.z0 && z<=b.z1);
 }
@@ -4291,52 +4907,32 @@ function roomName(x,z){
 function pillarHit(x,z,pad){
   return level.pillars.some(c => Math.hypot(x-c.x,z-c.z) < c.r+pad);
 }
-function canMove(x,z,grounded){
-  return inBounds(x,z) && !pillarHit(x,z,0.3) && (!grounded || groundAt(x,z)!==null);
-}
+
 function segDist(px,py,ax,ay,bx,by){
   const vx=bx-ax, vy=by-ay, wx=px-ax, wy=py-ay;
   const h = clamp((wx*vx+wy*vy)/((vx*vx+vy*vy)||1), 0, 1);
   return Math.hypot(wx-vx*h, wy-vy*h);
 }
 
-const p = {x:level.checkpoints[0].x, y:0, z:level.checkpoints[0].z, vy:0, grounded:true};
-let cpIndex = 0, won = false, theta = 0, pitch = 0.55, t = 0, last = performance.now();
-let boom = null, note = "", noteT = 0, shownLabel = "";
+let SIM = createSim(level, {respawn: true}), p = SIM.p;
+let won = false, theta = 0, pitch = 0.95, t = 0, last = performance.now();
+let FRAME_DT = 0.016;
+let boom = null, note = "", noteT = 0, shownLabel = "", FRAMES = 0;
 const raycaster = new THREE.Raycaster();
 const aim = new THREE.Vector2();
 const roomLabel = document.getElementById('room');
-
-function respawn(reason){
-  const cp = level.checkpoints[cpIndex];
-  Object.assign(p, {x:cp.x, y:cp.y, z:cp.z, vy:0, grounded:true});
-  if (boom) { scene.remove(boom.mesh); boom = null; }
-  attacker.aggro = false; attacker.x = level.attacker.x; attacker.z = level.attacker.z;
-  note = (reason ? reason + " - " : "") + "back to " + cp.name; noteT = 2.5;
+// test levels start the player at the entry of the test room, facing along it
+if (TEST_LV) {
+  const R = level.rooms[1], e = RW(R, 0.6, 0);
+  Object.assign(SIM.p, {x: e.x, y: R.base, z: e.z, vy: 0, grounded: true});
+  theta = Math.atan2(-R.dir.x, -R.dir.z);
 }
-
-const TAU = Math.PI*2;
-function hazardHit(){
-  for (const b of blades) {
-    const a = b.amp*Math.sin(TAU*t/b.period + b.phase);
-    const off = b.L*Math.sin(a), ty = b.y0 - b.L*Math.cos(a);
-    if (b.swing === 'x') {
-      const qx = b.x - off;
-      if (segDist(p.x, p.y+0.9, b.x, b.y0, qx, ty) < 0.45 && Math.abs(p.z-b.z) < 0.4) return "blade";
-      if (Math.hypot(p.x-qx, p.y+0.9-ty) < 1.3 && Math.abs(p.z-b.z) < 0.6) return "blade";
-    } else {
-      const qz = b.z - off;
-      if (segDist(p.z, p.y+0.9, b.z, b.y0, qz, ty) < 0.45 && Math.abs(p.x-b.x) < 0.4) return "blade";
-      if (Math.hypot(p.z-qz, p.y+0.9-ty) < 1.3 && Math.abs(p.x-b.x) < 0.6) return "blade";
-    }
-  }
-  for (const j of jets) {
-    const on = ((t + j.phase) % j.period) < j.on;
-    const g = groundAt(8, j.z) ?? -4;
-    if (on && Math.abs(p.z-j.z) < 0.4 && p.x > 7.1 && p.x < 8.9 && p.y <= g+1.55 && p.y >= g-0.85) return "fire";
-  }
-  if (attacker.alive && attacker.aggro && Math.hypot(p.x-attacker.x, p.z-attacker.z) < 0.9) return "attacker";
-  return null;
+// the visible part of a death: the sim has already moved the player back to the checkpoint
+function respawn(reason){
+  const cp = level.checkpoints[SIM.cp];
+  attacker.aggro = false; attacker.x = level.attacker.x; attacker.z = level.attacker.z;
+  if (boom) { scene.remove(boom.mesh); boom = null; }
+  note = (reason ? reason + " - " : "") + "back to " + cp.name; noteT = 2.5;
 }
 
 function updateAttacker(dt){
@@ -4430,7 +5026,7 @@ fitCanvas();
 renderer.domElement.addEventListener('pointerdown', e => throwBoomerang(e.clientX, e.clientY));
 const overlay = document.getElementById('over');
 function restart(){
-  won = false; cpIndex = 0;
+  won = false; SIM = createSim(level, {respawn: true}); p = SIM.p;
   attacker.alive = true; attacker.grp.visible = true;
   respawn(null); noteT = 0; overlay.style.display = 'none';
   document.getElementById('lvlbtns').style.display = 'none'; document.getElementById('restart').style.display = '';
@@ -4440,8 +5036,7 @@ document.getElementById('restart').addEventListener('click', e => { e.stopPropag
 function levelInfo(N){
   if (N === 1) return 'Hand-built: a stone pit, blade gate, fire jets and the attacker.';
   return RULES.rooms(N) + ' rooms, ' + Math.round(RULES.turnChance(N)*100) + '% turns, up to ' + RULES.obstacleCap(N) +
-    ' obstacles per room. Stones ' + RULES.stoneCount(N) + ' per pit, blades up to ' + RULES.bladeCap(N) +
-    ' per gate, attacker speed ' + RULES.attackerSpeed(N).toFixed(1) + '.';
+    ' obstacles per room, attacker speed ' + RULES.attackerSpeed(N).toFixed(1) + '.';
 }
 (() => {
   const sel = document.getElementById('levels');
@@ -4470,75 +5065,47 @@ document.getElementById('replay').addEventListener('click', e => { e.stopPropaga
 document.getElementById('levelsback').addEventListener('click', e => { e.stopPropagation(); location.search = ''; });
 
 
+// slabs follow the sim: crumbled ones are hidden and shake while touched, timed ones fade when off
+function updateWorld(){
+  level.slabs.forEach((s, i) => {
+    if (!s.mesh) return;
+    const gone = SIM.gone[i];
+    s.mesh.visible = !gone;
+    if (SIM.touch[i] !== null && s.crumble) s.mesh.position.x = s.baseX + Math.sin(SIM.t*60)*0.03*((SIM.t - SIM.touch[i])/0.9);
+    else s.mesh.position.x = s.baseX;
+    if (s.timed) {
+      const solid = slabSolid(s, SIM.t);
+      s.mesh.material.opacity = solid ? 1 : 0.18;
+      s.mesh.material.depthWrite = solid;
+    }
+  });
+  hazardViews.forEach(v => v.update());
+}
+const SHOT = QS.has('shot');
 function frame(now){
-  const dt = Math.min((now-last)/1000, 0.05); last = now; t += dt;
-  if (won) { renderer.render(scene, cam); requestAnimationFrame(frame); return; }
+  const dt = Math.min((now-last)/1000, 0.05); last = now; t += dt; FRAME_DT = dt;
 
+  const fx = -Math.sin(theta), fz = -Math.cos(theta), rx = -fz, rz = fx;
+  if (!won) {
   const cxIn = clamp(input.cx + (keys.ArrowRight?1:0) - (keys.ArrowLeft?1:0));
   theta -= cxIn * 1.2 * dt;
-  pitch = Math.max(0.1, Math.min(1.3, pitch - clamp(input.cy + (keys.ArrowUp?1:0) - (keys.ArrowDown?1:0)) * 0.7 * dt));
-  const fx = -Math.sin(theta), fz = -Math.cos(theta), rx = -fz, rz = fx;
+  pitch = Math.max(0.1, Math.min(1.45, pitch - clamp(input.cy + (keys.ArrowUp?1:0) - (keys.ArrowDown?1:0)) * 0.7 * dt));
 
   const mx = clamp(input.mx + (keys.KeyD?1:0) - (keys.KeyA?1:0));
   const my = clamp(input.my + (keys.KeyW?1:0) - (keys.KeyS?1:0));
   let wx = rx*mx + fx*my, wz = rz*mx + fz*my;
   const m = Math.hypot(wx,wz); if (m>1){ wx/=m; wz/=m; }
-  const sp = SPEED*dt, wasGrounded = p.grounded;
-  if (canMove(p.x+wx*sp, p.z, wasGrounded)) p.x += wx*sp;
-  if (canMove(p.x, p.z+wz*sp, wasGrounded)) p.z += wz*sp;
+  const jump = input.jump; input.jump = false;
+  simStep(level, SIM, {mx: wx, mz: wz, jump}, dt);
   if (m>0.1) hero.rotation.y = Math.atan2(wx,wz);
   updateHero(m, dt);
-
-  const g = groundAt(p.x,p.z), gy = g===null ? -1e9 : g;
-  if (input.jump) { input.jump = false; if (p.grounded) { p.vy = JUMP; p.grounded = false; } }
-  p.vy -= G*dt; p.y += p.vy*dt;
-  if (p.vy<=0 && p.y<=gy+0.6) { p.y=gy; p.vy=0; p.grounded=true; } else p.grounded=false;
-  if ((!slabAt(p.x,p.z) && p.y < -0.5) || p.y < -12) respawn("fell");
-  for (const st of stoneSlabs) {
-    if (!st.crumble) continue;
-    if (st.gone) { if (t - st.goneT > 3) { st.gone = false; st.mesh.visible = true; st.mesh.position.x = st.baseX; } continue; }
-    const under = slabAt(p.x, p.z);
-    if (under === st && p.grounded) { if (st.touchT === null) st.touchT = t; }
-    else if (st.touchT !== null && !(under === st)) st.touchT = null;
-    if (st.touchT !== null) st.mesh.position.x = st.baseX + Math.sin(t*60)*0.03*((t-st.touchT)/0.9);
-    if (st.touchT !== null && t - st.touchT > 0.9) { st.gone = true; st.goneT = t; st.mesh.visible = false; st.touchT = null; }
+  if (SIM.event) { const r = SIM.event; SIM.event = null; respawn(r); }
+  if (SIM.won && !won) { won = true; overlay.style.display = 'flex'; onWin(); }
   }
-
-  for (let i=cpIndex+1;i<level.checkpoints.length;i++) {
-    const c = level.checkpoints[i];
-    if (Math.hypot(p.x-c.x,p.z-c.z) < 1.5 && Math.abs(p.y-c.y) < 1.5) cpIndex = i;
-  }
-
-  const hit = hazardHit();
-  if (hit) respawn(hit);
 
   updateAttacker(dt);
   updateBoomerang(dt);
-
-  for (const b of blades) { const a = b.amp*Math.sin(TAU*t/b.period + b.phase); b.grp.rotation.x = b.swing === 'x' ? 0 : a; b.grp.rotation.z = b.swing === 'x' ? -a : 0; }
-  for (const j of jets) {
-    const on = ((t + j.phase) % j.period) < j.on;
-    const gj = groundAt(8, j.z) ?? -4;
-    j.hole.position.set(j.wallX - j.side*0.05, gj+1.25, j.z);
-    j.flame.position.set(8, gj+1.25, j.z);
-    const untilOn = (j.period - ((t + j.phase) % j.period)) % j.period;
-    j.hole.material.color.setHex(!on && untilOn < 0.6 ? 0xff7a2a : 0x1a1210);
-    const k = on ? 1 : 0.02;
-    j.flame.scale.x += (k - j.flame.scale.x) * Math.min(1, dt*12);
-    j.cones.forEach((c,i) => { c.scale.y = c.scale.z = 0.8 + 0.22*Math.sin(t*(21+i*7)+j.phase*3) + 0.08*Math.sin(t*47+i); });
-    j.halo.material.opacity = on ? 0.5 + 0.3*Math.sin(t*25 + j.phase) : 0.04;
-    j.light.intensity = on ? 1.4 + 0.5*Math.sin(t*33 + j.phase) : 0;
-    const dir = -j.side, gy = groundAt(8, j.z) ?? -4, base = j.wallX;
-    j.parts.forEach(q => {
-      q.life += dt*q.spd*(on ? 1 : 0.5);
-      if (q.life > 1) { q.life -= 1; q.lat = (Math.random()-0.5)*0.5; q.vert = (Math.random()-0.5)*0.4; }
-      const L = q.life;
-      q.sp.position.set(base + dir*(0.2 + L*2.8), gy + 1.25 + q.vert*L*1.2 + Math.sin(L*7+q.lat*8)*0.18*L, j.z + q.lat*L*1.3);
-      q.sp.scale.setScalar((0.35 + 0.9*L) * (L < 0.15 ? L/0.15 : 1));
-      q.sp.material.color.setHSL(0.11 - 0.09*L, 1, 0.45 + 0.2*(1-L));
-      q.sp.material.opacity = on ? Math.min(1, (1-L)*1.3) : 0;
-    });
-  }
+  updateWorld(dt);
   ruby.rotation.y = t*0.9;
   rubyHalo.material.opacity = 0.55 + 0.25*Math.sin(t*2.2);
   rubyLight.intensity = 1.8 + 0.6*Math.sin(t*2.2);
@@ -4550,9 +5117,6 @@ function frame(now){
   lights.forEach((l,i)=>{ l.intensity = 1.2 + Math.sin(t*10+i*1.7)*0.15 + Math.sin(t*23+i)*0.05; });
   relicGem.rotation.y = t*1.2;
 
-
-  if (!won && Math.hypot(p.x-level.ruby.x, p.z-level.ruby.z) < 1.8) { won = true; overlay.style.display = 'flex'; onWin(); }
-
   hero.position.set(p.x,p.y,p.z);
   const R = 10.5, cp = Math.cos(pitch), sn = Math.sin(pitch);
   cam.position.set(p.x - fx*R*cp, p.y + 1.2 + R*sn, p.z - fz*R*cp);
@@ -4562,6 +5126,7 @@ function frame(now){
   if (noteT > 0) noteT -= dt;
   const label = (noteT > 0 || won) ? note : roomName(p.x,p.z);
   if (label !== shownLabel) { shownLabel = label; roomLabel.textContent = label; }
+  document.documentElement.dataset.frames = String(++FRAMES);
 
   renderer.render(scene, cam);
   requestAnimationFrame(frame);
@@ -4571,6 +5136,7 @@ requestAnimationFrame(frame);
 // intro popup and first-open banner
 (() => {
   const intro = document.getElementById('intro');
+  if (SHOT) { intro.style.display = 'none'; document.getElementById('banner').remove(); document.getElementById('help').style.display = 'none'; return; }
   const show = () => { intro.style.display = 'flex'; };
   const hide = () => { intro.style.display = 'none'; try { localStorage.setItem('tomb_run_intro_seen', '1'); } catch (e) {} };
   document.getElementById('introOk').addEventListener('click', hide);

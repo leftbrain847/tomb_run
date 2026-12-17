@@ -4189,10 +4189,23 @@ const KIND_ORDER = ['stones','blades','lava','spikes','jets','log','bridge','tim
 const ATK_COLORS = [0xe2453c, 0x8a5cf0, 0x2bb8a8, 0x3f86e0, 0xd64fb0, 0xe0a020, 0x9be03a];
 const ROOM_DIRS = [{x:1,z:0},{x:0,z:1},{x:-1,z:0},{x:0,z:-1}];
 
+// Temple biomes (depth item 6, PR a): palette, obstacle weights and the gem each temple is named for.
+// weights multiply a kind's chance in genLayout; 0 means the kind never appears in that temple.
+const BIOMES = {
+  sand:    {levels:[1,10],  palette:{floor:0xc89a5a, wall:0xb06a3a, fog:0x2a1408, ambient:0xe8c890}, weights:{stones:1, blades:1, jets:1.2, boulder:1}, signature:['quicksand'], gem:'topaz'},
+  jungle:  {levels:[11,20], palette:{floor:0x5a7a3a, wall:0x3e5a2a, fog:0x0a1a08, ambient:0x9ccf7a}, weights:{log:1.5, arrows:1.5, bridge:1.3}, signature:['vines','dart_flowers'], gem:'emerald'},
+  ice:     {levels:[21,30], palette:{floor:0xbfe4f2, wall:0x7aa8c0, fog:0x0a1420, ambient:0xd8f0ff}, weights:{timed_stones:1.5, sliding_wall:1.3}, signature:['ice_floor','icicles'], gem:'sapphire'},
+  flooded: {levels:[31,40], palette:{floor:0x3f6f7a, wall:0x2a4f5a, fog:0x06161c, ambient:0x6fb4c4}, weights:{bridge:1.5, lava:0}, signature:['water','current'], gem:'pearl'},
+  volcano: {levels:[41,60], palette:{floor:0x4a2a24, wall:0x2e1a16, fog:0x1a0604, ambient:0xff7a4a}, weights:{lava:2, jets:1.5}, signature:['rising_lava','eruptions'], gem:'diamond'}
+};
+function biomeOf(N){ for (const [id, b] of Object.entries(BIOMES)) if (N >= b.levels[0] && N <= b.levels[1]) return id; return 'volcano'; }
+function biomeWeight(biome, kind){ const b = BIOMES[biome]; const w = b && b.weights[kind]; return w === undefined ? 1 : w; }
+
 // A room is a rectangle in its own frame: u runs along dir from its near-end centre O, v across the width.
 // layout(N, rng, relax) returns the room list; assemble() turns rooms into a level.
 function genLayout(N, rng, relax){
   const rnd = (a,b) => a + rng()*(b-a);
+  const biome = biomeOf(N);
   const pick = a => a[Math.floor(rng()*a.length)];
   const cap = relax >= 2 ? 0 : (relax === 1 ? 1 : RULES.obstacleCap(N));
   const footprint = R => worldRect(R, 0, R.l, -R.w/2, R.w/2);
@@ -4227,11 +4240,19 @@ function genLayout(N, rng, relax){
       const cnt = (type==='stairs' || cap===0) ? 0 : 1 + Math.floor(rng()*cap);
       const kinds = [];
       for (let i=0; i<cnt; i++){
-        const fit = allowed.filter(kk => OBSTACLES[kk].roomTypes.includes(type) && !kinds.includes(kk) && (kk !== 'boulder' || (cnt === 1 && !last)));
+        const fit = allowed.filter(kk => OBSTACLES[kk].roomTypes.includes(type) && !kinds.includes(kk) && (kk !== 'boulder' || (cnt === 1 && !last)) && biomeWeight(biome, kk) > 0);
         if (!fit.length) break;
         const t = pendTry.find(kk => fit.includes(kk));
         if (t) pendTry.splice(pendTry.indexOf(t), 1);
-        kinds.push(t || pick(fit));
+        // weighted pick by the temple's weights (all 1 = the old uniform pick)
+        let chosen = t;
+        if (!chosen){
+          const ws = fit.map(kk => biomeWeight(biome, kk));
+          let r = rng() * ws.reduce((a, b) => a + b, 0);
+          chosen = fit[fit.length-1];
+          for (let i=0; i<fit.length; i++){ r -= ws[i]; if (r < 0){ chosen = fit[i]; break; } }
+        }
+        kinds.push(chosen);
       }
       const isBoulder = kinds[0] === 'boulder';
       if (isBoulder) w = Math.max(3.5, Math.min(4.5, w));
@@ -4376,13 +4397,18 @@ const GEMS = {
     emerald:{value:3, color:0x2fd27a, rarity:0.28, risk:1},
     sapphire:{value:5, color:0x3a7bff, rarity:0.17, risk:1},
     diamond:{value:12, color:0xe8f6ff, rarity:0.08, risk:2},
-    ruby_shard:{value:8, color:0xff2a4a, rarity:0.02, risk:2}
+    ruby_shard:{value:8, color:0xff2a4a, rarity:0.02, risk:2},
+    pearl:{value:6, color:0xf4ead5, rarity:0, risk:1}   // flooded temple gem (biome item 6); rarity 0 = never placed at random
   },
   perRoom(N){ return Math.min(4, 1 + Math.floor(N/6)); },
   R: 0.55,           // pickup radius
   keepOnDeath: false // gems since the last checkpoint are lost on death
 };
 const GEM_KINDS = Object.keys(GEMS.kinds);
+// kinds a player can find at random (rarity > 0). A rarity 0 kind (pearl) is placed by its biome only,
+// so the Full Collection badge does not wait for it; the journal lists it once the player owns one.
+const FINDABLE_GEM_KINDS = GEM_KINDS.filter(k => GEMS.kinds[k].rarity > 0);
+const journalGemKinds = sv => GEM_KINDS.filter(k => FINDABLE_GEM_KINDS.includes(k) || ((sv.gems || {})[k] || 0) > 0);
 // risk of a spot at room-local u: 2 inside a hazard zone, 1 within 1.5 units of one, else 0
 function gemRisk(lv, ri, u){
   let risk = 0;
@@ -4570,7 +4596,7 @@ const BADGES = [
   {id:'first_gem', name:'Shiny', desc:'Pick up any gem', test: r => r.gems > 0},
   {id:'first_diamond', name:'Hard Stone', desc:'Own a diamond', test: (r, s) => (s.gems.diamond || 0) > 0},
   {id:'first_ruby', name:'Red Heart', desc:'Own a ruby shard', test: (r, s) => (s.gems.ruby_shard || 0) > 0},
-  {id:'every_gem_kind', name:'Full Collection', desc:'Own every gem kind', test: (r, s) => GEM_KINDS.every(k => (s.gems[k] || 0) > 0)},
+  {id:'every_gem_kind', name:'Full Collection', desc:'Own every gem kind', test: (r, s) => FINDABLE_GEM_KINDS.every(k => (s.gems[k] || 0) > 0)},
   {id:'pebble_pocket', name:'Pebble Pocket', desc:'Own 10 gems', test: (r, s) => saveGemTotal(s) >= BADGE_CFG.collectorSmall},
   {id:'gem_hoard', name:'Gem Hoard', desc:'Own 100 gems', test: (r, s) => saveGemTotal(s) >= BADGE_CFG.collectorBig},
   {id:'greedy', name:'Greedy', desc:'Bank every gem of a level', test: r => r.won && r.allGems && r.gems > 0},
@@ -4669,10 +4695,33 @@ function generateLevel(N, seed, {gems = true} = {}){
     if (!rooms) continue;
     const lv = assemble(N, rng, rooms, {seed});
     lv.lighting = LIGHTING.at(N);
+    lv.biome = biomeOf(N);
     const taught = KIND_ORDER.every(k => OBSTACLES[k].minLevel !== N || lv.hazards.some(h => h.kind === k));
     if (taught && routeOK(lv)){ lv.gems = gems ? placeGems(lv, N, seed) : []; lv.cursed = gems ? placeCurses(lv, N, seed) : []; return lv; }
   }
   throw new Error('no route for level ' + N + ' seed ' + seed);
+}
+
+// Biome decor (item 6, PR a): cosmetic props along room edges from their own RNG stream.
+// Decor has no collision and never touches the layout RNG, so levels play the same.
+const DECOR = {salt: 0x6a09e667, chance: 0.6, perRoom: 2, inset: 0.7};
+const BIOME_DECOR = {sand:['urn','pile'], jungle:['vine','leaf'], ice:['crystal'], flooded:['water'], volcano:['crack']};
+function biomeDecor(lv, seed){
+  if (!lv || !lv.biome || !BIOME_DECOR[lv.biome] || !lv.rooms) return [];
+  const rng = makeRng((seed ^ DECOR.salt) >>> 0);
+  const kinds = BIOME_DECOR[lv.biome], out = [];
+  lv.rooms.forEach((R, idx) => {
+    if (R.type === 'plaza') return;
+    if (rng() >= DECOR.chance) return;
+    for (let i=0; i<DECOR.perRoom; i++){
+      const u = DECOR.inset + rng() * Math.max(0, R.l - 2*DECOR.inset);
+      const side = rng() < 0.5 ? -1 : 1;
+      const v = side * Math.max(0, R.w/2 - DECOR.inset*0.5);
+      const p = RW(R, u, v);
+      out.push({kind: kinds[Math.floor(rng()*kinds.length)], x: p.x, y: R.base, z: p.z, room: idx});
+    }
+  });
+  return out;
 }
 
 // One obstacle kind in a straight test room (docs section 4.6).
@@ -5032,7 +5081,8 @@ function trialUnlocked(kind, cleared){
 const TOMB = {COSMETICS, COSMETIC_DEFAULTS, cosmeticOwned, wornCosmetic, buyCosmetic, wearCosmetic, MODES, nextMode, TRIAL_CFG, TRIALS, trialLevel, trialAfter, trialUnlocked, ESCAPE, makeEscape, escapeArc, escapeStep, GEMS, placeGems, CURSES, CURSE_RULES, placeCurses, applyCurse, bankGems, SETS, SET_CFG, creditSet, setDots, STARS, starsFor, BADGES, BADGE_CFG, runStats, newBadges,
   RELICS, SLOTS, RELIC_UNLOCK, RELIC_CFG, RELIC_DEFAULTS, relicMods, slotCount, unlockedRelics, equippedRelics, gemWorth,
   DAILY, LEADERBOARD, dailySpec, dailyUpdate, dailyShare, prevDay, localYmd, dayOfYear, fmtClock, LIGHTING, PHYS, FAIR, RULES, OBSTACLES, HANDMADE, makeRng, generateLevel, buildTestLevel, routeOK, createSim, simStep, dieSim,
-  assemble, genLayout, slabIndexAt, groundAtSim, canMoveSim, RW, worldRect};
+  assemble, genLayout, slabIndexAt, groundAtSim, canMoveSim, RW, worldRect,
+  BIOMES, biomeOf, biomeWeight, biomeDecor, DECOR, BIOME_DECOR, FINDABLE_GEM_KINDS, journalGemKinds};
 
 // ==== LEVEL GEN END ====
 const QS = new URLSearchParams(location.search);
@@ -5064,15 +5114,37 @@ const LIGHT = {ambient: 0.9, ambientColor: 0x4a3a2a, torch: 1.0, torchDist: 9, t
 const LB = level.lighting || LIGHTING.at(1);
 const ambLight = new THREE.AmbientLight(LIGHT.ambientColor, LIGHT.ambient * LB.ambient);
 scene.add(ambLight);
+// temple palette (item 6): generated levels only; the hand-built level 1 keeps the default look
+const BIOME = level.biome && BIOMES[level.biome] ? BIOMES[level.biome] : null;
+document.body.dataset.biome = level.biome || 'none';
 scene.fog = new THREE.Fog(0x120e0b, 18, LB.fogFar);
+if (BIOME) scene.fog.color.set(BIOME.palette.fog);
+if (BIOME) ambLight.color.set(BIOME.palette.ambient);   // the warm default ambient would wash out the palette
 
 const toonTex = new THREE.DataTexture(new Uint8Array([70,70,70,255, 150,150,150,255, 255,255,255,255]), 3, 1, THREE.RGBAFormat);
 toonTex.minFilter = toonTex.magFilter = THREE.NearestFilter; toonTex.needsUpdate = true;
 const toon = o => new THREE.MeshToonMaterial(Object.assign({gradientMap: toonTex}, o));
 const occluders = [];
-const stoneMat = toon({color:0x7d6a53});
-const floorMat = toon({color: new THREE.Color(LIGHT.floorColor).multiplyScalar(LIGHT.floorDark)});
+const stoneMat = toon({color: BIOME ? BIOME.palette.wall : 0x7d6a53});
+const floorMat = toon({color: BIOME ? new THREE.Color(BIOME.palette.floor) : new THREE.Color(LIGHT.floorColor).multiplyScalar(LIGHT.floorDark)});
 const steelMat = toon({color:0x9aa3ad});
+// biome decor (item 6): geometry, material and height above the floor per kind; cosmetic, no collision
+const DECOR_LOOK = {
+  urn:     {y: 0.3,  geo: () => new THREE.CylinderGeometry(0.22, 0.14, 0.6, 8), mat: toon({color:0xa86a3a})},
+  pile:    {y: 0.12, geo: () => new THREE.ConeGeometry(0.4, 0.25, 7),           mat: toon({color:0xd8b878})},
+  vine:    {y: 0.8,  geo: () => new THREE.BoxGeometry(0.08, 1.6, 0.08),         mat: toon({color:0x2f6a2a})},
+  leaf:    {y: 0.1,  geo: () => new THREE.BoxGeometry(0.5, 0.04, 0.3),          mat: toon({color:0x4f9a3a})},
+  crystal: {y: 0.45, geo: () => new THREE.OctahedronGeometry(0.3),              mat: new THREE.MeshStandardMaterial({color:0xcfefff, emissive:0x4aa8d8, emissiveIntensity:0.4, transparent:true, opacity:0.85})},
+  water:   {y: 0.02, geo: () => new THREE.BoxGeometry(2.4, 0.03, 2.4),          mat: new THREE.MeshStandardMaterial({color:0x2a7a9a, transparent:true, opacity:0.55})},
+  crack:   {y: 0.02, geo: () => new THREE.BoxGeometry(1.4, 0.03, 0.12),         mat: new THREE.MeshStandardMaterial({color:0x221000, emissive:0xff5a1a, emissiveIntensity:0.9})}
+};
+for (const d of biomeDecor(level, SEED)){
+  const look = DECOR_LOOK[d.kind];
+  if (!look) continue;
+  const m = new THREE.Mesh(look.geo(), look.mat);
+  m.position.set(d.x, d.y + look.y, d.z);
+  scene.add(m);
+}
 function addBox(w,h,d,x,y,z,mat){
   const m = new THREE.Mesh(new THREE.BoxGeometry(w,h,d), mat);
   m.position.set(x,y,z); scene.add(m); return m;
@@ -6100,7 +6172,7 @@ function journalTab(name){
   if (name === 'gems'){
     const t = document.createElement('table');
     t.innerHTML = '<tr><th>Gem</th><th>Owned</th><th>Value</th></tr>';
-    for (const k of GEM_KINDS){
+    for (const k of journalGemKinds(sv)){
       const n = sv.gems[k] || 0, tr = document.createElement('tr');
       tr.innerHTML = n > 0 ? '<td></td><td></td><td></td>' : '<td class="unknown">?</td><td class="unknown">?</td><td class="unknown">?</td>';
       if (n > 0){ tr.children[0].textContent = k.replace('_', ' '); tr.children[1].textContent = String(n); tr.children[2].textContent = String(GEMS.kinds[k].value); }

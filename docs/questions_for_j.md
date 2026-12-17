@@ -159,3 +159,11 @@ PR #15 also carries one line in docs/depth_plan.md. CLAUDE.md wants referee chan
 - Behaviour change: the patrol phase used the render clock (`t`, real frame time). It now uses sim time, so the patrol is the same for the same inputs. Only the timing of the patrol changes, not its shape.
 - The parity test runs a copy of the old render code over 10 s of scripted play and checks it agrees with the sim at every step.
 - Not built (this PR is only step 2 of item 19): mummy, scarabs, rival, their renders and tests. Say if you want those in this order, or as separate PRs.
+
+## 22. Item 17 (puzzle rooms): not started, pressure plates need a block first (Haiku builder 2026-12-17)
+- Item 17 PR a (pressure plates) says "each plate needs the player or a block on it" and "one movable block plus the player is the basic puzzle". With only the player, a body can stand on one plate at a time, so a room with 2 or 3 plates and a gate that needs all pressed at once cannot be solved. PR a alone would make unsolvable rooms.
+- Options: (a) build PR b (block pushing) first, then plates; (b) make plates big enough for one body to cover two; (c) keep the plan order and let plates wait. Default: (a).
+
+## 23. Items 17 (PRs b and c), 19 (mummy, scarabs, rival) and 21 (boss chambers): not started in this run
+- Item 19 PR a (attacker to sim) is done in PR #46. Its mummy, scarab and rival steps are not built.
+- Items 17 PR b and c and item 21 are large (generator room types, solver tests, boss arenas), and were not started in this run. Their steps are in docs/depth_steps/05_phase4_5_modes_social_bosses.md.

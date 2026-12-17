@@ -37,6 +37,7 @@ body.photo > *:not(canvas):not(#photobar):not(#camstick):not(#movestick){visibil
 <div id="room">room_1</div>
 <div id="gems">💎 0</div>
 <div id="keys" hidden>🗝 key</div>
+<div id="lore" hidden style="position:fixed;left:12px;right:12px;bottom:70px;z-index:9;padding:12px 14px;border-radius:14px;background:rgba(18,14,11,.92);color:#f1e3c6;font-family:system-ui,-apple-system,sans-serif;font-size:15px;line-height:1.4"></div>
 <button id="mute" type="button" aria-label="sound on or off">🔊</button>
 <button id="journalbtn" type="button" aria-label="explorer journal">📖</button>
 <button id="photobtn" type="button" aria-label="photo mode">📷</button>
@@ -4707,7 +4708,8 @@ function routeOK(lv){
 }
 
 // Any level number generates from any seed. A layout that fails the route check is rerolled.
-function generateLevel(N, seed, {gems = true} = {}){
+function generateLevel(N, seed, opts = {}){
+  const {gems = true} = opts;
   const rng = makeRng(seed);
   for (let a=0; a<400; a++){
     const relax = a < 80 ? 0 : (a < 200 ? 1 : 2);
@@ -4717,7 +4719,16 @@ function generateLevel(N, seed, {gems = true} = {}){
     lv.lighting = LIGHTING.at(N);
     lv.biome = biomeOf(N);
     const taught = KIND_ORDER.every(k => OBSTACLES[k].minLevel !== N || lv.hazards.some(h => h.kind === k));
-    if (taught && routeOK(lv)){ placeDoors(lv, N, seed); if (!routeOKKeys(lv)) continue; lv.gems = gems ? placeGems(lv, N, seed) : []; lv.cursed = gems ? placeCurses(lv, N, seed) : []; lv.secrets = placeSecrets(lv, N, seed); return lv; }
+    if (taught && routeOK(lv)){
+      placeDoors(lv, N, seed); if (!routeOKKeys(lv)) continue;
+      lv.gems = gems ? placeGems(lv, N, seed) : []; lv.cursed = gems ? placeCurses(lv, N, seed) : [];
+      // the secret route (depth item 16): a finished biome set forces a hidden room on each of its levels
+      lv.secretRoute = loreComplete(opts.lore, biomeOf(N));
+      lv.secrets = placeSecrets(lv, N, seed, {force: lv.secretRoute});
+      if (lv.secretRoute && !lv.secrets.length) continue;
+      lv.tablet = placeTablet(lv, N, seed);
+      return lv;
+    }
   }
   throw new Error('no route for level ' + N + ' seed ' + seed);
 }
@@ -4753,10 +4764,10 @@ function segDist(px, pz, a, b){
 // two axis-aligned rects overlap, grown by margin m
 const rectsClash = (a, b, m) => a.x0 < b.x1 + m && b.x0 < a.x1 + m && a.z0 < b.z1 + m && b.z0 < a.z1 + m;
 // the hidden room for a generated level: one cracked side wall of a middle room with clear space behind it
-function placeSecrets(lv, N, seed){
+function placeSecrets(lv, N, seed, {force = false} = {}){
   const S = SECRETS, rng = makeRng((seed ^ S.salt) >>> 0);
   lv.secrets = [];
-  if (N < S.minLevel || !(rng() < S.chance(N))) return lv.secrets;
+  if (!force && (N < S.minLevel || !(rng() < S.chance(N)))) return lv.secrets;
   const rooms = lv.rooms;
   if (!rooms || rooms.length < 3) return lv.secrets;
   for (let k = 0; k < S.tries && !lv.secrets.length; k++){
@@ -4851,6 +4862,89 @@ function keyStepSim(lv, sim){
     if (sim.keys.has(key.id)) continue;
     if (Math.hypot(key.x - p.x, key.z - p.z) < GEMS.R && Math.abs(key.y - p.y) < KEYS.pickR) sim.keys.add(key.id);
   }
+}
+
+// Lore tablets (depth item 16): 25 fragments, 5 per temple, in story order. A tablet is a pickup on five levels of each
+// biome (every other level, starting with the second). Its spot comes from its own RNG stream, so layouts do not change.
+const SAVE_KEY_V1 = 'tomb_run_save_v1';
+const LORE = [
+  {id:'l1', temple:'sand', text:"Queen Ayet ruled the dunes and kept her gems in the sand, where no thief would dig twice."},
+  {id:'l2', temple:'sand', text:"Her rival, Sethra of the river towns, wanted the hoard. Ayet laughed and sent her a single cracked jar."},
+  {id:'l3', temple:'sand', text:"The jar held a map drawn in salt. Sethra studied it for a year, then sailed south."},
+  {id:'l4', temple:'sand', text:"Ayet raised the first temple in one night and carved her own name above its doors."},
+  {id:'l5', temple:'sand', text:"Every gem she hid was counted by starlight. Each count was cut beneath the last."},
+  {id:'l6', temple:'jungle', text:"Vines grew over the second temple. Ayet's servants planted them to hide the way in."},
+  {id:'l7', temple:'jungle', text:"Sethra's men cut through the canopy and found the dart flowers and the first dead tomb robber."},
+  {id:'l8', temple:'jungle', text:"Ayet wrote that the rival would never reach the heart, for the jungle keeps what it is given."},
+  {id:'l9', temple:'jungle', text:"The emerald vault was sealed with river clay. Ayet pressed her ring into it and wept."},
+  {id:'l10', temple:'jungle', text:"Three rivers meet beneath this temple. The tablets were hidden where the water could not reach."},
+  {id:'l11', temple:'ice', text:"The third temple lies in ice. Ayet crossed the mountains herself, carrying one sapphire."},
+  {id:'l12', temple:'ice', text:"Icicles hang from the lintel like teeth. Her guards counted them each dawn."},
+  {id:'l13', temple:'ice', text:"Sethra's expedition froze on the high pass. Her letters reached Ayet a season later, unopened."},
+  {id:'l14', temple:'ice', text:"The sapphires were set in the ice so the last light would catch them at dusk."},
+  {id:'l15', temple:'ice', text:"Ayet's last words here: a rival is not only an enemy, but the one who will remember you."},
+  {id:'l16', temple:'flooded', text:"The fourth temple sank when the river changed course. Ayet let the water keep one pearl for each year."},
+  {id:'l17', temple:'flooded', text:"Currents run through the halls now. Ayet ordered the stone turned so no thief could walk straight."},
+  {id:'l18', temple:'flooded', text:"Sethra's line kept the map. They are still searching, generation after generation, for the vault."},
+  {id:'l19', temple:'flooded', text:"Pearls rest in the drowned archive. Their weight was chosen so only a patient hand could lift them."},
+  {id:'l20', temple:'flooded', text:"Ayet carved no name on this temple. Her rival's name was written in the water instead."},
+  {id:'l21', temple:'volcano', text:"The final temple burns. Ayet chose fire because fire cannot be bribed, and fire does not forget."},
+  {id:'l22', temple:'volcano', text:"Her last diamond sits beneath the rising lava. Only one of her blood may bring it out."},
+  {id:'l23', temple:'volcano', text:"Sethra's descendant reads this at the threshold. Ayet knew she would come, and left the door open."},
+  {id:'l24', temple:'volcano', text:"The eruptions are her warnings. Each one marks where a gem was hidden and a rival turned back."},
+  {id:'l25', temple:'volcano', text:"The queen's tomb ends here. Take what you need, and leave the rest for the one who follows."}
+];
+const LORE_CFG = {
+  salt: 0x27d4eb2f,
+  perTemple: 5,
+  pickR: 1.5,          // height window for a tablet pickup (as keys)
+  spotTries: 200,      // tries for a safe spot in a room
+  y: 0.9,              // tablet height above the floor
+  journalTab: false,   // show the Lore tab in the journal (question 16: needs J's OK, depth 24 pins the tab list)
+  end: 0.8,            // spot: along the room, at least this far from either end
+  v: 0.6               // spot: across the room, kept this far from the side walls
+};
+// the fragment a level carries: {id, temple} for a tablet level of a biome, else null. Biome levels are split into
+// perTemple equal stretches; the tablet sits on the last level of each stretch, from the second level on.
+function loreSlot(N){
+  const biome = biomeOf(N), b = BIOMES[biome], lo = b.levels[0];
+  const count = b.levels[1] - lo + 1, stride = Math.floor(count / LORE_CFG.perTemple);
+  const off = N - lo;
+  if (stride < 1 || off < 0 || off >= count || (off + 1) % stride) return null;
+  const i = (off + 1) / stride - 1;
+  const frag = LORE.filter(f => f.temple === biome)[i];
+  return frag ? {id: frag.id, temple: biome} : null;
+}
+// a biome's secret route is open once every fragment of its temple is saved
+function loreComplete(ids, biome){
+  const have = new Set(ids || []);
+  const set = LORE.filter(f => f.temple === biome);
+  return set.length > 0 && set.every(f => have.has(f.id));
+}
+// the tablet for a generated level: a standable spot in a middle room, on its own stream. Null on levels without one.
+function placeTablet(lv, N, seed){
+  const slot = loreSlot(N), rooms = lv.rooms || [];
+  if (!slot || rooms.length < 3) return null;
+  const rng = makeRng((seed ^ LORE_CFG.salt) >>> 0), sim = createSim(lv);
+  const standable = (x, z) => inBoundsSim(lv, x, z) && !pillarHitSim(lv, x, z, 0.3) && groundAtSim(lv, sim, x, z) !== null;
+  for (let c = 0; c < LORE_CFG.spotTries; c++){
+    const ri = 1 + Math.floor(rng() * (rooms.length - 2)), R = rooms[ri];
+    if (R.type === 'stairs' || R.type === 'plaza') continue;
+    const u = LORE_CFG.end + rng() * Math.max(0, R.l - 2*LORE_CFG.end);
+    const v = (rng() - 0.5) * Math.max(0, R.w - 2*LORE_CFG.v);
+    const w = RW(R, u, v);
+    if (standable(w.x, w.z) && gemRisk(lv, ri, u) === 0){
+      const y = groundAtSim(lv, sim, w.x, w.z) + LORE_CFG.y;
+      return {id: slot.id, temple: slot.temple, room: ri, x: w.x, y, z: w.z};
+    }
+  }
+  return null;
+}
+// the hero picks a tablet up by proximity, like keys; the first pickup on a level is kept in sim.tablet
+function tabletStepSim(lv, sim){
+  if (!lv.tablet || sim.tablet || sim.dead || sim.won) return;
+  const t = lv.tablet, p = sim.p;
+  if (Math.hypot(t.x - p.x, t.z - p.z) < GEMS.R && Math.abs(t.y - p.y) < LORE_CFG.pickR) sim.tablet = t.id;
 }
 
 // Biome decor (item 6, PR a): cosmetic props along room edges from their own RNG stream.
@@ -5174,6 +5268,7 @@ function simStep(lv, sim, input, dt){
   dt = Math.min(dt, 0.05);
   secretStepSim(lv, sim, input);
   keyStepSim(lv, sim);
+  tabletStepSim(lv, sim);
   const p = sim.p, M = sim.mods, y0 = p.y;
   // whip (depth item 13, PR c): a press starts a swing; a swinging body ignores move and jump input
   if ((input.whip || sim.whipReq) && !sim.swing && sim.moves.has('whip')) startSwingSim(lv, sim, input.mx || 0, input.mz || 0);
@@ -5366,6 +5461,7 @@ function trialUnlocked(kind, cleared){
 const TOMB = {COSMETICS, COSMETIC_DEFAULTS, cosmeticOwned, wornCosmetic, buyCosmetic, wearCosmetic, MODES, nextMode, TRIAL_CFG, TRIALS, trialLevel, trialAfter, trialUnlocked, ESCAPE, makeEscape, escapeArc, escapeStep, GEMS, placeGems, CURSES, CURSE_RULES, placeCurses, applyCurse, bankGems, SETS, SET_CFG, creditSet, setDots, STARS, starsFor, BADGES, BADGE_CFG, runStats, newBadges,
   RELICS, SLOTS, RELIC_UNLOCK, RELIC_CFG, RELIC_DEFAULTS, relicMods, slotCount, unlockedRelics, equippedRelics, gemWorth,
   SECRETS, placeSecrets, secretStepSim, segDist, KEYS, placeDoors, routeOKKeys, keyStepSim,
+  LORE, LORE_CFG, loreSlot, loreComplete, placeTablet, tabletStepSim, SAVE_KEY_V1,
   DAILY, LEADERBOARD, dailySpec, dailyUpdate, dailyShare, prevDay, localYmd, dayOfYear, fmtClock, LIGHTING, PHYS, FAIR, RULES, OBSTACLES, HANDMADE, makeRng, generateLevel, buildTestLevel, routeOK, createSim, simStep, dieSim,
   assemble, genLayout, slabIndexAt, groundAtSim, canMoveSim, RW, worldRect,
   BIOMES, biomeOf, biomeWeight, biomeDecor, DECOR, BIOME_DECOR, MOVES, unlockedMoves};
@@ -5379,7 +5475,9 @@ const TEST_KIND = QS.get('test');
 const TEST_LV = TEST_KIND ? buildTestLevel(TEST_KIND, LEVEL_NO, SEED, {orient: parseInt(QS.get('orient') || '0', 10) || 0}) : null;
 const TRIAL_KIND = TRIALS[QS.get('trial')] ? QS.get('trial') : null;
 const RUN_MODE = (() => { try { const m = loadSave().mode; return MODES[m] ? m : 'normal'; } catch (e) { return 'normal'; } })();
-const level = TEST_LV || (TRIAL_KIND ? trialLevel(TRIAL_KIND) : (LEVEL_NO > 1 ? generateLevel(LEVEL_NO, SEED) : HANDMADE));
+// the lore fragments saved so far (depth item 16); read raw, because the level is built before loadSave exists
+function savedLore(){ try { const s = JSON.parse(localStorage.getItem(SAVE_KEY_V1)); return Array.isArray(s && s.lore) ? s.lore : []; } catch (e) { return []; } }
+const level = TEST_LV || (TRIAL_KIND ? trialLevel(TRIAL_KIND) : (LEVEL_NO > 1 ? generateLevel(LEVEL_NO, SEED, {lore: savedLore()}) : HANDMADE));
 const PROGRESS_KEY = 'tomb_run_cleared';
 function clearedLevel(){ try { return parseInt(localStorage.getItem(PROGRESS_KEY), 10) || 0; } catch (e) { return 0; } }
 
@@ -6017,7 +6115,7 @@ function segDist(px,py,ax,ay,bx,by){
   return Math.hypot(wx-vx*h, wy-vy*h);
 }
 
-const SAVE_KEY = 'tomb_run_save_v1';
+const SAVE_KEY = SAVE_KEY_V1;
 // the relics a run starts with: equipped in the save, owned, within the slot count
 function startMoves(){ try { const s = loadSave(); return unlockedMoves(starTotals(s), clearedLevel()); } catch (e) { return []; } }
 function startRelics(){ try { const s = loadSave(); return equippedRelics(s, starTotals(s)); } catch (e) { return []; } }
@@ -6185,7 +6283,7 @@ function levelInfo(N){
   }
 })();
 // save: run gems are written to localStorage on a win (later items reuse this)
-function defaultSave(){ return {v:1, gems:{}, wallet:0, levels:{}, badges:{}, relics:{owned:[], equipped:[]}, sets:{}, cosmetics:{owned:[], worn:{}}, stats:{deaths:{}, runs:0}, settings:{muted:false}, daily:{last:'', streak:0, best:{}}}; }
+function defaultSave(){ return {v:1, gems:{}, wallet:0, levels:{}, badges:{}, relics:{owned:[], equipped:[]}, sets:{}, cosmetics:{owned:[], worn:{}}, stats:{deaths:{}, runs:0}, settings:{muted:false}, daily:{last:'', streak:0, best:{}}, lore:[]}; }
 function loadSave(){
   let s = null;
   try { s = JSON.parse(localStorage.getItem(SAVE_KEY)); } catch (e) { s = null; }
@@ -6376,6 +6474,56 @@ document.getElementById('levelsback').addEventListener('click', e => { e.stopPro
 
 
 // slabs follow the sim: crumbled ones are hidden and shake while touched, timed ones fade when off
+// ---- lore tablets (depth item 16): a stone slab with glyph marks. The first pickup saves the fragment and shows its text
+// for a few seconds (tap to close). A biome set that is complete opens its secret route from the next level on.
+const LORE_LOOK = {stone: 0x8a7a62, glyph: 0x3a2e22, w: 0.9, h: 0.9, d: 0.22, shownMs: 4000};
+document.body.dataset.tablet = level.tablet ? level.tablet.id : '';   // the tablet on this level (depth item 16)
+function glyphTex(){
+  const c = document.createElement('canvas'); c.width = 128; c.height = 128;
+  const g = c.getContext('2d'); g.fillStyle = '#8a7a62'; g.fillRect(0, 0, 128, 128);
+  g.strokeStyle = '#3a2e22'; g.lineWidth = 6;
+  for (let r = 0; r < 4; r++){
+    g.beginPath();
+    for (let i = 0; i < 4; i++){ const x = 20 + i*28, y = 22 + r*26 + ((i*r) % 3)*6; if (i) g.lineTo(x, y); else g.moveTo(x, y); }
+    g.stroke();
+  }
+  return new THREE.CanvasTexture(c);
+}
+const loreBox = document.getElementById('lore');
+let loreTimer = 0;
+function showLore(id){
+  const f = LORE.find(x => x.id === id);
+  if (!f || !loreBox) return;
+  loreBox.textContent = f.text;
+  const hint = document.createElement('div'); hint.textContent = 'tap to close'; hint.style.cssText = 'font-size:12px;opacity:.6;margin-top:6px';
+  loreBox.appendChild(hint);
+  loreBox.hidden = false; clearTimeout(loreTimer);
+  loreTimer = setTimeout(() => { loreBox.hidden = true; }, LORE_LOOK.shownMs);
+}
+if (loreBox) loreBox.addEventListener('click', e => { e.stopPropagation(); loreBox.hidden = true; clearTimeout(loreTimer); });
+function saveLore(id){
+  try {
+    const s = loadSave(), f = LORE.find(x => x.id === id);
+    if (!f || s.lore.includes(id)) return;
+    s.lore.push(id); writeSave(s);
+    if (loreComplete(s.lore, f.temple)) showToast('Secret route revealed for the ' + f.temple + ' temple');
+  } catch (e) { /* a save problem must never stop the game loop */ }
+}
+const tabletView = level.tablet ? (() => {
+  const t = level.tablet, grp = new THREE.Group();
+  const slab = new THREE.Mesh(new THREE.BoxGeometry(LORE_LOOK.w, LORE_LOOK.h, LORE_LOOK.d), toon({color: LORE_LOOK.stone}));
+  const glyphs = new THREE.Mesh(new THREE.PlaneGeometry(LORE_LOOK.w*0.8, LORE_LOOK.h*0.8), new THREE.MeshBasicMaterial({map: glyphTex(), transparent: true}));
+  glyphs.position.z = LORE_LOOK.d/2 + 0.01;
+  grp.add(slab, glyphs);
+  grp.position.set(t.x, t.y - LORE_CFG.y + LORE_LOOK.h/2, t.z); scene.add(grp);
+  let taken = false;
+  return {t, update(){
+    grp.visible = SIM.tablet !== t.id;
+    grp.rotation.y = Math.sin(SIM.t * 0.8) * 0.2;
+    if (SIM.tablet === t.id && !taken){ taken = true; saveLore(t.id); showLore(t.id); }
+  }};
+})() : null;
+
 // ---- keys and locked doors (depth item 18): a bronze key that spins until the hero takes it; its door slides down once
 // the key is held. A HUD line shows while a key is held.
 const KEY_LOOK = {color: 0xc8891e, doorColor: 0x7a4a22, doorH: 3, slideSpeed: 4, holeSize: 0.8, holeH: 1.5};
@@ -6467,6 +6615,7 @@ document.body.dataset.secrets = String(secretViews.length);   // hidden rooms on
 function updateWorld(){
   secretViews.forEach(v => v.update());
   keyViews.forEach(v => v.update());
+  if (tabletView) tabletView.update();   // lore tablets (depth item 16)
   doorViews.forEach(v => v.update());
   const keyHud = document.getElementById('keys'); if (keyHud) keyHud.hidden = !SIM.keys.size;   // a held key (depth item 18)
   cursedMeshes.forEach(({c, mesh}) => {
@@ -6619,6 +6768,20 @@ function journalTab(name){
       t.appendChild(tr);
     }
     box.appendChild(t);
+  } else if (name === 'lore'){
+    // lore fragments in story order; a fragment not yet found shows as an ellipsis (depth item 16)
+    const got = new Set(sv.lore || []);
+    const p = document.createElement('div'); p.textContent = got.size + ' of ' + LORE.length + ' found'; box.appendChild(p);
+    const t = document.createElement('table');
+    t.innerHTML = '<tr><th>Temple</th><th>Fragment</th></tr>';
+    for (const f of LORE){
+      const tr = document.createElement('tr'); tr.innerHTML = '<td></td><td></td>';
+      tr.children[0].textContent = f.temple;
+      if (got.has(f.id)) tr.children[1].textContent = f.text;
+      else { tr.children[1].className = 'unknown'; tr.children[1].textContent = '…'; }
+      t.appendChild(tr);
+    }
+    box.appendChild(t);
   } else {
     const rows = Object.entries(sv.stats.deaths || {}).sort((a, b) => b[1] - a[1]);
     const t = document.createElement('table');
@@ -6637,6 +6800,12 @@ function openJournal(){
     for (const [id, label] of [['gems','Gems'], ['levels','Levels'], ['deaths','Deaths'], ['badges','Badges']]){
       const b = document.createElement('button'); b.type = 'button'; b.textContent = label;
       b.addEventListener('click', e => { e.stopPropagation(); journalTab(id); });
+      top.appendChild(b);
+    }
+    // the Lore tab (depth item 16) is off by default: the journal's four-tab list is pinned by depth 24
+    if (LORE_CFG.journalTab){
+      const b = document.createElement('button'); b.type = 'button'; b.textContent = 'Lore';
+      b.addEventListener('click', e => { e.stopPropagation(); journalTab('lore'); });
       top.appendChild(b);
     }
     const close = document.createElement('button'); close.type = 'button'; close.textContent = 'Close';

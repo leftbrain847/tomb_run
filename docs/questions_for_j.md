@@ -116,3 +116,11 @@ PR #15 also carries one line in docs/depth_plan.md. CLAUDE.md wants referee chan
 - Item: 18, depth_18_keys. The step file puts the key in a side-branch spur off an earlier room. That needs a new spur room builder, so the build puts the key in an earlier room on the route, in a safe spot.
 - Options: (a) keep the key in an earlier room (built); (b) add a spur room that holds the key (bigger, adds a detour); (c) keep the key on the route but in a risky spot.
 - Default: (a). Keys also stay held after a death, so a door stays open once its key is taken.
+
+## 15. Item 16 (lore tablets): Lore tab off by default, and the secret route rule (Haiku builder 2026-12-17)
+- Blocked: the Lore tab in the journal. depth_24_journal pins the literal four-tab list, and that file is locked for edits. The tab is built behind LORE_CFG.journalTab, which is false by default, so the journal is unchanged. The lore text is saved and can be read in the journal's code path, but it is not visible until this is switched on.
+- Options: (a) keep it off and change depth 24 yourself to allow five tabs, then switch the flag on; (b) put the Lore list inside an existing tab.
+- Default: (a), off.
+- Also decided by the builder: a finished temple set (all five fragments saved) makes every level of that biome generate with a hidden room, rerolling the layout if none fits. Default on, as the step file says. Tell me if you want a softer rule.
+- Tuning: the tablet spot search went from 40 to 200 tries, because 11 percent of levels found no safe spot in 40 (measured over levels 2-60, seeds 1-40).
+- Found while reading, not fixed here: the RUN_MODE line near the start of the page calls loadSave() before the save key constant has been initialised (the constant is declared further down). The error is caught, so the saved mode is ignored at start. Likely, not yet checked in a browser. Fixing it changes mode behaviour (depth 29), so it needs your OK.

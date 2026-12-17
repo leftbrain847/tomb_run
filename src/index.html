@@ -5,6 +5,8 @@ html,body{margin:0;height:100%;overflow:hidden;background:#120e0b;touch-action:n
 canvas{display:block}
 #room{position:fixed;top:14px;left:14px;color:#e8d9bf;font-size:14px;pointer-events:none}
 #gems{position:fixed;top:56px;right:14px;color:#e8d9bf;font-size:14px;pointer-events:none}
+#keys{position:fixed;top:78px;right:14px;color:#e8c27a;font-size:14px;pointer-events:none}
+#keys[hidden]{display:none}
 #journalbtn{position:fixed;top:130px;right:14px;z-index:4;width:34px;height:34px;border-radius:50%;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.12);font-size:16px;padding:0}
 #journal{display:none;position:fixed;inset:0;z-index:11;background:rgba(18,14,11,.94);color:#e8d9bf;font-family:system-ui,-apple-system,sans-serif;padding:18px;box-sizing:border-box;overflow-y:auto}
 #journal .tabs button{margin-right:6px;padding:8px 12px;border-radius:18px;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.1);color:#e8d9bf;font-size:14px}
@@ -34,6 +36,7 @@ body.photo > *:not(canvas):not(#photobar):not(#camstick):not(#movestick){visibil
 </style></head><body>
 <div id="room">room_1</div>
 <div id="gems">💎 0</div>
+<div id="keys" hidden>🗝 key</div>
 <button id="mute" type="button" aria-label="sound on or off">🔊</button>
 <button id="journalbtn" type="button" aria-label="explorer journal">📖</button>
 <button id="photobtn" type="button" aria-label="photo mode">📷</button>
@@ -4714,7 +4717,7 @@ function generateLevel(N, seed, {gems = true} = {}){
     lv.lighting = LIGHTING.at(N);
     lv.biome = biomeOf(N);
     const taught = KIND_ORDER.every(k => OBSTACLES[k].minLevel !== N || lv.hazards.some(h => h.kind === k));
-    if (taught && routeOK(lv)){ lv.gems = gems ? placeGems(lv, N, seed) : []; lv.cursed = gems ? placeCurses(lv, N, seed) : []; lv.secrets = placeSecrets(lv, N, seed); return lv; }
+    if (taught && routeOK(lv)){ placeDoors(lv, N, seed); if (!routeOKKeys(lv)) continue; lv.gems = gems ? placeGems(lv, N, seed) : []; lv.cursed = gems ? placeCurses(lv, N, seed) : []; lv.secrets = placeSecrets(lv, N, seed); return lv; }
   }
   throw new Error('no route for level ' + N + ' seed ' + seed);
 }
@@ -4777,6 +4780,77 @@ function placeSecrets(lv, N, seed){
     lv.secrets.push({id: 'secret0', room: ri, a, b, n, bounds: alc, gems});
   }
   return lv.secrets;
+}
+
+// ---- keys and locked doors (depth item 18): one door across the passage from room k to room k+1, and its key in an
+// earlier room (j < k). The door blocks until the key is held. Own rng stream; placed inside generateLevel's loop so
+// routeOKKeys can reject a layout whose key comes after its door.
+const KEYS = {
+  salt: 0xc2b2ae35,
+  minLevel: 8,
+  chance: 0.4,
+  reach: 0.35,        // the hero is blocked this close to a closed door
+  pickR: 1.5,         // height window for a key pickup (the hero's height above the key)
+  spotTries: 40,      // tries for a safe key spot in its room
+  keyY: 0.9,          // key height above the floor
+  keyEnd: 0.8,        // key spot: along the room, at least this far from either end
+  keyV: 0.6           // key spot: across the room, kept this far from the side walls
+};
+// one key and its door for a generated level (or none). Doors and keys are data only: no slabs change.
+function placeDoors(lv, N, seed){
+  const rng = makeRng((seed ^ KEYS.salt) >>> 0);
+  lv.doors = []; lv.keys = [];
+  if (N < KEYS.minLevel || !(rng() < KEYS.chance)) return lv.doors;
+  const rooms = lv.rooms, last = rooms.length - 3;
+  if (last < 2) return lv.doors;
+  const k = 2 + Math.floor(rng() * (last - 1));          // door between room k and room k+1
+  const R = rooms[k];
+  if (R.type === 'stairs' || R.type === 'plaza') return lv.doors;
+  const j = 1 + Math.floor(rng() * (k - 1));              // key in room j, earlier on the route
+  const Rj = rooms[j], sim = createSim(lv);
+  const standable = (x, z) => inBoundsSim(lv, x, z) && !pillarHitSim(lv, x, z, 0.3) && groundAtSim(lv, sim, x, z) !== null;
+  let spot = null;
+  for (let c = 0; c < KEYS.spotTries && !spot; c++){
+    const u = KEYS.keyEnd + rng() * Math.max(0, Rj.l - 2*KEYS.keyEnd);
+    const v = (rng() - 0.5) * Math.max(0, Rj.w - 2*KEYS.keyV);
+    const w = RW(Rj, u, v);
+    if (standable(w.x, w.z) && gemRisk(lv, j, u) === 0) spot = {x: w.x, z: w.z, u};
+  }
+  if (!spot) return lv.doors;
+  const y = groundAtSim(lv, sim, spot.x, spot.z) + KEYS.keyY;
+  lv.keys = [{id: 'key0', room: j, x: spot.x, y, z: spot.z}];
+  // the door goes on the side of room k that opens onto room k+1 (rooms can turn, so it is not always the far end)
+  const next = lv.bounds.find(b => b.name === 'room_' + (k + 1));
+  const sides = [
+    {a: RW(R, 0, -R.w/2), b: RW(R, R.l, -R.w/2), n: {x: -R.perp.x, z: -R.perp.z}},
+    {a: RW(R, 0, R.w/2), b: RW(R, R.l, R.w/2), n: {x: R.perp.x, z: R.perp.z}},
+    {a: RW(R, 0, -R.w/2), b: RW(R, 0, R.w/2), n: {x: -R.dir.x, z: -R.dir.z}},
+    {a: RW(R, R.l, -R.w/2), b: RW(R, R.l, R.w/2), n: {x: R.dir.x, z: R.dir.z}}
+  ];
+  const face = sides.find(sd => {
+    const q = {x: (sd.a.x + sd.b.x)/2 + sd.n.x*0.5, z: (sd.a.z + sd.b.z)/2 + sd.n.z*0.5};
+    return next && q.x >= next.x0 && q.x <= next.x1 && q.z >= next.z0 && q.z <= next.z1;
+  });
+  if (!face) { lv.keys = []; return lv.doors; }
+  lv.doors = [{id: 'door0', room: k, a: face.a, b: face.b, c: {x: (face.a.x + face.b.x)/2, z: (face.a.z + face.b.z)/2}, n: face.n, key: 'key0'}];
+  return lv.doors;
+}
+// the route check for keys: every door's key sits in an earlier room and stands on a floor. Levels without doors pass.
+function routeOKKeys(lv){
+  if (!lv.doors || !lv.doors.length) return true;
+  return lv.doors.every(d => {
+    const key = (lv.keys || []).find(k => k.id === d.key);
+    return !!key && key.room < d.room;
+  });
+}
+// keys are picked up by proximity, like gems. A held key stays held (also after a death), so its door stays open.
+function keyStepSim(lv, sim){
+  if (!lv.keys || !lv.keys.length || sim.dead || sim.won) return;
+  const p = sim.p;
+  for (const key of lv.keys){
+    if (sim.keys.has(key.id)) continue;
+    if (Math.hypot(key.x - p.x, key.z - p.z) < GEMS.R && Math.abs(key.y - p.y) < KEYS.pickR) sim.keys.add(key.id);
+  }
 }
 
 // Biome decor (item 6, PR a): cosmetic props along room edges from their own RNG stream.
@@ -4908,6 +4982,8 @@ function pillarHitSim(lv, x, z, pad){
 function blockedSim(lv, sim, x, z){
   // a cracked wall (depth item 15) blocks until it opens
   if ((lv.secrets || []).some(s => !(sim.opened && sim.opened.has(s.id)) && segDist(x, z, s.a, s.b) < SECRETS.contact)) return true;
+  // a locked door (depth item 18) blocks until its key is held
+  if ((lv.doors || []).some(d => !(sim.keys && sim.keys.has(d.key)) && segDist(x, z, d.a, d.b) < KEYS.reach)) return true;
   for (const h of lv.hazards) {
     const o = OBSTACLES[h.kind];
     if (o.blocks && o.blocks(h, x, z, sim.ht)) return true;
@@ -5008,7 +5084,7 @@ function createSim(lv, {respawn = false, relics = [], curses = [], mode = 'norma
     moves: new Set(moves.filter(k => MOVES[k])), slideT: 0, slideCool: 0, slideReq: false, coyoteT: 0, swing: null, whipReq: false, kick: null};
   for (const id of curses) applyCurse(sim, id);
   // hidden rooms (depth item 15): opened walls, bump counts, and the alcove gems picked up
-  Object.assign(sim, {opened: new Set(), openT: {}, bumps: {}, pushing: {}, secretGot: new Set()});
+  Object.assign(sim, {opened: new Set(), openT: {}, bumps: {}, pushing: {}, secretGot: new Set(), keys: new Set()});
   return sim;
 }
 function dieSim(lv, sim, reason, kind = null){
@@ -5097,6 +5173,7 @@ function simStep(lv, sim, input, dt){
   if (sim.dead || sim.won) return;
   dt = Math.min(dt, 0.05);
   secretStepSim(lv, sim, input);
+  keyStepSim(lv, sim);
   const p = sim.p, M = sim.mods, y0 = p.y;
   // whip (depth item 13, PR c): a press starts a swing; a swinging body ignores move and jump input
   if ((input.whip || sim.whipReq) && !sim.swing && sim.moves.has('whip')) startSwingSim(lv, sim, input.mx || 0, input.mz || 0);
@@ -5288,7 +5365,7 @@ function trialUnlocked(kind, cleared){
 
 const TOMB = {COSMETICS, COSMETIC_DEFAULTS, cosmeticOwned, wornCosmetic, buyCosmetic, wearCosmetic, MODES, nextMode, TRIAL_CFG, TRIALS, trialLevel, trialAfter, trialUnlocked, ESCAPE, makeEscape, escapeArc, escapeStep, GEMS, placeGems, CURSES, CURSE_RULES, placeCurses, applyCurse, bankGems, SETS, SET_CFG, creditSet, setDots, STARS, starsFor, BADGES, BADGE_CFG, runStats, newBadges,
   RELICS, SLOTS, RELIC_UNLOCK, RELIC_CFG, RELIC_DEFAULTS, relicMods, slotCount, unlockedRelics, equippedRelics, gemWorth,
-  SECRETS, placeSecrets, secretStepSim, segDist,
+  SECRETS, placeSecrets, secretStepSim, segDist, KEYS, placeDoors, routeOKKeys, keyStepSim,
   DAILY, LEADERBOARD, dailySpec, dailyUpdate, dailyShare, prevDay, localYmd, dayOfYear, fmtClock, LIGHTING, PHYS, FAIR, RULES, OBSTACLES, HANDMADE, makeRng, generateLevel, buildTestLevel, routeOK, createSim, simStep, dieSim,
   assemble, genLayout, slabIndexAt, groundAtSim, canMoveSim, RW, worldRect,
   BIOMES, biomeOf, biomeWeight, biomeDecor, DECOR, BIOME_DECOR, MOVES, unlockedMoves};
@@ -6299,6 +6376,40 @@ document.getElementById('levelsback').addEventListener('click', e => { e.stopPro
 
 
 // slabs follow the sim: crumbled ones are hidden and shake while touched, timed ones fade when off
+// ---- keys and locked doors (depth item 18): a bronze key that spins until the hero takes it; its door slides down once
+// the key is held. A HUD line shows while a key is held.
+const KEY_LOOK = {color: 0xc8891e, doorColor: 0x7a4a22, doorH: 3, slideSpeed: 4, holeSize: 0.8, holeH: 1.5};
+function keyholeTex(){
+  const c = document.createElement('canvas'); c.width = 128; c.height = 128;
+  const g = c.getContext('2d'); g.fillStyle = '#1a1008';
+  g.beginPath(); g.arc(64, 52, 16, 0, Math.PI*2); g.fill(); g.fillRect(56, 60, 16, 36);
+  return new THREE.CanvasTexture(c);
+}
+const keyViews = (level.keys || []).map(k => {
+  const mat = new THREE.MeshStandardMaterial({color: KEY_LOOK.color, emissive: KEY_LOOK.color, emissiveIntensity: 0.3, metalness: 0.6, roughness: 0.3});
+  const grp = new THREE.Group();
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.06, 8, 16), mat);
+  const shaft = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 0.5), mat); shaft.position.z = 0.3;
+  grp.add(ring, shaft); grp.position.set(k.x, k.y, k.z); scene.add(grp);
+  return {k, update(){ grp.visible = !SIM.keys.has(k.id); grp.rotation.y += 0.03; }};
+});
+const doorViews = (level.doors || []).map(d => {
+  const len = Math.hypot(d.b.x - d.a.x, d.b.z - d.a.z), mx = (d.a.x + d.b.x)/2, mz = (d.a.z + d.b.z)/2;
+  const yBase = level.rooms[d.room].base;
+  const slab = addBox(len, KEY_LOOK.doorH, 0.5, mx, yBase + KEY_LOOK.doorH/2, mz, toon({color: KEY_LOOK.doorColor}));
+  slab.rotation.y = -Math.atan2(d.b.z - d.a.z, d.b.x - d.a.x);
+  const hole = new THREE.Mesh(new THREE.PlaneGeometry(KEY_LOOK.holeSize, KEY_LOOK.holeSize), new THREE.MeshBasicMaterial({map: keyholeTex(), transparent: true, depthWrite: false}));
+  hole.position.set(mx + d.n.x*0.27, yBase + KEY_LOOK.holeH, mz + d.n.z*0.27); hole.rotation.y = Math.atan2(d.n.x, d.n.z); scene.add(hole);
+  let t0 = null;
+  return {d, update(){
+    const open = SIM.keys.has(d.key);
+    if (open && t0 === null) t0 = SIM.t;
+    const drop = open ? Math.min(KEY_LOOK.doorH, (SIM.t - t0) * KEY_LOOK.slideSpeed) : 0;
+    slab.position.y = yBase + KEY_LOOK.doorH/2 - drop;
+    hole.visible = !open;
+  }};
+});
+
 // ---- hidden rooms (depth item 15): each cracked wall gets a crack decal and a periodic glint. Once opened, its wall
 // pieces hide, stone chunks fly out, and the alcove gems show until the hero picks them up (sim.secretGot).
 const SECRET_LOOK = {crackH: 2.6, lift: 0.25, glintEvery: 3, glintOn: 0.4, chunks: 6, chunkLife: 1.4, chunkG: 9, gemY: 0.9};
@@ -6355,6 +6466,9 @@ const secretViews = (level.secrets || []).map(s => {
 document.body.dataset.secrets = String(secretViews.length);   // hidden rooms on this level (depth item 15)
 function updateWorld(){
   secretViews.forEach(v => v.update());
+  keyViews.forEach(v => v.update());
+  doorViews.forEach(v => v.update());
+  const keyHud = document.getElementById('keys'); if (keyHud) keyHud.hidden = !SIM.keys.size;   // a held key (depth item 18)
   cursedMeshes.forEach(({c, mesh}) => {
     mesh.visible = !SIM.cursedGems.has(c.id);
     mesh.rotation.y = t*1.2 + c.x;

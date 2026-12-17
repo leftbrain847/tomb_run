@@ -111,3 +111,8 @@ PR #15 also carries one line in docs/depth_plan.md. CLAUDE.md wants referee chan
 - Item: 15, depth_15_hidden. The alcove gems are built and picked up once the wall opens (sim.secretGot), but they are separate from the gem bank and the gem value.
 - Open points: (a) should alcove gems add to the run's gem bank and score, or stay a separate count? (b) should opened walls stay open after a death (built: yes)? (c) the step file says "walks into it 3 times" only before the moves exist; the build counts bumps on every level.
 - Default: (a) separate count for now, not banked; (b) yes, stay open; (c) bumps always work, as a fallback that needs no move. Change in SECRETS or in secretStepSim if you pick otherwise.
+
+## 14. Item 18 (keys and locked doors): key placement (Haiku builder 2026-12-17)
+- Item: 18, depth_18_keys. The step file puts the key in a side-branch spur off an earlier room. That needs a new spur room builder, so the build puts the key in an earlier room on the route, in a safe spot.
+- Options: (a) keep the key in an earlier room (built); (b) add a spur room that holds the key (bigger, adds a detour); (c) keep the key on the route but in a risky spot.
+- Default: (a). Keys also stay held after a death, so a door stays open once its key is taken.

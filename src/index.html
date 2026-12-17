@@ -11,6 +11,10 @@ canvas{display:block}
 #journal table{border-collapse:collapse;width:100%;font-size:14px;margin-top:12px}
 #journal td,#journal th{border-bottom:1px solid rgba(255,255,255,.12);padding:6px 4px;text-align:left}
 #journal .unknown{color:#6b6257}
+#photobtn{position:fixed;top:172px;right:14px;z-index:4;width:34px;height:34px;border-radius:50%;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.12);font-size:16px;padding:0}
+#photobar{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:4;display:none;gap:12px}
+body.photo #photobar{display:flex}
+body.photo > *:not(canvas):not(#photobar):not(#camstick):not(#movestick){visibility:hidden !important}
 #mute{position:fixed;top:88px;right:14px;z-index:4;width:34px;height:34px;border-radius:50%;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.12);font-size:16px;padding:0}
 .stick{position:fixed;bottom:28px;width:124px;height:124px;border-radius:50%;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.22)}
 .knob{position:absolute;left:50%;top:50%;width:50px;height:50px;margin:-25px 0 0 -25px;border-radius:50%;background:rgba(255,255,255,.3)}
@@ -30,6 +34,8 @@ canvas{display:block}
 <div id="gems">💎 0</div>
 <button id="mute" type="button" aria-label="sound on or off">🔊</button>
 <button id="journalbtn" type="button" aria-label="explorer journal">📖</button>
+<button id="photobtn" type="button" aria-label="photo mode">📷</button>
+<div id="photobar"><button id="shutter" type="button">Shutter</button><button id="photoexit" type="button">Exit photo</button></div>
 <div id="banner" class="hide" role="status">Built with Haiku 5.5</div>
 <button id="help" type="button" aria-label="How to play">?</button>
 <div id="intro" role="dialog" aria-labelledby="introTitle"><div class="card">
@@ -5344,6 +5350,28 @@ function updateHero(m, dt){
 
 const input = {cx:0, cy:0, mx:0, my:0, jump:false};
 const keys = {};
+// ---- photo mode (depth item 28): freezes the world, the camera orbits and zooms, the shutter saves a PNG
+const PHOTO_CFG = {minDist: 3, maxDist: 18, gameDist: 10.5, zoomRate: 8, fileName: 'tomb_run'};
+const photo = {on: false, dist: PHOTO_CFG.gameDist, saved: null};
+function photoZoom(dt){
+  const z = clamp(input.my + (keys.KeyW?1:0) - (keys.KeyS?1:0));
+  photo.dist = clamp(photo.dist - z * PHOTO_CFG.zoomRate * dt, PHOTO_CFG.minDist, PHOTO_CFG.maxDist);
+}
+function setPhoto(on){
+  if (on === photo.on) return;
+  photo.on = on;
+  document.body.classList.toggle('photo', on);
+  if (on) { photo.saved = {theta, pitch}; photo.dist = PHOTO_CFG.gameDist; }
+  else if (photo.saved) { theta = photo.saved.theta; pitch = photo.saved.pitch; photo.saved = null; }
+}
+function takePhoto(){
+  renderer.render(scene, cam);   // draw the frame right before the read, so no preserveDrawingBuffer is needed
+  const url = renderer.domElement.toDataURL('image/png');
+  const a = document.createElement('a');
+  a.href = url; a.download = PHOTO_CFG.fileName + '_' + Date.now() + '.png';
+  document.body.appendChild(a); a.click(); a.remove();
+  showToast('Photo saved');
+}
 addEventListener('keydown', e => { keys[e.code]=true; if(e.code==='Space'){ input.jump=true; e.preventDefault(); } });
 addEventListener('keyup', e => { keys[e.code]=false; });
 
@@ -5499,7 +5527,7 @@ if (window.visualViewport) {
   visualViewport.addEventListener('scroll', fitCanvas);
 }
 fitCanvas();
-renderer.domElement.addEventListener('pointerdown', e => throwBoomerang(e.clientX, e.clientY));
+renderer.domElement.addEventListener('pointerdown', e => { if (!photo.on) throwBoomerang(e.clientX, e.clientY); });
 const overlay = document.getElementById('over');
 function restart(){
   won = false; SIM = createSim(level, {respawn: true, relics: startRelics(), mode: RUN_MODE}); p = SIM.p;
@@ -5905,6 +5933,9 @@ function openJournal(){
   journalTab('gems');
 }
 document.getElementById('journalbtn').addEventListener('click', e => { e.stopPropagation(); openJournal(); });
+document.getElementById('photobtn').addEventListener('click', e => { e.stopPropagation(); setPhoto(true); });
+document.getElementById('shutter').addEventListener('click', e => { e.stopPropagation(); takePhoto(); });
+document.getElementById('photoexit').addEventListener('click', e => { e.stopPropagation(); setPhoto(false); });
 document.getElementById('lvljournal').addEventListener('click', e => { e.stopPropagation(); openJournal(); });
 // ---- relics screen (depth item 3): owned relics as buttons; tap to equip into a free slot, tap again to take off
 function renderRelics(box){
@@ -6020,20 +6051,22 @@ function runGemValue(){
 }
 const SHOT = QS.has('shot');
 function frame(now){
-  const dt = Math.min((now-last)/1000, 0.05); last = now; t += dt; FRAME_DT = dt;
+  const realDt = Math.min((now-last)/1000, 0.05); last = now;
+  const dt = photo.on ? 0 : realDt; t += dt; FRAME_DT = dt;
 
   const fx = -Math.sin(theta), fz = -Math.cos(theta), rx = -fz, rz = fx;
   if (!won) {
   const cxIn = clamp(input.cx + (keys.ArrowRight?1:0) - (keys.ArrowLeft?1:0));
-  theta -= cxIn * 1.2 * dt;
-  pitch = Math.max(0.1, Math.min(1.45, pitch - clamp(input.cy + (keys.ArrowUp?1:0) - (keys.ArrowDown?1:0)) * 0.7 * dt));
+  theta -= cxIn * 1.2 * realDt;
+  pitch = Math.max(0.1, Math.min(1.45, pitch - clamp(input.cy + (keys.ArrowUp?1:0) - (keys.ArrowDown?1:0)) * 0.7 * realDt));
+  if (photo.on) photoZoom(realDt);
 
-  const mx = clamp(input.mx + (keys.KeyD?1:0) - (keys.KeyA?1:0));
-  const my = clamp(input.my + (keys.KeyW?1:0) - (keys.KeyS?1:0));
+  const mx = photo.on ? 0 : clamp(input.mx + (keys.KeyD?1:0) - (keys.KeyA?1:0));
+  const my = photo.on ? 0 : clamp(input.my + (keys.KeyW?1:0) - (keys.KeyS?1:0));
   let wx = rx*mx + fx*my, wz = rz*mx + fz*my;
   const m = Math.hypot(wx,wz); if (m>1){ wx/=m; wz/=m; }
   const jump = input.jump; input.jump = false;
-  simStep(level, SIM, {mx: wx, mz: wz, jump}, dt);
+  if (!photo.on) simStep(level, SIM, {mx: wx, mz: wz, jump}, dt);
   if (m>0.1) hero.rotation.y = Math.atan2(wx,wz);
   updateHero(m, dt);
   if (SIM.event) { const r = SIM.event; SIM.event = null; recordDeath(SIM.lastKill); respawn(r); }
@@ -6076,7 +6109,7 @@ function frame(now){
   relicGem.rotation.y = t*1.2;
 
   hero.position.set(p.x,p.y,p.z);
-  const R = 10.5, cp = Math.cos(pitch), sn = Math.sin(pitch);
+  const R = photo.on ? photo.dist : PHOTO_CFG.gameDist, cp = Math.cos(pitch), sn = Math.sin(pitch);
   cam.position.set(p.x - fx*R*cp, p.y + 1.2 + R*sn, p.z - fz*R*cp);
   cam.lookAt(p.x + fx*1.5, p.y + 1.2, p.z + fz*1.5);
   updateOcclusion(dt);

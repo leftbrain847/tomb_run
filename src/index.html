@@ -5163,8 +5163,8 @@ function frame(now){
   const label = (noteT > 0 || won) ? note : roomName(p.x,p.z);
   if (label !== shownLabel) { shownLabel = label; roomLabel.textContent = label; }
   renderer.render(scene, cam);
-  // count only after the draw, so a blank or lost canvas cannot pass the browser check
-  document.documentElement.dataset.frames = String(++FRAMES);
+  // count only frames that were actually drawn: render() returns early when the WebGL context is lost
+  if (!renderer.getContext().isContextLost()) document.documentElement.dataset.frames = String(++FRAMES);
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);

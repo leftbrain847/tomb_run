@@ -26,7 +26,7 @@ Size: S = under a day, M = 1–3 days, L = more than 3 days. Value: ★ to ★�
 - Lighting pass: the floor and hazards are washed out in yellow. Lower the floor emissive and torch intensity, and add contrast so the hazards stand out. Item 26 builds on this.
 - Visuals for **blocks** and **sliding_wall**: they are plain boxes now. Add a stone texture, carved edges, grind marks or a rail, and a telegraph (dust or glow before moving).
 - Three failing zone tests (log, sliding_wall, boulder). Evidence is in `obstacles_progress.md`. These need J's design decision. Do not loosen the tests.
-- Browser check: `spawnSync` Chrome dumps time out at 120 s, while the same command from a shell takes about 6 s. The cause was an in-process HTTP server that spawnSync blocked; the page now loads by file URL (see the log entry below). The script is locked, so report this to J.
+- Browser check: `spawnSync` Chrome dumps time out at 120 s, while the same command from a shell takes about 6 s. The cause was an in-process HTTP server that spawnSync blocked; the page now loads by file URL (see the log entry below). The referee lock was updated in PR #15 with J's OK (his answer 4).
 - Open the PR for `obstacles_v1` (ship-pr skill, high risk, independent review). Do not merge.
 
 ## Phase 1: cheap, high value (the core loop and retention)

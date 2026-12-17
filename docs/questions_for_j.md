@@ -100,3 +100,8 @@ PR #15 also carries one line in docs/depth_plan.md. CLAUDE.md wants referee chan
 - Default: (a) until you see it on a phone. Each biome's ambient and palette are one line in BIOMES to change.
 - Also: pearl is in GEMS.kinds at rarity 0, so it is never placed at random. Each biome's gem is config only; placing it needs a decision (one per level, or a set).
 - Update (Haiku, 2026-12-17 14:12 ET): the shots were retaken with &shot=1 (intro and help hidden) at levels 5, 15, 25, 35, 45, seed 4, saved as build/shots/depth06_{sand,jungle,ice,flooded,volcano}.png (build/ not committed). Sand and volcano show their floor, walls and colour clearly. The ice shot shows the floor and walls, but the pale floor reads cream-yellow under the warm hero torch, not clearly icy. Still option (b) or (c) above; default (a) unchanged.
+
+## 12. Discuss later: unlimited wall-jump climb (item 13 part d)
+- Wall jumps can be chained up any wall with no limit. A bot flew over a 28-unit pit at height 94 and skipped a whole hazard room. J likes it; keep it.
+- Options to discuss later: (a) keep as is, (b) add a height ceiling just above the tallest wall, (c) limit to one jump per wall face.
+- Default: (a), no code change.

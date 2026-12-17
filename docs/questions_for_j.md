@@ -73,3 +73,9 @@ PR #15 also carries one line in docs/depth_plan.md. CLAUDE.md wants referee chan
 ## Stacking: item 2 branch history (builder note, 2026-12-17)
 - Item 2 was committed on depth_03_relics by mistake and pushed. A revert commit (a143464) on depth_03_relics removes it, so PR #20 is item 3 only. The item 2 commit is now on depth_02_sets (c7da85f). An attempt to rebuild depth_02_sets on top of item 3 with a force push was denied by auto mode, so it was not run.
 - Default: leave history as it is; PR #21 is opened from depth_02_sets with a note commit on top.
+
+## 8. Cursed gem placement (depth item 4)
+- Item: 4 (cursed gems), branch depth_04_curses.
+- Blocked: nothing. The step file says the cursed gem sits in room 1 near the start, off the main line. The generator has no main-line definition, so it uses risk 1 or more (near a hazard), as the cheapest reading.
+- Options: (a) risk 1 or more in room 1 (built); (b) any standable spot in room 1; (c) a spot off the route found by routeOK.
+- Default: (a). Change CURSE_RULES.minRisk to 0 to take (b). Option (c) needs a new route notion and is not built.

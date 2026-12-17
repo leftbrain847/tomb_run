@@ -1,3 +1,5 @@
+> **Start here:** read docs/depth_steps/06_next_up.md first; it lists the current work in order.
+
 # How to work on any depth item (read this before every item)
 
 ## NEVER STOP RULES (these come first and override everything below)

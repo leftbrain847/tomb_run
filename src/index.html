@@ -3913,7 +3913,10 @@ function worldRect(R, u0, u1, v0, v1){
 // slab for a room-frame rectangle, with its height
 const rectSlab = (R, u0, u1, v0, v1, y) => ({...worldRect(R,u0,u1,v0,v1), y});
 // the jet fires along its (dx,dz) from its nozzle; its flame is len long and halfW wide
-const jetOn = (h, t) => ((t + h.phase) % h.period) < h.on;
+// a hazard's animation offset: h.phase, except on boss hazards, where h.phase is the boss phase index and the build's
+// offset is kept in h.animPhase (question 28)
+const hzPhase = h => (h.animPhase !== undefined ? h.animPhase : h.phase);
+const jetOn = (h, t) => ((t + hzPhase(h)) % h.period) < h.on;
 const jetLine = (h, x, z) => {
   const rx = x - h.x, rz = z - h.z;
   return {s: rx*h.dx + rz*h.dz, l: -rx*h.dz + rz*h.dx};
@@ -3975,7 +3978,7 @@ OBSTACLES.blades = {
     return {hazards, slabs: [], bounds: []};
   },
   hit(h, b, t){
-    const a = h.amp*Math.sin(TAU*t/h.period + h.phase);
+    const a = h.amp*Math.sin(TAU*t/h.period + hzPhase(h));
     const off = h.L*Math.sin(a), ty = h.y0 - h.L*Math.cos(a), py = b.y + (b.h ?? PHYS.BODY_H)/2;   // body centre: standing = 0.9, a slide lowers it
     if (h.swing === 'x') {
       const qx = h.x - off;
@@ -4014,7 +4017,7 @@ OBSTACLES.jets = {
     return {hazards, slabs: [], bounds: []};
   },
   active(h, t){ return jetOn(h, t); },
-  warn(h, t){ return !jetOn(h, t) && ((h.period - ((t + h.phase) % h.period)) % h.period) < FAIR.TELEGRAPH; },
+  warn(h, t){ return !jetOn(h, t) && ((h.period - ((t + hzPhase(h)) % h.period)) % h.period) < FAIR.TELEGRAPH; },
   hit(h, b, t){
     if (!jetOn(h, t)) return null;
     const {s, l} = jetLine(h, b.x, b.z);
@@ -4054,8 +4057,8 @@ OBSTACLES.spikes = {
     return {hazards:[hz], slabs: [], bounds: []};
   },
   // up (dangerous) once the cycle passes its down time
-  active(h, t){ return ((t + h.phase) % h.period) >= h.down; },
-  warn(h, t){ const m = (t + h.phase) % h.period; return m >= h.down - FAIR.TELEGRAPH && m < h.down; },
+  active(h, t){ return ((t + hzPhase(h)) % h.period) >= h.down; },
+  warn(h, t){ const m = (t + hzPhase(h)) % h.period; return m >= h.down - FAIR.TELEGRAPH && m < h.down; },
   hit(h, b, t){
     if (!OBSTACLES.spikes.active(h, t)) return null;
     const {u, v} = RLOCAL(h.frame, b.x, b.z);
@@ -4080,7 +4083,7 @@ OBSTACLES.log = {
     return {hazards:[hz], slabs: [], bounds: []};
   },
   centre(h, t){
-    const a = h.amp*Math.sin(TAU*t/h.period + h.phase);
+    const a = h.amp*Math.sin(TAU*t/h.period + hzPhase(h));
     return {u: h.pu + LOG_LEN*Math.sin(a), y: h.pivotY - LOG_LEN*Math.cos(a)};
   },
   hit(h, b, t){
@@ -4170,10 +4173,10 @@ OBSTACLES.arrows = {
     return {hazards, slabs: [], bounds: []};
   },
   // an arrow is in flight: launched at phase 0 of each period and crossing the room in w/speed
-  active(h, t){ const m = (t + h.phase) % h.period; return m < h.flight; },
-  warn(h, t){ const m = (t + h.phase) % h.period; return m >= h.period - FAIR.TELEGRAPH; },
+  active(h, t){ const m = (t + hzPhase(h)) % h.period; return m < h.flight; },
+  warn(h, t){ const m = (t + hzPhase(h)) % h.period; return m >= h.period - FAIR.TELEGRAPH; },
   hit(h, b, t){
-    const m = (t + h.phase) % h.period;
+    const m = (t + hzPhase(h)) % h.period;
     if (m >= h.flight) return null;
     const {u, v} = RLOCAL(h.frame, b.x, b.z);
     const tip = h.side*(h.w/2 - h.speed*m);      // leaves the launcher's wall and crosses the room
@@ -4198,7 +4201,7 @@ OBSTACLES.blocks = {
     return {hazards, slabs: [], bounds: []};
   },
   // cycle: up (safe), shadow 0.7 s, drop 0.2 s, down 0.8 s, rise (the rest)
-  stage(h, t){ return (t + h.phase) % h.period; },
+  stage(h, t){ return (t + hzPhase(h)) % h.period; },
   active(h, t){ const m = OBSTACLES.blocks.stage(h, t); return m >= 0.7 && m < 0.9; },
   warn(h, t){ const m = OBSTACLES.blocks.stage(h, t); return m >= 0.0 && m < 0.7; },
   blocks(h, x, z, t){
@@ -4229,7 +4232,7 @@ OBSTACLES.sliding_wall = {
     return {hazards:[hz], slabs: [], bounds: []};
   },
   centre(h, t){
-    const m = ((t + h.phase) % h.period) / h.period;      // 0..1 across a full out-and-back
+    const m = ((t + hzPhase(h)) % h.period) / h.period;      // 0..1 across a full out-and-back
     const f = m < 0.5 ? m*2 : 2 - m*2;
     return -h.span/2 + h.span*f;                           // from one end to the other
   },
@@ -4274,7 +4277,7 @@ OBSTACLES.boulder = {
   },
   // boulder centres along the hall: u = uStart - speed*(t + phase - k*period) for each whole k
   centres(h, t){
-    const x = t + h.phase, L = (h.uStart - h.uEnd)/h.speed, out = [];
+    const x = t + hzPhase(h), L = (h.uStart - h.uEnd)/h.speed, out = [];
     for (let k = Math.ceil((x - L)/h.period); k <= Math.floor(x/h.period); k++){
       out.push(h.uStart - h.speed*(x - k*h.period));
     }
@@ -5130,7 +5133,8 @@ function placeBoss(lv, N, seed){
     for (const zs of BOSS.zones){
       // slabs are not used by these kinds (their floor is the arena itself); boulder alcoves join the walkable bounds
       const out = OBSTACLES[ph.kind].build(R, zs, N, rng, () => false, {boss: true});
-      for (const h of out.hazards){ h.phase = i; bossHazards.push(h); }
+      // h.phase tags the boss phase; the build's own animation offset moves to h.animPhase first (question 28 fix)
+      for (const h of out.hazards){ h.animPhase = h.phase; h.phase = i; bossHazards.push(h); }
       if (out.bounds && out.bounds.length) lv.bounds.push(...out.bounds);
     }
   });
@@ -6374,7 +6378,7 @@ const TOMB = {GHOST_CFG, fixedSteps, packInput, unpackInput, encodeGhost, decode
   assemble, genLayout, slabIndexAt, groundAtSim, canMoveSim, RW, worldRect,
   BIOMES, biomeOf, biomeWeight, biomeDecor, DECOR, BIOME_DECOR, MOVES, unlockedMoves,
   pickPuzzleRoom, buildPuzzleRoom, puzzleInitSim, puzzleFrameSim, puzzleCell, puzzleStepSim, puzzleBlockedSim,
-  BEAM, beamReflect, beamTrace, beamMove, solveBeams, beamPath, makeBeams, pickBeamRoom, buildBeamRoom, beamInitSim, beamFrameSim, beamCellSim, beamBlockedSim, beamStepSim, resolveMode, modeCredits, dailyCredit, trialRecordAfter, creditSetFor, gemsToCredit, badgeHaves, endStarsFor, isRelicId, normalizeRelics, FINDABLE_GEM_KINDS, journalGemKinds};
+  BEAM, beamReflect, beamTrace, beamMove, solveBeams, beamPath, makeBeams, pickBeamRoom, buildBeamRoom, beamInitSim, beamFrameSim, beamCellSim, beamBlockedSim, beamStepSim, resolveMode, modeCredits, dailyCredit, trialRecordAfter, creditSetFor, gemsToCredit, badgeHaves, endStarsFor, isRelicId, normalizeRelics, FINDABLE_GEM_KINDS, journalGemKinds, hzPhase};
 
 // ==== LEVEL GEN END ====
 const QS = new URLSearchParams(location.search);
@@ -6749,7 +6753,7 @@ buildBossView();
     const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.9,0.9,0.12,24), hubMat);
     disc.rotation.z = Math.PI/2; disc.position.y = -h.L; grp.add(disc);
     scene.add(grp);
-    addView(h, grp, () => { const a = h.amp*Math.sin(TAU*SIM.ht/h.period + h.phase); grp.rotation.x = h.swing === 'x' ? 0 : a; grp.rotation.z = h.swing === 'x' ? -a : 0; });
+    addView(h, grp, () => { const a = h.amp*Math.sin(TAU*SIM.ht/h.period + hzPhase(h)); grp.rotation.x = h.swing === 'x' ? 0 : a; grp.rotation.z = h.swing === 'x' ? -a : 0; });
   } else if (h.kind === 'jets') {
     const jg = new THREE.Group(); jg.position.set(h.x, h.y+1.25, h.z); jg.rotation.y = Math.atan2(-h.dz, h.dx); scene.add(jg);
     const hole = new THREE.Mesh(new THREE.CylinderGeometry(0.35,0.35,0.08,16), toon({color:0x1a1210}));
@@ -6769,12 +6773,12 @@ buildBossView();
     }
     addView(h, jg, () => {
       const on = jetOn(h, SIM.ht);
-      const untilOn = (h.period - ((SIM.ht + h.phase) % h.period)) % h.period;
+      const untilOn = (h.period - ((SIM.ht + hzPhase(h)) % h.period)) % h.period;
       hole.material.color.setHex(!on && untilOn < FAIR.TELEGRAPH ? 0xff7a2a : 0x1a1210);
       flame.scale.x += ((on ? 1 : 0.02) - flame.scale.x) * Math.min(1, FRAME_DT*12);
-      cones.forEach((c,i) => { c.scale.y = c.scale.z = 0.8 + 0.22*Math.sin(t*(21+i*7)+h.phase*3) + 0.08*Math.sin(t*47+i); });
-      halo.material.opacity = on ? 0.5 + 0.3*Math.sin(t*25 + h.phase) : 0.04;
-      light.intensity = on ? 1.4 + 0.5*Math.sin(t*33 + h.phase) : 0;
+      cones.forEach((c,i) => { c.scale.y = c.scale.z = 0.8 + 0.22*Math.sin(t*(21+i*7)+hzPhase(h)*3) + 0.08*Math.sin(t*47+i); });
+      halo.material.opacity = on ? 0.5 + 0.3*Math.sin(t*25 + hzPhase(h)) : 0.04;
+      light.intensity = on ? 1.4 + 0.5*Math.sin(t*33 + hzPhase(h)) : 0;
       parts.forEach(q => {
         q.life += FRAME_DT*q.spd*(on ? 1 : 0.5);
         if (q.life > 1) { q.life -= 1; q.lat = (Math.random()-0.5)*0.5; q.vert = (Math.random()-0.5)*0.4; }
@@ -6810,7 +6814,7 @@ buildBossView();
     const bolt = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 0.9), bronzeMat);
     bolt.rotation.y = frameYaw(h); scene.add(bolt);
     addView(h, bolt, () => {
-      const m2 = (SIM.ht + h.phase) % h.period;
+      const m2 = (SIM.ht + hzPhase(h)) % h.period;
       const flying = m2 < h.flight;
       bolt.visible = flying;
       if (flying) { const tip = h.side*(h.w/2 - h.speed*m2), q = fw(h, h.lu, tip); bolt.position.set(q.x, h.hz, q.z); }

@@ -5804,7 +5804,7 @@ function takePhoto(){
   document.body.appendChild(a); a.click(); a.remove();
   showToast('Photo saved');
 }
-addEventListener('keydown', e => { keys[e.code]=true; if(e.code==='Space'){ input.jump=true; e.preventDefault(); } if(e.code==='ShiftLeft'){ input.slide=true; } if(e.code==='KeyE'){ input.whip=true; } });
+addEventListener('keydown', e => { keys[e.code]=true; if(e.code==='Space'){ if(!e.repeat) input.jump=true; e.preventDefault(); } if(e.code==='ShiftLeft'){ input.slide=true; } if(e.code==='KeyE'){ input.whip=true; } });
 addEventListener('keyup', e => { keys[e.code]=false; });
 
 function makeStick(el, setter){

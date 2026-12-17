@@ -22,6 +22,7 @@ body.photo > *:not(canvas):not(#photobar):not(#camstick):not(#movestick){visibil
 #movestick{right:24px}
 #jump{position:fixed;left:50px;bottom:172px;width:72px;height:72px;border-radius:50%;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.3);color:#e8d9bf;font-size:13px}
 #slide{position:fixed;left:140px;bottom:172px;width:72px;height:72px;border-radius:50%;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.3);color:#e8d9bf;font-size:13px}
+#whip{position:fixed;left:220px;bottom:172px;width:72px;height:72px;border-radius:50%;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.3);color:#e8d9bf;font-size:13px}
 #banner{position:fixed;z-index:4;top:42%;left:50%;transform:translate(-50%,-50%);background:#2a211a;color:#e8d9bf;border:3px solid #d9a441;border-radius:14px;padding:12px 20px;font-weight:700;font-size:18px;text-align:center;pointer-events:none;transition:opacity .4s;white-space:nowrap}
 #banner.hide{opacity:0}
 #help{position:fixed;z-index:6;top:14px;right:14px;width:34px;height:34px;border-radius:50%;border:1px solid rgba(217,164,65,.6);background:rgba(42,33,26,.85);color:#d9a441;font-size:18px;font-weight:700}
@@ -58,6 +59,7 @@ body.photo > *:not(canvas):not(#photobar):not(#camstick):not(#movestick){visibil
 <div id="movestick" class="stick"><div class="knob"></div></div>
 <button id="jump">Jump</button>
 <button id="slide" hidden>Slide</button>
+<button id="whip" hidden>Whip</button>
 <script>/**
  * @license
  * Copyright 2010-2021 Three.js Authors
@@ -4389,7 +4391,24 @@ function assemble(N, rng, rooms, opts = {}){
     pillars: [{x:rp.x, z:rp.z, r:0.9, base:endR.base, h:0.8}],
     ruby: {x:rp.x, z:rp.z, top: endR.base + 0.8, r:0.85}, escape: null};
   out.escape = opts.test ? null : makeEscape(out);
+  out.anchors = whipAnchors(rooms, opts.seed ?? 0);
   return out;
+}
+
+// whip anchors (depth item 13, PR c): one anchor over every pit at least MOVES.whip.minPit wide. Each anchor keeps the
+// two floor points either side of its pit (land), so a whip swing can end on the side away from the body. Own rng stream.
+function whipAnchors(rooms, seed){
+  const W = MOVES.whip, arng = makeRng((seed ^ 0x3c6ef372) >>> 0), anchors = [];
+  rooms.forEach((R, room) => {
+    for (const [a, b] of (R.pits || [])){
+      if (b - a < W.minPit) continue;
+      const uc = (a + b) / 2, v = (arng()*2 - 1) * 0.4, at = RW(R, uc, v);
+      const near = RW(R, a - 0.5, 0), far = RW(R, b + 0.5, 0);
+      anchors.push({room, zs: a - 0.5, u: uc, x: at.x, y: R.base + W.height, z: at.z,
+        land: [{x: near.x, y: R.base, z: near.z}, {x: far.x, y: R.base, z: far.z}]});
+    }
+  });
+  return anchors;
 }
 
 // gems (depth item 1): five tiers; rarer gems sit in riskier spots. The ruby stays the level goal.
@@ -4897,13 +4916,14 @@ function pullGem(q, p, R, dt){
   q.x += (p.x - q.x)*s; q.z += (p.z - q.z)*s;
 }
 // New moves (depth item 13). Each move unlocks from the save: stars total, or the cleared level.
-// Slide (PR a) and ledge grab (PR b) are wired; whip and wall jump are config for their own PRs.
+// Slide (PR a), ledge grab (PR b) and whip swing (PR c) are wired; wall jump is config for its own PR.
 // ledge: grace = jump window after leaving an edge (seconds); reach = how far off the slab edge a grab works;
 // band = how far the slab top may sit above the feet when the grab takes hold.
 const MOVES = {
   slide:    {unlock:{stars:8}, dur:0.6, height:0.9, speedMult:1.25, cooldown:0.4},
   ledge:    {unlock:{level:10}, grace:0.25, reach:0.45, band:0.6},
-  whip:     {unlock:{level:15}, range:5.5, swingT:0.9},
+  whip:     {unlock:{level:15}, range:5.5, swingT:0.9, minPit:3.5, height:3.2, arc:0.9},
+  // whip: an anchor sits over every pit at least minPit wide, height above the floor; arc is the swing's lift (units)
   walljump: {unlock:{level:25}, push:6, up:8.5}
 };
 // level unlocks follow the trial rule: reaching level N means level N-1 is cleared
@@ -4923,7 +4943,7 @@ function createSim(lv, {respawn = false, relics = [], curses = [], mode = 'norma
     mods, relics: relics.slice(), shieldsLeft: mods.shields, invulnUntil: -Infinity, jumpsLeft: 0, gemPos: {}, notes: [],
     curses: [], payout: 1, cursedGems: new Set(), curseEvents: [], permadeath: M0.permadeath,
     phase: 'run', escT: 0, front: 0, escAt: null, collapsed: lv.slabs.map(() => false),
-    moves: new Set(moves.filter(k => MOVES[k])), slideT: 0, slideCool: 0, slideReq: false, coyoteT: 0};
+    moves: new Set(moves.filter(k => MOVES[k])), slideT: 0, slideCool: 0, slideReq: false, coyoteT: 0, swing: null, whipReq: false};
   for (const id of curses) applyCurse(sim, id);
   return sim;
 }
@@ -4935,7 +4955,7 @@ function dieSim(lv, sim, reason, kind = null){
   if (!sim.respawn) { sim.dead = reason; return; }
   const cp = lv.checkpoints[sim.cp];
   Object.assign(sim.p, {x: cp.x, y: cp.y, z: cp.z, vy: 0, grounded: true});
-  sim.shieldsLeft = sim.mods.shields; sim.invulnUntil = -Infinity; sim.jumpsLeft = 0; sim.gemPos = {}; sim.slideT = 0;
+  sim.shieldsLeft = sim.mods.shields; sim.invulnUntil = -Infinity; sim.jumpsLeft = 0; sim.gemPos = {}; sim.slideT = 0; sim.swing = null;
   sim.event = reason; sim.deaths++;
   if (sim.phase === 'escape') restartEscape(lv, sim);
 }
@@ -4955,11 +4975,35 @@ function ledgeGrabSim(lv, sim, p, y0){
   }
   return false;
 }
+// whip swing (depth item 13, PR c): a press with an anchor within range and above the body starts a swing to the
+// floor on the far side of the anchor's pit (the side away from the body). The nearest anchor wins; when two are
+// about as near (a one-unit island between pits), an anchor the move input points away from loses by range.
+// Returns true when a swing starts.
+function startSwingSim(lv, sim, mx, mz){
+  const W = MOVES.whip, p = sim.p, aim = Math.hypot(mx, mz) || 1;
+  let best = null, bk = Infinity;
+  for (const a of (lv.anchors || [])){
+    const d = Math.hypot(a.x - p.x, a.z - p.z);
+    if (d > W.range || a.y <= p.y + 0.5 || d < 1e-9) continue;
+    const facing = (mx*(a.x - p.x) + mz*(a.z - p.z)) / (aim*d);
+    const key = d + (facing < -0.01 && (mx || mz) ? W.range : 0);
+    if (key < bk) { best = a; bk = key; }
+  }
+  if (!best) return false;
+  const [n, f] = best.land, dn = Math.hypot(n.x - p.x, n.z - p.z), df = Math.hypot(f.x - p.x, f.z - p.z);
+  const to = dn < df ? f : n;
+  sim.swing = {anchor: best, t0: sim.t, dur: W.swingT, from: {x: p.x, y: p.y, z: p.z}, to};
+  return true;
+}
 // one step (dt at most 0.05): (mx, mz) is a world direction of length at most 1; jump asks for a jump now
 function simStep(lv, sim, input, dt){
   if (sim.dead || sim.won) return;
   dt = Math.min(dt, 0.05);
   const p = sim.p, M = sim.mods, y0 = p.y;
+  // whip (depth item 13, PR c): a press starts a swing; a swinging body ignores move and jump input
+  if ((input.whip || sim.whipReq) && !sim.swing && sim.moves.has('whip')) startSwingSim(lv, sim, input.mx || 0, input.mz || 0);
+  sim.whipReq = false;
+  if (sim.swing) input = {mx: 0, mz: 0, jump: false, slide: false};
   // slide (depth item 13, PR a): a press on the ground starts MOVES.slide.dur of low, fast movement
   sim.slideCool = Math.max(0, sim.slideCool - dt);
   if (sim.slideT > 0){   // the cooldown starts when the slide ends
@@ -4989,7 +5033,13 @@ function simStep(lv, sim, input, dt){
   else if (input.jump && sim.jumpsLeft > 0) { p.vy = PHYS.JUMP; sim.jumpsLeft--; }
   p.vy -= PHYS.G*M.gravityMult*dt; p.y += p.vy*dt;
   if (p.vy <= 0 && p.y <= gy + 0.6) { p.y = gy; p.vy = 0; p.grounded = true; } else p.grounded = false;
-  if (!p.grounded && sim.moves.has('ledge')) ledgeGrabSim(lv, sim, p, y0);
+  if (sim.swing){   // the swing sets the body's place: a smooth slide from the start to the far floor, with a lift
+    const S = sim.swing, k = Math.min(1, (sim.t - S.t0) / S.dur), e = k*k*(3 - 2*k);
+    p.x = S.from.x + (S.to.x - S.from.x)*e; p.z = S.from.z + (S.to.z - S.from.z)*e;
+    p.y = S.from.y + (S.to.y - S.from.y)*e + MOVES.whip.arc*Math.sin(Math.PI*k); p.vy = 0; p.grounded = false;
+    if (k >= 1){ sim.swing = null; p.x = S.to.x; p.z = S.to.z; p.y = S.to.y; p.grounded = true; }
+  }
+  if (!p.grounded && !sim.swing && sim.moves.has('ledge')) ledgeGrabSim(lv, sim, p, y0);
   if ((slabIndexAt(lv, sim, p.x, p.z) < 0 && p.y < -0.5) || p.y < -12) { dieSim(lv, sim, 'fell', 'fell'); if (sim.dead) return; }
   // crumbling slabs: touched for delay seconds, then gone for back seconds
   for (let i=0; i<lv.slabs.length; i++){
@@ -5708,7 +5758,7 @@ function updateHero(m, dt){
   }, undefined, e => console.warn('walter', e));
 })();
 
-const input = {cx:0, cy:0, mx:0, my:0, jump:false, slide:false};
+const input = {cx:0, cy:0, mx:0, my:0, jump:false, slide:false, whip:false};
 const keys = {};
 // ---- photo mode (depth item 28): freezes the world, the camera orbits and zooms, the shutter saves a PNG
 const PHOTO_CFG = {minDist: 3, maxDist: 18, gameDist: 10.5, zoomRate: 8, fileName: 'tomb_run'};
@@ -5732,7 +5782,7 @@ function takePhoto(){
   document.body.appendChild(a); a.click(); a.remove();
   showToast('Photo saved');
 }
-addEventListener('keydown', e => { keys[e.code]=true; if(e.code==='Space'){ input.jump=true; e.preventDefault(); } if(e.code==='ShiftLeft'){ input.slide=true; } });
+addEventListener('keydown', e => { keys[e.code]=true; if(e.code==='Space'){ input.jump=true; e.preventDefault(); } if(e.code==='ShiftLeft'){ input.slide=true; } if(e.code==='KeyE'){ input.whip=true; } });
 addEventListener('keyup', e => { keys[e.code]=false; });
 
 function makeStick(el, setter){
@@ -5755,6 +5805,8 @@ const jumpBtn = document.getElementById('jump');
 jumpBtn.addEventListener('pointerdown', e => { input.jump = true; e.preventDefault(); });
 // slide (depth item 13): shown only once the save unlocks it (see startMoves)
 document.getElementById('slide').addEventListener('pointerdown', e => { input.slide = true; e.preventDefault(); });
+// whip (depth item 13): E on the keyboard; shown only once the save unlocks it
+document.getElementById('whip').addEventListener('pointerdown', e => { input.whip = true; e.preventDefault(); });
 
 // ground and bounds for the render side; the sim owns the player's physics
 const groundAt = (x,z) => groundAtSim(level, SIM, x, z);
@@ -5782,6 +5834,24 @@ function startRelics(){ try { const s = loadSave(); return equippedRelics(s, sta
 let SIM = createSim(level, {respawn: true, relics: startRelics(), mode: RUN_MODE}), p = SIM.p;
 SIM.moves = new Set(startMoves());   // unlocked moves (depth item 13); the createSim line stays as it was
 document.getElementById('slide').hidden = !SIM.moves.has('slide');
+document.getElementById('whip').hidden = !SIM.moves.has('whip');
+// whip anchors (depth item 13): a gold ball over each pit once the whip is unlocked, and a line from the hand to the
+// anchor while swinging. Both are drawn from the sim, so the page only shows what the sim does.
+const anchorMeshes = (level.anchors || []).map(a => {
+  const m = new THREE.Mesh(new THREE.SphereGeometry(0.14, 10, 8), new THREE.MeshBasicMaterial({color: 0xf0d080}));
+  m.position.set(a.x, a.y, a.z); scene.add(m); return m;
+});
+const whipLine = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]),
+  new THREE.LineBasicMaterial({color: 0xf0d080}));
+whipLine.frustumCulled = false; whipLine.visible = false; scene.add(whipLine);
+function updateWhip(){
+  const on = SIM.moves.has('whip');
+  anchorMeshes.forEach(m => { m.visible = on; });
+  whipLine.visible = !!SIM.swing;
+  if (!SIM.swing) return;
+  const a = SIM.swing.anchor, pos = whipLine.geometry.attributes.position;
+  pos.setXYZ(0, SIM.p.x, SIM.p.y + 1.5, SIM.p.z); pos.setXYZ(1, a.x, a.y, a.z); pos.needsUpdate = true;
+}
 let won = false, theta = 0, pitch = 0.95, t = 0, last = performance.now();
 let FRAME_DT = 0.016;
 let boom = null, note = "", noteT = 0, shownLabel = "", FRAMES = 0;
@@ -6433,7 +6503,10 @@ function frame(now){
   const jump = input.jump; input.jump = false;
   const slide = input.slide; input.slide = false;
   if (slide && !photo.on) SIM.slideReq = true;   // a slide press; simStep consumes it
+  const whip = input.whip; input.whip = false;
+  if (whip && !photo.on) SIM.whipReq = true;     // a whip press; simStep consumes it
   if (!photo.on) simStep(level, SIM, {mx: wx, mz: wz, jump}, dt);
+  updateWhip();
   if (m>0.1) hero.rotation.y = Math.atan2(wx,wz);
   updateHero(m, dt);
   updateTrail(dt, m > 0.1);

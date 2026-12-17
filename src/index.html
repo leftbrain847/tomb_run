@@ -5165,6 +5165,29 @@ function inBoundsSim(lv, x, z){
 function pillarHitSim(lv, x, z, pad){
   return lv.pillars.some(c => Math.hypot(x-c.x, z-c.z) < c.r + pad);
 }
+// the end-plaza attacker (depth item 19, PR a): its chase and patrol run in the sim, so they follow sim time and inputs.
+// The render side only copies the position. ATTACKER_CFG holds the pillar clearance and the patrol rate (the render
+// clock used to set the patrol phase; sim time now does).
+const ATTACKER_CFG = {pillarPad: 0.4, patrolRate: 1.6, patrolPeriod: 4};
+function attackerInitSim(lv){
+  return lv.attacker ? {x: lv.attacker.x, z: lv.attacker.z, aggro: false, alive: true} : null;
+}
+function attackerStepSim(lv, sim, dt){
+  const a = sim.attacker, A = lv.attacker, p = sim.p;
+  if (!a || !a.alive || !A) return;
+  const T = A.trig;
+  if (p.x > T.x0 && p.x < T.x1 && p.z > T.z0 && p.z < T.z1) a.aggro = true;
+  if (a.aggro){
+    const dx = p.x - a.x, dz = p.z - a.z, d = Math.hypot(dx, dz) || 1;
+    const stepLen = A.speed*sim.mods.attackerSpeedMult*dt, nx = a.x + dx/d*stepLen, nz = a.z + dz/d*stepLen;
+    const ok = (x, z) => inBoundsSim(lv, x, z) && !pillarHitSim(lv, x, z, ATTACKER_CFG.pillarPad);
+    if (ok(nx, a.z)) a.x = nx;
+    if (ok(a.x, nz)) a.z = nz;
+  } else {
+    const ph = (sim.t*ATTACKER_CFG.patrolRate/ATTACKER_CFG.patrolPeriod) % 2, P = A.patrol, f = ph < 1 ? ph : 2 - ph;
+    a.x = P.ax + (P.bx - P.ax)*f; a.z = P.az + (P.bz - P.az)*f;
+  }
+}
 function blockedSim(lv, sim, x, z){
   // a cracked wall (depth item 15) blocks until it opens
   if ((lv.secrets || []).some(s => !(sim.opened && sim.opened.has(s.id)) && segDist(x, z, s.a, s.b) < SECRETS.contact)) return true;
@@ -5264,7 +5287,7 @@ function createSim(lv, {respawn = false, relics = [], curses = [], mode = 'norma
   const sim = {t: 0, ht: 0, p: {x: cp.x, y: cp.y, z: cp.z, vy: 0, grounded: true}, cp: 0, dead: null, event: null,
     won: false, respawn, deaths: 0, gone: lv.slabs.map(() => false), touch: lv.slabs.map(() => null),
     goneT: lv.slabs.map(() => null), got: new Set(), bank: new Set(), gemEvents: [], touchedPlank: false,
-    mods, relics: relics.slice(), shieldsLeft: mods.shields, invulnUntil: -Infinity, jumpsLeft: 0, gemPos: {}, notes: [],
+    mods, relics: relics.slice(), shieldsLeft: mods.shields, invulnUntil: -Infinity, jumpsLeft: 0, gemPos: {}, notes: [], attacker: attackerInitSim(lv),
     curses: [], payout: 1, cursedGems: new Set(), curseEvents: [], permadeath: M0.permadeath,
     phase: 'run', escT: 0, front: 0, escAt: null, collapsed: lv.slabs.map(() => false),
     moves: new Set(moves.filter(k => MOVES[k])), slideT: 0, slideCool: 0, carry: 0, slideReq: false, coyoteT: 0, swing: null, whipReq: false, kick: null};
@@ -5282,6 +5305,7 @@ function dieSim(lv, sim, reason, kind = null){
   const cp = lv.checkpoints[sim.cp];
   Object.assign(sim.p, {x: cp.x, y: cp.y, z: cp.z, vy: 0, grounded: true});
   sim.shieldsLeft = sim.mods.shields; sim.invulnUntil = -Infinity; sim.jumpsLeft = 0; sim.gemPos = {}; sim.slideT = 0; sim.carry = 0; sim.swing = null; sim.kick = null;
+  if (sim.attacker){ sim.attacker.aggro = false; sim.attacker.x = lv.attacker.x; sim.attacker.z = lv.attacker.z; }   // the attacker starts over (depth item 19)
   sim.event = reason; sim.deaths++;
   if (sim.phase === 'escape') restartEscape(lv, sim);
 }
@@ -5396,6 +5420,7 @@ function simStep(lv, sim, input, dt){
     if (K.t <= 0) sim.kick = null;
   }
   sim.t += dt; sim.ht = sim.t*M.hazardTimeMult;
+  attackerStepSim(lv, sim, dt);
   const g = groundAtSim(lv, sim, p.x, p.z), gy = g === null ? -1e9 : g;
   // the first jump needs ground, as before; extra jumps (spring boots) come back on landing and are spent in the air
   if (p.grounded) sim.jumpsLeft = M.jumpCount - 1;
@@ -5684,7 +5709,7 @@ function challengeResult(mine, theirs, name){
   return 'Dead heat with ' + name;
 }
 
-const TOMB = {GHOST_CFG, fixedSteps, packInput, unpackInput, encodeGhost, decodeGhost, ghostFromSave, ghostIsBetter, ghostTrim, CHALLENGE_CFG, challengeName, challengeQuery, challengeParse, challengeLink, challengeResult, MOMENTUM, COSMETICS, COSMETIC_DEFAULTS, cosmeticOwned, wornCosmetic, buyCosmetic, wearCosmetic, MODES, nextMode, TRIAL_CFG, TRIALS, trialLevel, trialAfter, trialUnlocked, ESCAPE, makeEscape, escapeArc, escapeStep, GEMS, placeGems, CURSES, CURSE_RULES, placeCurses, applyCurse, bankGems, SETS, SET_CFG, creditSet, setDots, STARS, starsFor, BADGES, BADGE_CFG, runStats, newBadges,
+const TOMB = {GHOST_CFG, fixedSteps, packInput, unpackInput, encodeGhost, decodeGhost, ghostFromSave, ghostIsBetter, ghostTrim, CHALLENGE_CFG, challengeName, challengeQuery, challengeParse, challengeLink, challengeResult, MOMENTUM, ATTACKER_CFG, attackerInitSim, attackerStepSim, COSMETICS, COSMETIC_DEFAULTS, cosmeticOwned, wornCosmetic, buyCosmetic, wearCosmetic, MODES, nextMode, TRIAL_CFG, TRIALS, trialLevel, trialAfter, trialUnlocked, ESCAPE, makeEscape, escapeArc, escapeStep, GEMS, placeGems, CURSES, CURSE_RULES, placeCurses, applyCurse, bankGems, SETS, SET_CFG, creditSet, setDots, STARS, starsFor, BADGES, BADGE_CFG, runStats, newBadges,
   RELICS, SLOTS, RELIC_UNLOCK, RELIC_CFG, RELIC_DEFAULTS, relicMods, slotCount, unlockedRelics, equippedRelics, gemWorth,
   SECRETS, placeSecrets, secretStepSim, segDist, KEYS, placeDoors, routeOKKeys, keyStepSim,
   LORE, LORE_CFG, loreSlot, loreComplete, placeTablet, tabletStepSim, SAVE_KEY_V1,
@@ -6612,18 +6637,8 @@ function respawn(reason){
 
 function updateAttacker(dt){
   if (!attacker.alive) return;
-  { const T = level.attacker.trig; if (p.x>T.x0 && p.x<T.x1 && p.z>T.z0 && p.z<T.z1) attacker.aggro = true; }
-  if (attacker.aggro) {
-    const dx = p.x-attacker.x, dz = p.z-attacker.z, d = Math.hypot(dx,dz) || 1;
-    const stepLen = level.attacker.speed*SIM.mods.attackerSpeedMult*dt, nx = attacker.x + dx/d*stepLen, nz = attacker.z + dz/d*stepLen;
-    const ok = (x,z) => inBounds(x,z) && !pillarHit(x,z,0.4);
-    if (ok(nx, attacker.z)) attacker.x = nx;
-    if (ok(attacker.x, nz)) attacker.z = nz;
-  } else {
-    const ph = (t*1.6/4) % 2;
-    const P = level.attacker.patrol, f = ph < 1 ? ph : 2 - ph;
-    attacker.x = P.ax + (P.bx-P.ax)*f; attacker.z = P.az + (P.bz-P.az)*f;
-  }
+  // the chase and patrol are stepped in the sim (depth item 19, PR a); the render only copies them
+  attacker.x = SIM.attacker.x; attacker.z = SIM.attacker.z; attacker.aggro = SIM.attacker.aggro;
   attacker.grp.position.set(attacker.x, groundAt(attacker.x, attacker.z) ?? -4, attacker.z);
   attacker.grp.rotation.y = Math.atan2(p.x-attacker.x, p.z-attacker.z);
   if (atkMixer) { atkMixer.update(dt); playAtk(attacker.aggro ? 'run' : 'walk'); }
@@ -6651,7 +6666,7 @@ function updateBoomerang(dt){
     if (!inBounds(nx,nz) || pillarHit(nx,nz,0)) boom.state = 'back';
     else { boom.x = nx; boom.z = nz; }
     if (attacker.alive && Math.hypot(boom.x-attacker.x, boom.z-attacker.z) < 1.0) {
-      attacker.alive = false; attacker.grp.visible = false; boom.state = 'back';
+      attacker.alive = false; SIM.attacker.alive = false; attacker.grp.visible = false; boom.state = 'back';
     }
   }
   if (boom.state === 'back') {

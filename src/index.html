@@ -5883,6 +5883,26 @@ function swingPathOK(lv, x0, z0, x1, z1){
   }
   return true;
 }
+// bounds along a whole segment (whip fix): the swing's floor path is straight, so its every point must be in lv.bounds.
+// Bounds are rectangles, so the segment's in/out status can change only where it crosses a rectangle edge. Test the
+// crossing points and the midpoint of each piece between them: exact, not sampled.
+function segInBoundsSim(lv, x0, z0, x1, z1){
+  const dx = x1 - x0, dz = z1 - z0, ts = [0, 1];
+  for (const b of lv.bounds){
+    for (const x of [b.x0, b.x1]) if (dx) { const t = (x - x0)/dx; if (t > 0 && t < 1) ts.push(t); }
+    for (const z of [b.z0, b.z1]) if (dz) { const t = (z - z0)/dz; if (t > 0 && t < 1) ts.push(t); }
+  }
+  ts.sort((a, b) => a - b);
+  for (let i = 0; i < ts.length; i++){
+    const t = ts[i];
+    if (!inBoundsSim(lv, x0 + dx*t, z0 + dz*t)) return false;
+    if (i + 1 < ts.length){
+      const m = (t + ts[i+1]) / 2;
+      if (!inBoundsSim(lv, x0 + dx*m, z0 + dz*m)) return false;
+    }
+  }
+  return true;
+}
 function startSwingSim(lv, sim, mx, mz){
   const W = MOVES.whip, p = sim.p, aim = Math.hypot(mx, mz) || 1;
   let best = null, bk = Infinity, bestTo = null;
@@ -5894,7 +5914,10 @@ function startSwingSim(lv, sim, mx, mz){
     if (key >= bk) continue;
     const [n, f] = a.land, dn = Math.hypot(n.x - p.x, n.z - p.z), df = Math.hypot(f.x - p.x, f.z - p.z);
     const to = dn < df ? f : n;
-    if (wallCrossSim(lv, p.x, p.z, a.x, a.z) || wallCrossSim(lv, a.x, a.z, to.x, to.z)) continue;   // no line of sight
+    // no line of sight: the swing travels the straight body->landing path, so that path must be clear too (corner nit)
+    if (wallCrossSim(lv, p.x, p.z, a.x, a.z) || wallCrossSim(lv, a.x, a.z, to.x, to.z) || wallCrossSim(lv, p.x, p.z, to.x, to.z)) continue;
+    // bounds (whip fix): the straight body->landing path must stay inside lv.bounds, or the swing stops mid-air
+    if (!segInBoundsSim(lv, p.x, p.z, to.x, to.z)) continue;
     best = a; bk = key; bestTo = to;
   }
   if (!best) return false;

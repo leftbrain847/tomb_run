@@ -37,6 +37,7 @@ body.photo > *:not(canvas):not(#photobar):not(#camstick):not(#movestick){visibil
 <div id="room">room_1</div>
 <div id="gems">💎 0</div>
 <div id="keys" hidden>🗝 key</div>
+<div id="endless" hidden style="position:fixed;top:44px;left:12px;z-index:3;font-size:14px;color:#ffd98a;font-family:system-ui,-apple-system,sans-serif"></div>
 <button id="campbtn" type="button" hidden style="position:fixed;left:50%;bottom:150px;transform:translateX(-50%);z-index:8;padding:10px 16px;border-radius:14px;border:1px solid rgba(255,255,255,.4);background:rgba(18,14,11,.9);color:#ffd98a;font-size:15px"></button>
 <div id="lore" hidden style="position:fixed;left:12px;right:12px;bottom:70px;z-index:9;padding:12px 14px;border-radius:14px;background:rgba(18,14,11,.92);color:#f1e3c6;font-family:system-ui,-apple-system,sans-serif;font-size:15px;line-height:1.4"></div>
 <button id="mute" type="button" aria-label="sound on or off">🔊</button>
@@ -58,7 +59,7 @@ body.photo > *:not(canvas):not(#photobar):not(#camstick):not(#movestick){visibil
 </div></div>
 
 <div id="levels" style="position:fixed;inset:0;background:#120e0b;color:#e8d9bf;z-index:10;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;font-family:system-ui,sans-serif;text-align:center"><div style="font-size:24px">Next level</div><div id="lvlinfo" style="font-size:14px;opacity:.85;max-width:320px;min-height:60px"></div><button id="lvlplay" type="button" class="lvlbtn">Play</button><button id="lvlreplay" type="button" class="lvlbtn" style="display:none">Replay</button><button id="lvldaily" type="button" class="lvlbtn">Daily tomb</button><button id="lvlrelics" type="button" class="lvlbtn">Relics</button>
-<button id="lvlwardrobe" type="button" class="lvlbtn">Wardrobe</button><button id="lvlcamp" type="button" class="lvlbtn">Camp</button><button id="lvlmap" type="button" class="lvlbtn">World map</button><button id="lvlmode" type="button" class="lvlbtn">Mode</button><button id="lvltrials" type="button" class="lvlbtn">Trials</button><div id="trialbox" style="display:none;flex-direction:column;gap:6px;max-height:50vh;overflow:auto;width:min(92vw,360px)"></div><button id="lvljournal" type="button" class="lvlbtn">Journal</button></div>
+<button id="lvlwardrobe" type="button" class="lvlbtn">Wardrobe</button><button id="lvlcamp" type="button" class="lvlbtn">Camp</button><button id="lvlmap" type="button" class="lvlbtn">World map</button><button id="lvlendless" type="button" class="lvlbtn">Endless</button><button id="lvlmode" type="button" class="lvlbtn">Mode</button><button id="lvltrials" type="button" class="lvlbtn">Trials</button><div id="trialbox" style="display:none;flex-direction:column;gap:6px;max-height:50vh;overflow:auto;width:min(92vw,360px)"></div><button id="lvljournal" type="button" class="lvlbtn">Journal</button></div>
 <div id="over" style="display:none;position:fixed;inset:0;background:rgba(18,14,11,.85);color:#e8d9bf;flex-direction:column;align-items:center;justify-content:center;gap:16px;z-index:5"><div style="font-size:24px">Game over</div><div style="font-size:14px;opacity:.7">You reached the ruby</div><button id="restart" style="padding:12px 28px;border-radius:24px;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.12);color:#e8d9bf;font-size:16px">Restart</button><div id="lvlbtns" style="display:none;gap:10px;flex-wrap:wrap;justify-content:center"><button id="nextlvl" type="button" class="lvlbtn">Next level</button><button id="replay" type="button" class="lvlbtn">Replay</button><button id="levelsback" type="button" class="lvlbtn">Level select</button></div></div><style>.lvlbtn{padding:10px 18px;border-radius:24px;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.12);color:#e8d9bf;font-size:15px}</style>
 <div id="camstick" class="stick"><div class="knob"></div></div>
 <div id="movestick" class="stick"><div class="knob"></div></div>
@@ -3847,6 +3848,12 @@ function mapState(clearedN, stars, map = MAP){
   return {cleared, unlocked};
 }
 
+// endless descent (depth item 11): a run that chains levels from one seed. Lives start at livesStart and gain one
+// every lifeEvery levels; they carry from level to level. The next seed is drawn from the current seed's stream.
+const ENDLESS = {startN: 2, livesStart: 3, lifeEvery: 5};
+function endlessLivesAt(depth){ return ENDLESS.livesStart + Math.floor(Math.max(0, depth - ENDLESS.startN) / ENDLESS.lifeEvery); }
+function endlessNext(N, seed){ return {N: N + 1, seed: (makeRng(seed)() * 4294967296) >>> 0}; }
+
 // lighting bands by level (depth item 26): deeper tombs are darker, with a shorter hero torch
 const LIGHTING = {
   bands: [
@@ -5521,7 +5528,7 @@ const TOMB = {COSMETICS, COSMETIC_DEFAULTS, cosmeticOwned, wornCosmetic, buyCosm
   RELICS, SLOTS, RELIC_UNLOCK, RELIC_CFG, RELIC_DEFAULTS, relicMods, slotCount, unlockedRelics, equippedRelics, gemWorth,
   SECRETS, placeSecrets, secretStepSim, segDist, KEYS, placeDoors, routeOKKeys, keyStepSim,
   LORE, LORE_CFG, loreSlot, loreComplete, placeTablet, tabletStepSim, SAVE_KEY_V1,
-  CAMP, CAMP_CFG, MAP, mapState,
+  CAMP, CAMP_CFG, MAP, mapState, ENDLESS, endlessLivesAt, endlessNext,
   DAILY, LEADERBOARD, dailySpec, dailyUpdate, dailyShare, prevDay, localYmd, dayOfYear, fmtClock, LIGHTING, PHYS, FAIR, RULES, OBSTACLES, HANDMADE, makeRng, generateLevel, buildTestLevel, routeOK, createSim, simStep, dieSim,
   assemble, genLayout, slabIndexAt, groundAtSim, canMoveSim, RW, worldRect,
   BIOMES, biomeOf, biomeWeight, biomeDecor, DECOR, BIOME_DECOR, MOVES, unlockedMoves};
@@ -6162,6 +6169,7 @@ function openWorldMap(){
   box.style.display = 'block';
 }
 document.getElementById('lvlmap').addEventListener('click', e => { e.stopPropagation(); openWorldMap(); });
+document.getElementById('lvlendless').addEventListener('click', e => { e.stopPropagation(); location.search = '?level=' + ENDLESS.startN + '&seed=' + (Math.floor(Math.random() * 2147483647) >>> 0) + '&endless=1'; });
 heroRig.head.add(hatGroup); hatGroup.position.set(0, 0.25, 0);
 
 
@@ -6300,9 +6308,38 @@ if (TEST_LV) {
   theta = Math.atan2(-R.dir.x, -R.dir.z);
 }
 // the visible part of a death: the sim has already moved the player back to the checkpoint
+// ---- endless descent (depth item 11): ?endless=1 chains levels; lives carry in the URL and count down on each death
+const ENDLESS_MODE = QS.get('endless') === '1';
+let endlessLives = ENDLESS_MODE ? (parseInt(QS.get('lives'), 10) || endlessLivesAt(LEVEL_NO)) : 0;
+const endlessHud = document.getElementById('endless');
+function updateEndlessHud(){
+  if (!ENDLESS_MODE || !endlessHud) return;
+  endlessHud.hidden = false; endlessHud.textContent = 'Depth ' + LEVEL_NO + '  lives ' + endlessLives;
+}
+updateEndlessHud();
+// a death in endless: one life less; with none left the run ends and the best depth is kept
+function endlessDeath(){
+  if (!ENDLESS_MODE) return false;
+  endlessLives -= 1; updateEndlessHud();
+  if (endlessLives > 0) return false;
+  note = 'Endless run over at depth ' + LEVEL_NO; noteT = 2.5;
+  setTimeout(() => { location.search = ''; }, 2500);
+  return true;
+}
+// the next depth of an endless run: its seed comes from this seed's stream; lives carry, plus any new life this depth earns
+function endlessAdvance(){
+  const nx = endlessNext(LEVEL_NO, SEED);
+  const lives = endlessLives + (endlessLivesAt(nx.N) - endlessLivesAt(LEVEL_NO));
+  try {
+    const sv = loadSave(), best = sv.endless && sv.endless.best;
+    if (!best || LEVEL_NO > best.depth){ sv.endless = {...(sv.endless || {}), best: {depth: LEVEL_NO, seed: SEED}}; writeSave(sv); }
+  } catch (e) {}
+  return {nx, lives};
+}
 function respawn(reason){
   playDeath(reason);
   if (SIM.permadeath) { runOver(); return; }   // hardcore: no respawn
+  if (endlessDeath()) return;   // endless: out of lives
   const cp = level.checkpoints[SIM.cp];
   attacker.aggro = false; attacker.x = level.attacker.x; attacker.z = level.attacker.z;
   if (boom) { scene.remove(boom.mesh); boom = null; }
@@ -6603,6 +6640,13 @@ function onWin(){
   saveWinGems();
   renderStars();
   checkBadges();
+  if (ENDLESS_MODE){   // endless: straight on to the next depth (depth item 11)
+    const adv = endlessAdvance();
+    overlay.children[0].textContent = 'Depth ' + LEVEL_NO + ' cleared';
+    overlay.children[1].textContent = 'Going down to depth ' + adv.nx.N + '...';
+    setTimeout(() => { location.search = '?level=' + adv.nx.N + '&seed=' + adv.nx.seed + '&endless=1&lives=' + adv.lives; }, 1200);
+    return;
+  }
   if (!DAILY_RUN) { try { localStorage.setItem(PROGRESS_KEY, String(Math.max(clearedLevel(), LEVEL_NO))); } catch (e) {} }
   overlay.children[0].textContent = TRIAL_KIND ? 'Trial: ' + OBSTACLES[TRIAL_KIND].name : 'Level ' + LEVEL_NO + ' cleared';
   overlay.children[1].textContent = TRIAL_KIND ? trialText() : 'Next is level ' + (LEVEL_NO+1) + '. Replay rolls a new layout.';

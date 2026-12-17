@@ -224,3 +224,8 @@ PR #15 also carries one line in docs/depth_plan.md. CLAUDE.md wants referee chan
 ## 14b. Item 13 (wall jump) with spring boots
 With spring boots, the first press in the air beside a wall is now spent as the double jump, not as a wall kick. Climbing without spring boots is unchanged. Options: (a) keep, (b) make the wall kick win for the first press only when the input pushes into the wall. Default: (a).
 - Reviewer note (PR #23): a cursed gem is collected just by walking into it, so in a narrow first room a player may pick up a curse (e.g. Exile) without choosing it. Options: (a) keep, (b) require a deliberate action such as a jump or a pause on the gem, (c) keep cursed gems out of the main crossing line. Default: (a) until J decides.
+## 12. Jungle biome weights the log at 1.5 (PR #29 review)
+- Item: 6, branch depth_06_biomes. BIOMES.jungle sets log to 1.5, so the swinging log, one of the two known-failing zone obstacles (question 6), appears more often in levels 11-20. Log hazards there go from 392 to 452 over 25 seeds (all jungle weights at 1 against as configured).
+- Also from the reviewer, unverified: decor may float over pits or sink into stairs. Not checked yet.
+- Options: (a) keep 1.5; (b) set the jungle log weight to 1 until the log rule is fixed.
+- Default: keep 1.5 for now. Option (b) only if J agrees.

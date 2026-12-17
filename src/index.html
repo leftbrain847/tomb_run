@@ -5120,6 +5120,77 @@ function placeBoss(lv, N, seed){
   return {name: cfg.name, box, phases, hazards: bossHazards};
 }
 
+// ---- block-pushing puzzle (depth item 17, PR b). A 4 x 4 grid: blocks are pushed one cell per push (sokoban), and the
+// gate on the east wall (row 1) opens when every plate has a block or the hero on it. Made by reverse search: start from
+// the solved state (blocks on the plates, hero at the gate's approach) and undo random moves, so the puzzle is solvable by
+// construction. This is the pure part (generator and solver); the level does not use it yet (question 26).
+const PUZZLE = {size: 4, plates: 2, dirs: [[1,0],[-1,0],[0,1],[0,-1]], salt: 0x2f6e2b1, depth: N => 8 + Math.floor(N/2), tries: 20};
+function puzzleOpen(P, st){ return P.plates.every(q => st.p[0] === q[0] && st.p[1] === q[1] || st.b.some(b => b[0] === q[0] && b[1] === q[1])); }
+// one forward move: {st, goal} or null. The gate is cell (size, 1); it is entered only when open, and that is the goal.
+function puzzleMove(P, st, d){
+  const S = P.size, nx = st.p[0] + d[0], ny = st.p[1] + d[1];
+  if (nx === S && ny === 1) return puzzleOpen(P, st) ? {st, goal: true} : null;
+  if (nx < 0 || ny < 0 || nx >= S || ny >= S) return null;
+  const bi = st.b.findIndex(b => b[0] === nx && b[1] === ny);
+  if (bi < 0) return {st: {p: [nx, ny], b: st.b}, goal: false};
+  const tx = nx + d[0], ty = ny + d[1];
+  if (tx < 0 || ty < 0 || tx >= S || ty >= S || st.b.some(b => b[0] === tx && b[1] === ty)) return null;
+  return {st: {p: [nx, ny], b: st.b.map((b, i) => i === bi ? [tx, ty] : b)}, goal: false};
+}
+function puzzleKey(st){ return st.p[0] + ',' + st.p[1] + '|' + st.b.map(b => b[0] + '.' + b[1]).sort().join(';'); }
+// the shortest solution (a list of directions) within limit moves, or null
+function solvePuzzle(P, start, limit){
+  const seen = new Map([[puzzleKey(start), {from: null, d: null, n: 0}]]), queue = [start];
+  for (let qi = 0; qi < queue.length; qi++){
+    const st = queue[qi], n = seen.get(puzzleKey(st)).n;
+    if (n >= limit) continue;
+    for (const d of PUZZLE.dirs){
+      const r = puzzleMove(P, st, d);
+      if (!r) continue;
+      if (r.goal){
+        const path = [d];
+        let k = puzzleKey(st);
+        while (seen.get(k).from !== null){ const e = seen.get(k); path.unshift(e.d); k = e.from; }
+        return path;
+      }
+      const k = puzzleKey(r.st);
+      if (!seen.has(k)){ seen.set(k, {from: puzzleKey(st), d, n: n + 1}); queue.push(r.st); }
+    }
+  }
+  return null;
+}
+// the puzzle for depth N and seed: {size, plates, start, depth}, or null if no attempt ends unsolved
+function makePuzzle(N, seed){
+  const S = PUZZLE.size, rng = makeRng((seed ^ PUZZLE.salt) >>> 0), depth = PUZZLE.depth(N);
+  const pool = [];
+  for (let x = 0; x < S; x++) for (let y = 0; y < S; y++) if (!(x === S - 1 && y === 1)) pool.push([x, y]);
+  for (let attempt = 0; attempt < PUZZLE.tries; attempt++){
+    const cells = pool.slice(), plates = [];
+    for (let i = 0; i < PUZZLE.plates; i++) plates.push(cells.splice(Math.floor(rng() * cells.length), 1)[0]);
+    const P = {size: S, plates, depth, gate: [S, 1]};
+    let st = {p: [S - 1, 1], b: plates.map(q => [q[0], q[1]])};
+    for (let k = 0; k < depth; k++){
+      // reverse moves: step back to a free interior cell, or pull a block that is one cell behind the hero
+      const opts = [];
+      for (const d of PUZZLE.dirs){
+        const tx = st.p[0] + d[0], ty = st.p[1] + d[1];
+        if (tx >= 0 && ty >= 0 && tx < S && ty < S && !st.b.some(b => b[0] === tx && b[1] === ty)) opts.push({kind: 'step', d});
+        const bx = st.p[0] + d[0], by = st.p[1] + d[1], hx = st.p[0] - d[0], hy = st.p[1] - d[1];
+        if (st.b.some(b => b[0] === bx && b[1] === by) && hx >= 0 && hy >= 0 && hx < S && hy < S && !st.b.some(b => b[0] === hx && b[1] === hy)) opts.push({kind: 'pull', d});
+      }
+      if (!opts.length) break;
+      const o = opts[Math.floor(rng() * opts.length)];
+      if (o.kind === 'step') st = {p: [st.p[0] + o.d[0], st.p[1] + o.d[1]], b: st.b};
+      else {
+        const bx = st.p[0] + o.d[0], by = st.p[1] + o.d[1];
+        st = {p: [st.p[0] - o.d[0], st.p[1] - o.d[1]], b: st.b.map(b => b[0] === bx && b[1] === by ? [st.p[0], st.p[1]] : b)};
+      }
+    }
+    if (!puzzleOpen(P, st)) return Object.assign(P, {start: st});
+  }
+  return null;
+}
+
 // ---- escape sequence (depth item 20): grabbing the ruby collapses the tomb. A collapse front starts at the ruby and
 // runs back along the route to the entrance. Slabs behind it fall for good; the hero dies if the front passes them.
 // Only levels from minLevel have one. Tunables are here; the logic reads ESCAPE and never a bare number.
@@ -5895,7 +5966,7 @@ function challengeResult(mine, theirs, name){
   return 'Dead heat with ' + name;
 }
 
-const TOMB = {GHOST_CFG, fixedSteps, packInput, unpackInput, encodeGhost, decodeGhost, ghostFromSave, ghostIsBetter, ghostTrim, CHALLENGE_CFG, challengeName, challengeQuery, challengeParse, challengeLink, challengeResult, MOMENTUM, ATTACKER_CFG, attackerInitSim, attackerStepSim, ATTACKERS, attackerKindOf, rivalFor, rivalInitSim, rivalStepSim, biomeOf, generateLevel, mummyStartLunge, BOSS, bossLevel, bossKey, placeBoss, bossStepSim, bossHitSim, bossInsideSim, OBSTACLES, FAIR, dieSim, COSMETICS, COSMETIC_DEFAULTS, cosmeticOwned, wornCosmetic, buyCosmetic, wearCosmetic, MODES, nextMode, TRIAL_CFG, TRIALS, trialLevel, trialAfter, trialUnlocked, ESCAPE, makeEscape, escapeArc, escapeStep, GEMS, placeGems, CURSES, CURSE_RULES, placeCurses, applyCurse, bankGems, SETS, SET_CFG, creditSet, setDots, STARS, starsFor, BADGES, BADGE_CFG, runStats, newBadges,
+const TOMB = {GHOST_CFG, fixedSteps, packInput, unpackInput, encodeGhost, decodeGhost, ghostFromSave, ghostIsBetter, ghostTrim, CHALLENGE_CFG, challengeName, challengeQuery, challengeParse, challengeLink, challengeResult, MOMENTUM, ATTACKER_CFG, attackerInitSim, attackerStepSim, ATTACKERS, attackerKindOf, rivalFor, rivalInitSim, rivalStepSim, biomeOf, generateLevel, mummyStartLunge, BOSS, bossLevel, bossKey, placeBoss, bossStepSim, bossHitSim, bossInsideSim, OBSTACLES, FAIR, dieSim, PUZZLE, puzzleOpen, puzzleMove, solvePuzzle, makePuzzle, COSMETICS, COSMETIC_DEFAULTS, cosmeticOwned, wornCosmetic, buyCosmetic, wearCosmetic, MODES, nextMode, TRIAL_CFG, TRIALS, trialLevel, trialAfter, trialUnlocked, ESCAPE, makeEscape, escapeArc, escapeStep, GEMS, placeGems, CURSES, CURSE_RULES, placeCurses, applyCurse, bankGems, SETS, SET_CFG, creditSet, setDots, STARS, starsFor, BADGES, BADGE_CFG, runStats, newBadges,
   RELICS, SLOTS, RELIC_UNLOCK, RELIC_CFG, RELIC_DEFAULTS, relicMods, slotCount, unlockedRelics, equippedRelics, gemWorth,
   SECRETS, placeSecrets, secretStepSim, segDist, KEYS, placeDoors, routeOKKeys, keyStepSim,
   LORE, LORE_CFG, loreSlot, loreComplete, placeTablet, tabletStepSim, SAVE_KEY_V1,

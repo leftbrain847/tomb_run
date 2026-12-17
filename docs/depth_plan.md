@@ -84,3 +84,4 @@ Phase 0 → 26 → 1 → 8 → 27 → 24 → 25 → 9 → 3 → 2 → 4 → 30 �
 
 ## Log
 (one line per loop: item, what shipped, tests added, what failed)
+- 2026-12-17 11:33 (Opus): J answered all five questions. Wrote docs/depth_steps/06_next_up.md (A tune obstacles, B browser check, C rare = risky, D item 27 on). Haiku builds from there.

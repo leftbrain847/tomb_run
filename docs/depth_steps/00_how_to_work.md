@@ -1,3 +1,5 @@
+> **Start here:** read docs/depth_steps/06_next_up.md first; it lists the current work in order.
+
 # How to work on any depth item (read this before every item)
 
 These are the rules for every item in `docs/depth_steps/*.md`. Each item file tells you **what** to build. This file tells you **how** to build it safely. Follow it exactly.

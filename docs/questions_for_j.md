@@ -12,3 +12,5 @@ ANSWERED 2026-12-17 (entry 2, level_generator.test.mjs): Pending a check, answer
 ANSWERED 2026-12-17 (entry 4, browser_check): OK to fix. Own PR on branch browser_check_fix, high risk, with an independent review. The lock hash for scripts/browser_check.mjs is updated in the same PR, and the PR body says so.
 
 ANSWERED 2026-12-17 (entry 5, gem rarity): Rare = risky. Rare gem tiers must always sit in risky spots. Fix: rare tiers get first pick of risk-2 spots (or a wider candidate search), not a downgrade to topaz.
+
+J, 2026-12-17 11:32 ET: entry 2 confirmed: leave tests/level_generator.test.mjs deleted. Entry 1 confirmed: tuning, not test revision.

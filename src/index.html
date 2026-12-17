@@ -44,7 +44,7 @@ canvas{display:block}
 <button id="introOk" type="button">Got it</button>
 </div></div>
 
-<div id="levels" style="position:fixed;inset:0;background:#120e0b;color:#e8d9bf;z-index:10;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;font-family:system-ui,sans-serif;text-align:center"><div style="font-size:24px">Next level</div><div id="lvlinfo" style="font-size:14px;opacity:.85;max-width:320px;min-height:60px"></div><button id="lvlplay" type="button" class="lvlbtn">Play</button><button id="lvlreplay" type="button" class="lvlbtn" style="display:none">Replay</button><button id="lvljournal" type="button" class="lvlbtn">Journal</button></div>
+<div id="levels" style="position:fixed;inset:0;background:#120e0b;color:#e8d9bf;z-index:10;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;font-family:system-ui,sans-serif;text-align:center"><div style="font-size:24px">Next level</div><div id="lvlinfo" style="font-size:14px;opacity:.85;max-width:320px;min-height:60px"></div><button id="lvlplay" type="button" class="lvlbtn">Play</button><button id="lvlreplay" type="button" class="lvlbtn" style="display:none">Replay</button><button id="lvldaily" type="button" class="lvlbtn">Daily tomb</button><button id="lvljournal" type="button" class="lvlbtn">Journal</button></div>
 <div id="over" style="display:none;position:fixed;inset:0;background:rgba(18,14,11,.85);color:#e8d9bf;flex-direction:column;align-items:center;justify-content:center;gap:16px;z-index:5"><div style="font-size:24px">Game over</div><div style="font-size:14px;opacity:.7">You reached the ruby</div><button id="restart" style="padding:12px 28px;border-radius:24px;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.12);color:#e8d9bf;font-size:16px">Restart</button><div id="lvlbtns" style="display:none;gap:10px;flex-wrap:wrap;justify-content:center"><button id="nextlvl" type="button" class="lvlbtn">Next level</button><button id="replay" type="button" class="lvlbtn">Replay</button><button id="levelsback" type="button" class="lvlbtn">Level select</button></div></div><style>.lvlbtn{padding:10px 18px;border-radius:24px;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.12);color:#e8d9bf;font-size:15px}</style>
 <div id="camstick" class="stick"><div class="knob"></div></div>
 <div id="movestick" class="stick"><div class="knob"></div></div>
@@ -4509,6 +4509,32 @@ function newBadges(run, save){
   return BADGES.filter(b => !have[b.id] && b.test(run, save));
 }
 
+// ---- daily tomb (depth item 9): one seeded tomb per calendar day. Pure: the date is passed in as yyyy-mm-dd.
+const DAILY = {levelMin: 8, levelSpan: 25};         // level = levelMin + dayOfYear % levelSpan, so 8..32
+const LEADERBOARD = {enabled: false, url: ''};      // needs a Cloudflare Worker (J's decision later); off
+const DAY_MS = 86400000;
+const ymdUTC = ymd => { const [y, m, d] = ymd.split('-').map(Number); return Date.UTC(y, m - 1, d); };
+function localYmd(d){
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+function dayOfYear(ymd){ return Math.round((ymdUTC(ymd) - ymdUTC(ymd.slice(0, 4) + '-01-01')) / DAY_MS); }
+function prevDay(ymd){ return new Date(ymdUTC(ymd) - DAY_MS).toISOString().slice(0, 10); }
+// the seed is the date as a number (yyyymmdd); the level rotates through the band
+function dailySpec(ymd){
+  return {date: ymd, seed: Number(ymd.replace(/-/g, '')), level: DAILY.levelMin + (dayOfYear(ymd) % DAILY.levelSpan)};
+}
+function fmtClock(sec){ const s = Math.round(sec); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); }
+// the save's daily record after a daily win: the streak goes on only if yesterday was cleared
+function dailyUpdate(daily, ymd, timeSec){
+  const d = daily || {}, best = {...(d.best || {})};
+  if (best[ymd] === undefined || timeSec < best[ymd]) best[ymd] = timeSec;
+  const streak = d.last === ymd ? (d.streak || 1) : (d.last === prevDay(ymd) ? (d.streak || 0) + 1 : 1);
+  return {last: ymd, streak, best};
+}
+function dailyShare(ymd, stars, timeSec, streak){
+  return ['tomb_run daily', ymd, '\u2b50'.repeat(stars), fmtClock(timeSec), '\u{1F525}' + streak].filter(Boolean).join(' ');
+}
+
 // Passability: a search over floor slabs from the start to the ruby (topology only, hazards ignored).
 function routeOK(lv){
   const S = lv.slabs, n = S.length, sp = lv.checkpoints[0], rp = lv.ruby;
@@ -4663,12 +4689,14 @@ function simStep(lv, sim, input, dt){
   if (!sim.won && Math.hypot(p.x - lv.ruby.x, p.z - lv.ruby.z) < 1.8){ sim.won = true; bankGems(sim); }
 }
 
-const TOMB = {GEMS, placeGems, bankGems, STARS, starsFor, BADGES, BADGE_CFG, runStats, newBadges, LIGHTING, PHYS, FAIR, RULES, OBSTACLES, HANDMADE, makeRng, generateLevel, buildTestLevel, routeOK, createSim, simStep, dieSim,
+const TOMB = {GEMS, placeGems, bankGems, STARS, starsFor, BADGES, BADGE_CFG, runStats, newBadges,
+  DAILY, LEADERBOARD, dailySpec, dailyUpdate, dailyShare, prevDay, localYmd, dayOfYear, fmtClock, LIGHTING, PHYS, FAIR, RULES, OBSTACLES, HANDMADE, makeRng, generateLevel, buildTestLevel, routeOK, createSim, simStep, dieSim,
   assemble, genLayout, slabIndexAt, groundAtSim, canMoveSim, RW, worldRect};
 
 // ==== LEVEL GEN END ====
 const QS = new URLSearchParams(location.search);
 const LEVEL_NO = Math.max(1, parseInt(QS.get('level'), 10) || 1);
+const DAILY_RUN = QS.get('daily') === '1';
 const SEED = QS.has('seed') ? (parseInt(QS.get('seed'), 10) >>> 0) : (Math.floor(Math.random()*2147483647) >>> 0);
 const TEST_KIND = QS.get('test');
 const TEST_LV = TEST_KIND ? buildTestLevel(TEST_KIND, LEVEL_NO, SEED, {orient: parseInt(QS.get('orient') || '0', 10) || 0}) : null;
@@ -5272,6 +5300,9 @@ function levelInfo(N){
   if (new URLSearchParams(location.search).has('level')) { sel.style.display = 'none'; return; }
   const next = clearedLevel() + 1;
   document.getElementById('lvlinfo').textContent = levelInfo(next);
+  const today = dailySpec(localYmd(new Date())), dailyBtn = document.getElementById('lvldaily');
+  dailyBtn.textContent = 'Daily tomb ' + today.date;
+  dailyBtn.addEventListener('click', e => { e.stopPropagation(); location.search = '?level=' + today.level + '&seed=' + today.seed + '&daily=1'; });
   const play = document.getElementById('lvlplay'), replay = document.getElementById('lvlreplay');
   play.textContent = 'Play level ' + next;
   play.addEventListener('click', e => { e.stopPropagation(); location.search = '?level=' + next; });
@@ -5283,7 +5314,7 @@ function levelInfo(N){
 })();
 // save: run gems are written to localStorage on a win (later items reuse this)
 const SAVE_KEY = 'tomb_run_save_v1';
-function defaultSave(){ return {v:1, gems:{}, wallet:0, levels:{}, badges:{}, relics:{owned:[], equipped:[]}, cosmetics:{owned:[], worn:{}}, stats:{deaths:{}, runs:0}, settings:{muted:false}}; }
+function defaultSave(){ return {v:1, gems:{}, wallet:0, levels:{}, badges:{}, relics:{owned:[], equipped:[]}, cosmetics:{owned:[], worn:{}}, stats:{deaths:{}, runs:0}, settings:{muted:false}, daily:{last:'', streak:0, best:{}}}; }
 function loadSave(){
   let s = null;
   try { s = JSON.parse(localStorage.getItem(SAVE_KEY)); } catch (e) { s = null; }
@@ -5370,17 +5401,52 @@ function showBadgeToast(list){
   clearTimeout(showBadgeToast.timer);
   showBadgeToast.timer = setTimeout(() => { el.style.display = 'none'; }, BADGE_CFG.toastMs);
 }
+// the daily record and its win panel: streak, time and a copyable share line
+function saveDaily(){
+  try {
+    const s = loadSave(), today = localYmd(new Date());
+    s.daily = dailyUpdate(s.daily, today, Math.round(SIM.t * 100) / 100);
+    writeSave(s);
+    return s.daily;
+  } catch (e) { return null; }
+}
+function showDaily(d){
+  let box = document.getElementById('dailybox');
+  if (!box){
+    box = document.createElement('div'); box.id = 'dailybox';
+    box.style.cssText = 'font-size:14px;text-align:center;display:flex;flex-direction:column;gap:8px;align-items:center';
+    overlay.insertBefore(box, document.getElementById('restart'));
+  }
+  const stars = STARS.list.filter(k => starsFor(level, SIM)[k]).length, text = dailyShare(d.last, stars, SIM.t, d.streak);
+  box.textContent = '';
+  const info = document.createElement('div');
+  info.textContent = 'Daily tomb ' + d.last + ': time ' + fmtClock(SIM.t) + ', streak ' + d.streak + (d.streak === 1 ? ' day' : ' days');
+  const share = document.createElement('div'); share.style.cssText = 'font-size:13px;opacity:.85;user-select:text'; share.textContent = text;
+  const copy = document.createElement('button'); copy.type = 'button'; copy.className = 'lvlbtn'; copy.textContent = 'Copy';
+  copy.addEventListener('click', e => {
+    e.stopPropagation();
+    try { navigator.clipboard.writeText(text).then(() => { copy.textContent = 'Copied'; }, () => {}); } catch (err) { /* no clipboard: the text stays selectable */ }
+  });
+  box.appendChild(info); box.appendChild(share); box.appendChild(copy);
+}
 function onWin(){
   SOUNDS.win.forEach((f, i) => setTimeout(() => tone({freq: f, type: 'triangle', dur: 0.25, gain: 0.2}), i * 140));
   saveWinGems();
   renderStars();
   checkBadges();
-  try { localStorage.setItem(PROGRESS_KEY, String(Math.max(clearedLevel(), LEVEL_NO))); } catch (e) {}
+  if (!DAILY_RUN) { try { localStorage.setItem(PROGRESS_KEY, String(Math.max(clearedLevel(), LEVEL_NO))); } catch (e) {} }
   overlay.children[0].textContent = 'Level ' + LEVEL_NO + ' cleared';
   overlay.children[1].textContent = 'Next is level ' + (LEVEL_NO+1) + '. Replay rolls a new layout.';
   document.getElementById('restart').style.display = 'none';
   document.getElementById('lvlbtns').style.display = 'flex';
   document.getElementById('nextlvl').style.display = '';
+  if (DAILY_RUN){
+    const d = saveDaily();
+    document.getElementById('nextlvl').style.display = 'none';
+    document.getElementById('replay').style.display = 'none';
+    overlay.children[1].textContent = 'Daily tomb done. Come back tomorrow for a new one.';
+    if (d) showDaily(d);
+  }
 }
 document.getElementById('nextlvl').addEventListener('click', e => { e.stopPropagation(); location.search = '?level=' + (LEVEL_NO+1); });
 document.getElementById('replay').addEventListener('click', e => { e.stopPropagation(); location.reload(); });

@@ -4397,6 +4397,13 @@ function updateOcclusion(dt){
   }
 }
 
+// iPhone Safari ignores user-scalable=no, so pinch and double-tap still zoom the page.
+// Block those gestures so the game stays at its own scale.
+['gesturestart','gesturechange','gestureend'].forEach(t => document.addEventListener(t, e => e.preventDefault(), {passive:false}));
+let lastTouchEnd = 0;
+document.addEventListener('touchend', e => { const now = Date.now(); if (now - lastTouchEnd < 350) e.preventDefault(); lastTouchEnd = now; }, {passive:false});
+document.addEventListener('touchmove', e => { if (e.touches.length > 1) e.preventDefault(); }, {passive:false});
+window.scrollTo(0, 0);
 // Fit the canvas to the visible area. On phones the visual viewport changes when the browser
 // toolbar shows or hides or the page is zoomed, so size from visualViewport when it is there.
 function fitCanvas(){

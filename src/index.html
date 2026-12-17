@@ -5861,20 +5861,44 @@ function ledgeGrabSim(lv, sim, p, y0){
 // floor on the far side of the anchor's pit (the side away from the body). The nearest anchor wins; when two are
 // about as near (a one-unit island between pits), an anchor the move input points away from loses by range.
 // Returns true when a swing starts.
+// whip line of sight (review fix): an anchor is a target only when the straight floor path from the body to the anchor,
+// and from the anchor to the landing, crosses no wall (lv.walls, the same walls the render side draws). Open space
+// between rooms is fine: a swing may land in another room. A blocked anchor is skipped for the next nearest.
+function segCrossSim(ax, az, bx, bz, cx, cz, dx, dz){
+  const side = (px, pz, qx, qz, rx, rz) => (qx - px)*(rz - pz) - (qz - pz)*(rx - px);
+  const d1 = side(cx, cz, dx, dz, ax, az), d2 = side(cx, cz, dx, dz, bx, bz);
+  const d3 = side(ax, az, bx, bz, cx, cz), d4 = side(ax, az, bx, bz, dx, dz);
+  return d1*d2 <= 0 && d3*d4 <= 0;   // touching counts as crossing
+}
+function wallCrossSim(lv, ax, az, bx, bz){
+  return (lv.walls || []).some(w => segCrossSim(ax, az, bx, bz, w[0], w[1], w[2], w[3]));
+}
+// one swing step's floor path: stays in lv.bounds, misses pillars (same pad canMoveSim uses) and crosses no wall
+function swingPathOK(lv, x0, z0, x1, z1){
+  if (!inBoundsSim(lv, x1, z1) || wallCrossSim(lv, x0, z0, x1, z1)) return false;
+  for (const c of lv.pillars){
+    const vx = x1 - x0, vz = z1 - z0, L = vx*vx + vz*vz || 1;
+    const h = Math.max(0, Math.min(1, ((c.x - x0)*vx + (c.z - z0)*vz) / L));
+    if (Math.hypot(x0 + vx*h - c.x, z0 + vz*h - c.z) < c.r + 0.3) return false;
+  }
+  return true;
+}
 function startSwingSim(lv, sim, mx, mz){
   const W = MOVES.whip, p = sim.p, aim = Math.hypot(mx, mz) || 1;
-  let best = null, bk = Infinity;
+  let best = null, bk = Infinity, bestTo = null;
   for (const a of (lv.anchors || [])){
     const d = Math.hypot(a.x - p.x, a.z - p.z);
     if (d > W.range || a.y <= p.y + 0.5 || d < 1e-9) continue;
     const facing = (mx*(a.x - p.x) + mz*(a.z - p.z)) / (aim*d);
     const key = d + (facing < -0.01 && (mx || mz) ? W.range : 0);
-    if (key < bk) { best = a; bk = key; }
+    if (key >= bk) continue;
+    const [n, f] = a.land, dn = Math.hypot(n.x - p.x, n.z - p.z), df = Math.hypot(f.x - p.x, f.z - p.z);
+    const to = dn < df ? f : n;
+    if (wallCrossSim(lv, p.x, p.z, a.x, a.z) || wallCrossSim(lv, a.x, a.z, to.x, to.z)) continue;   // no line of sight
+    best = a; bk = key; bestTo = to;
   }
   if (!best) return false;
-  const [n, f] = best.land, dn = Math.hypot(n.x - p.x, n.z - p.z), df = Math.hypot(f.x - p.x, f.z - p.z);
-  const to = dn < df ? f : n;
-  sim.swing = {anchor: best, t0: sim.t, dur: W.swingT, from: {x: p.x, y: p.y, z: p.z}, to};
+  sim.swing = {anchor: best, t0: sim.t, dur: W.swingT, from: {x: p.x, y: p.y, z: p.z}, to: bestTo};
   return true;
 }
 // wall jump (depth item 13, PR d): the normal of a wall the body touches (pointing into the room), or null.
@@ -5929,7 +5953,12 @@ function simStep(lv, sim, input, dt){
     if (sim.slideT <= 1e-9){ sim.slideT = 0; sim.slideCool = MOVES.slide.cooldown; }
   }
   const slidePress = !!(input.slide || sim.slideReq); sim.slideReq = false;
-  if (slidePress && p.grounded && sim.moves.has('slide') && sim.slideT <= 0 && sim.slideCool <= 0){
+  // a jump ends the slide (depth item 13 fix): full height and walking speed, then a normal jump; the cooldown starts here as it does at a slide end
+  const jumpNow = !!input.jump && p.grounded;
+  // read before the jump ends the slide, so a slide jump still earns its carry (depth items 13 fix and 14 together)
+  const slideJumping = jumpNow && sim.slideT > 0 && sim.moves.has('slide');
+  if (jumpNow && sim.slideT > 0){ sim.slideT = 0; sim.slideCool = MOVES.slide.cooldown; }
+  if (slidePress && !jumpNow && p.grounded && sim.moves.has('slide') && sim.slideT <= 0 && sim.slideCool <= 0){
     sim.slideT = MOVES.slide.dur; sim.slideCool = MOVES.slide.cooldown;
   }
   const sliding = sim.slideT > 0;
@@ -5963,21 +5992,25 @@ function simStep(lv, sim, input, dt){
   // coyote time (ledge move): a jump still works for MOVES.ledge.grace seconds after leaving the ground
   if (p.grounded) sim.coyoteT = MOVES.ledge.grace; else sim.coyoteT = Math.max(0, sim.coyoteT - dt);
   const coyote = sim.moves.has('ledge') && sim.coyoteT > 0;
-  const slideJumping = !!input.jump && p.grounded && sim.slideT > 0 && sim.moves.has('slide');
   if (input.jump && (p.grounded || coyote)) { p.vy = PHYS.JUMP; p.grounded = false; sim.coyoteT = 0; }
+  else if (input.jump && sim.jumpsLeft > 0) { p.vy = PHYS.JUMP; sim.jumpsLeft--; }   // spring boots: the double jump is spent before a wall kick
   else if (input.jump && wallN && sim.moves.has('walljump')){
     const W = MOVES.walljump;
     p.vy = W.up; sim.kick = {x: wallN.x*W.push, z: wallN.z*W.push, t: W.kickT};
   }
-  else if (input.jump && sim.jumpsLeft > 0) { p.vy = PHYS.JUMP; sim.jumpsLeft--; }
   if (slideJumping && !p.grounded) sim.carry = MOMENTUM.slideJumpCarry;
   p.vy -= PHYS.G*M.gravityMult*dt; p.y += p.vy*dt;
   if (p.vy <= 0 && p.y <= gy + 0.6) { p.y = gy; p.vy = 0; p.grounded = true; } else p.grounded = false;
   if (sim.swing){   // the swing sets the body's place: a smooth slide from the start to the far floor, with a lift
     const S = sim.swing, k = Math.min(1, (sim.t - S.t0) / S.dur), e = k*k*(3 - 2*k);
-    p.x = S.from.x + (S.to.x - S.from.x)*e; p.z = S.from.z + (S.to.z - S.from.z)*e;
-    p.y = S.from.y + (S.to.y - S.from.y)*e + MOVES.whip.arc*Math.sin(Math.PI*k); p.vy = 0; p.grounded = false;
-    if (k >= 1){ sim.swing = null; p.x = S.to.x; p.z = S.to.z; p.y = S.to.y; p.grounded = true; }
+    const nx = S.from.x + (S.to.x - S.from.x)*e, nz = S.from.z + (S.to.z - S.from.z)*e;
+    if (!swingPathOK(lv, p.x, p.z, nx, nz)){   // review fix: the step would leave the bounds, hit a pillar or cross a wall
+      sim.swing = null; p.vy = 0; p.grounded = false;   // the swing ends here (no teleport); the body falls from where it is
+    } else {
+      p.x = nx; p.z = nz;
+      p.y = S.from.y + (S.to.y - S.from.y)*e + MOVES.whip.arc*Math.sin(Math.PI*k); p.vy = 0; p.grounded = false;
+      if (k >= 1){ sim.swing = null; p.x = S.to.x; p.z = S.to.z; p.y = S.to.y; p.grounded = true; }
+    }
   }
   if (!p.grounded && !sim.swing && sim.moves.has('ledge')) ledgeGrabSim(lv, sim, p, y0);
   if ((slabIndexAt(lv, sim, p.x, p.z) < 0 && p.y < -0.5) || p.y < -12) { dieSim(lv, sim, 'fell', 'fell'); if (sim.dead) return; }
@@ -7091,7 +7124,8 @@ function takePhoto(){
   document.body.appendChild(a); a.click(); a.remove();
   showToast('Photo saved');
 }
-addEventListener('keydown', e => { keys[e.code]=true; if(e.code==='Space'){ input.jump=true; e.preventDefault(); } if(e.code==='ShiftLeft'){ input.slide=true; } if(e.code==='KeyE'){ input.whip=true; } });
+// holding Shift auto-repeats keydown: one press, one slide (the Shift guard returns before keys is set)
+addEventListener('keydown', e => { if(e.repeat && e.code==='ShiftLeft') return; keys[e.code]=true; if(e.code==='Space'){ if(!e.repeat) input.jump=true; e.preventDefault(); } if(e.code==='ShiftLeft'){ input.slide=true; } if(e.code==='KeyE'){ input.whip=true; } });
 addEventListener('keyup', e => { keys[e.code]=false; });
 
 function makeStick(el, setter){
@@ -7139,6 +7173,8 @@ function segDist(px,py,ax,ay,bx,by){
 const SAVE_KEY = SAVE_KEY_V1;
 // the relics a run starts with: equipped in the save, owned, within the slot count
 function startMoves(){ try { const s = loadSave(); return unlockedMoves(starTotals(s), clearedLevel()); } catch (e) { return []; } }
+// the slide button follows the save: re-checked on restart and after a win, not only at page load (depth item 13 fix)
+function syncSlideButton(){ document.getElementById('slide').hidden = !startMoves().includes('slide'); }
 function startRelics(){ try { const s = loadSave(); return equippedRelics(s, starTotals(s)); } catch (e) { return []; } }
 // the rival races at the speed of your best time on this level (depth item 19); no best time, no race
 function rivalTimeFor(){
@@ -7425,6 +7461,7 @@ renderer.domElement.addEventListener('pointerdown', e => { if (!photo.on) throwB
 const overlay = document.getElementById('over');
 function restart(){
   won = false; SIM = createSim(level, {respawn: true, relics: startRelics(), mode: RUN_MODE}); p = SIM.p; SIM.rival = rivalInitSim(level, rivalTimeFor()); SIM.moves = new Set(startMoves());
+  syncSlideButton();
   beginRun();
   attacker.alive = true; attacker.grp.visible = true;
   respawn(null); noteT = 0; overlay.style.display = 'none';
@@ -7656,6 +7693,7 @@ function onWin(){
   saveWinGems();
   renderStars();
   checkBadges();
+  syncSlideButton();
   if (ENDLESS_MODE){   // endless: straight on to the next depth (depth item 11)
     const adv = endlessAdvance();
     overlay.children[0].textContent = 'Depth ' + LEVEL_NO + ' cleared';

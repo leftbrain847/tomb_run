@@ -5017,7 +5017,7 @@ const LORE_CFG = {
   pickR: 1.5,          // height window for a tablet pickup (as keys)
   spotTries: 200,      // tries for a safe spot in a room
   y: 0.9,              // tablet height above the floor
-  journalTab: false,   // show the Lore tab in the journal (question 16: needs J's OK, depth 24 pins the tab list)
+  journalTab: true,    // show the Lore tab in the journal (J approved, question 15)
   end: 0.8,            // spot: along the room, at least this far from either end
   v: 0.6               // spot: across the room, kept this far from the side walls
 };
@@ -8165,15 +8165,10 @@ function openJournal(){
   if (!j){
     j = document.createElement('div'); j.id = 'journal';
     const top = document.createElement('div'); top.className = 'tabs';
-    for (const [id, label] of [['gems','Gems'], ['levels','Levels'], ['deaths','Deaths'], ['badges','Badges']]){
+    for (const [id, label] of [['gems','Gems'], ['levels','Levels'], ['deaths','Deaths'], ['badges','Badges'], ['lore','Lore']]){
+      if (id === 'lore' && !LORE_CFG.journalTab) continue;
       const b = document.createElement('button'); b.type = 'button'; b.textContent = label;
       b.addEventListener('click', e => { e.stopPropagation(); journalTab(id); });
-      top.appendChild(b);
-    }
-    // the Lore tab (depth item 16) is off by default: the journal's four-tab list is pinned by depth 24
-    if (LORE_CFG.journalTab){
-      const b = document.createElement('button'); b.type = 'button'; b.textContent = 'Lore';
-      b.addEventListener('click', e => { e.stopPropagation(); journalTab('lore'); });
       top.appendChild(b);
     }
     const close = document.createElement('button'); close.type = 'button'; close.textContent = 'Close';

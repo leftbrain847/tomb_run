@@ -37,6 +37,7 @@ body.photo > *:not(canvas):not(#photobar):not(#camstick):not(#movestick){visibil
 <div id="room">room_1</div>
 <div id="gems">💎 0</div>
 <div id="keys" hidden>🗝 key</div>
+<button id="campbtn" type="button" hidden style="position:fixed;left:50%;bottom:150px;transform:translateX(-50%);z-index:8;padding:10px 16px;border-radius:14px;border:1px solid rgba(255,255,255,.4);background:rgba(18,14,11,.9);color:#ffd98a;font-size:15px"></button>
 <div id="lore" hidden style="position:fixed;left:12px;right:12px;bottom:70px;z-index:9;padding:12px 14px;border-radius:14px;background:rgba(18,14,11,.92);color:#f1e3c6;font-family:system-ui,-apple-system,sans-serif;font-size:15px;line-height:1.4"></div>
 <button id="mute" type="button" aria-label="sound on or off">🔊</button>
 <button id="journalbtn" type="button" aria-label="explorer journal">📖</button>
@@ -57,7 +58,7 @@ body.photo > *:not(canvas):not(#photobar):not(#camstick):not(#movestick){visibil
 </div></div>
 
 <div id="levels" style="position:fixed;inset:0;background:#120e0b;color:#e8d9bf;z-index:10;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;font-family:system-ui,sans-serif;text-align:center"><div style="font-size:24px">Next level</div><div id="lvlinfo" style="font-size:14px;opacity:.85;max-width:320px;min-height:60px"></div><button id="lvlplay" type="button" class="lvlbtn">Play</button><button id="lvlreplay" type="button" class="lvlbtn" style="display:none">Replay</button><button id="lvldaily" type="button" class="lvlbtn">Daily tomb</button><button id="lvlrelics" type="button" class="lvlbtn">Relics</button>
-<button id="lvlwardrobe" type="button" class="lvlbtn">Wardrobe</button><button id="lvlmode" type="button" class="lvlbtn">Mode</button><button id="lvltrials" type="button" class="lvlbtn">Trials</button><div id="trialbox" style="display:none;flex-direction:column;gap:6px;max-height:50vh;overflow:auto;width:min(92vw,360px)"></div><button id="lvljournal" type="button" class="lvlbtn">Journal</button></div>
+<button id="lvlwardrobe" type="button" class="lvlbtn">Wardrobe</button><button id="lvlcamp" type="button" class="lvlbtn">Camp</button><button id="lvlmode" type="button" class="lvlbtn">Mode</button><button id="lvltrials" type="button" class="lvlbtn">Trials</button><div id="trialbox" style="display:none;flex-direction:column;gap:6px;max-height:50vh;overflow:auto;width:min(92vw,360px)"></div><button id="lvljournal" type="button" class="lvlbtn">Journal</button></div>
 <div id="over" style="display:none;position:fixed;inset:0;background:rgba(18,14,11,.85);color:#e8d9bf;flex-direction:column;align-items:center;justify-content:center;gap:16px;z-index:5"><div style="font-size:24px">Game over</div><div style="font-size:14px;opacity:.7">You reached the ruby</div><button id="restart" style="padding:12px 28px;border-radius:24px;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.12);color:#e8d9bf;font-size:16px">Restart</button><div id="lvlbtns" style="display:none;gap:10px;flex-wrap:wrap;justify-content:center"><button id="nextlvl" type="button" class="lvlbtn">Next level</button><button id="replay" type="button" class="lvlbtn">Replay</button><button id="levelsback" type="button" class="lvlbtn">Level select</button></div></div><style>.lvlbtn{padding:10px 18px;border-radius:24px;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.12);color:#e8d9bf;font-size:15px}</style>
 <div id="camstick" class="stick"><div class="knob"></div></div>
 <div id="movestick" class="stick"><div class="knob"></div></div>
@@ -3788,6 +3789,27 @@ const HANDMADE = {
   ruby: {x:27.5, z:-10, top:-2.7, r:0.85}
 };
 
+// base camp (depth item 12, PR a): a hand-built courtyard with no hazards. Stations open their screens when the hero is
+// within r. The ruby and attacker are placeholders far outside the courtyard, because the render reads them unconditionally.
+const CAMP_CFG = {spawn: {x: 15, z: 10}, offMap: -60};
+const CAMP = {
+  N: 0,
+  gems: [], cursed: [], hazards: [], pillars: [], torches: [],
+  checkpoints: [{name: 'start', x: CAMP_CFG.spawn.x, z: CAMP_CFG.spawn.z, y: 0}],
+  bounds: [{name: 'camp', x0: 0, x1: 30, z0: 0, z1: 20}],
+  slabs: [{x0: 0, x1: 30, z0: 0, z1: 20, y: 0}],
+  walls: [[0,20,30,20,0,4],[30,0,30,20,0,4],[0,0,30,0,0,4],[0,0,0,20,0,4]],
+  stations: [
+    {id: 'museum',   name: 'museum',   x: 7,  z: 5,  r: 2.2},
+    {id: 'workshop', name: 'workshop', x: 23, z: 5,  r: 2.2},
+    {id: 'map',      name: 'world map', x: 7,  z: 15, r: 2.2},
+    {id: 'wardrobe', name: 'wardrobe', x: 23, z: 15, r: 2.2},
+    {id: 'exit',     name: 'exit',     x: 15, z: 2,  r: 1.6}
+  ],
+  ruby: {x: CAMP_CFG.offMap, z: CAMP_CFG.offMap, top: CAMP_CFG.offMap, r: 0.1},
+  attacker: {x: CAMP_CFG.offMap, z: CAMP_CFG.offMap, trig: {x0: 0, x1: 0, z0: 0, z1: 0}, patrol: {ax: CAMP_CFG.offMap, az: CAMP_CFG.offMap, bx: CAMP_CFG.offMap, bz: CAMP_CFG.offMap}, speed: 0}
+};
+
 // lighting bands by level (depth item 26): deeper tombs are darker, with a shorter hero torch
 const LIGHTING = {
   bands: [
@@ -5462,6 +5484,7 @@ const TOMB = {COSMETICS, COSMETIC_DEFAULTS, cosmeticOwned, wornCosmetic, buyCosm
   RELICS, SLOTS, RELIC_UNLOCK, RELIC_CFG, RELIC_DEFAULTS, relicMods, slotCount, unlockedRelics, equippedRelics, gemWorth,
   SECRETS, placeSecrets, secretStepSim, segDist, KEYS, placeDoors, routeOKKeys, keyStepSim,
   LORE, LORE_CFG, loreSlot, loreComplete, placeTablet, tabletStepSim, SAVE_KEY_V1,
+  CAMP, CAMP_CFG,
   DAILY, LEADERBOARD, dailySpec, dailyUpdate, dailyShare, prevDay, localYmd, dayOfYear, fmtClock, LIGHTING, PHYS, FAIR, RULES, OBSTACLES, HANDMADE, makeRng, generateLevel, buildTestLevel, routeOK, createSim, simStep, dieSim,
   assemble, genLayout, slabIndexAt, groundAtSim, canMoveSim, RW, worldRect,
   BIOMES, biomeOf, biomeWeight, biomeDecor, DECOR, BIOME_DECOR, MOVES, unlockedMoves};
@@ -5477,7 +5500,8 @@ const TRIAL_KIND = TRIALS[QS.get('trial')] ? QS.get('trial') : null;
 const RUN_MODE = (() => { try { const m = loadSave().mode; return MODES[m] ? m : 'normal'; } catch (e) { return 'normal'; } })();
 // the lore fragments saved so far (depth item 16); read raw, because the level is built before loadSave exists
 function savedLore(){ try { const s = JSON.parse(localStorage.getItem(SAVE_KEY_V1)); return Array.isArray(s && s.lore) ? s.lore : []; } catch (e) { return []; } }
-const level = TEST_LV || (TRIAL_KIND ? trialLevel(TRIAL_KIND) : (LEVEL_NO > 1 ? generateLevel(LEVEL_NO, SEED, {lore: savedLore()}) : HANDMADE));
+const CAMP_MODE = QS.get('camp') === '1';   // ?camp=1 loads the base camp (depth item 12)
+const level = TEST_LV || (TRIAL_KIND ? trialLevel(TRIAL_KIND) : CAMP_MODE ? CAMP : (LEVEL_NO > 1 ? generateLevel(LEVEL_NO, SEED, {lore: savedLore()}) : HANDMADE));
 const PROGRESS_KEY = 'tomb_run_cleared';
 function clearedLevel(){ try { return parseInt(localStorage.getItem(PROGRESS_KEY), 10) || 0; } catch (e) { return 0; } }
 
@@ -5544,6 +5568,9 @@ for (const s of level.slabs) {
     addBox(s.x1-s.x0, 0.4, s.z1-s.z0, (s.x0+s.x1)/2, s.y-0.2, (s.z0+s.z1)/2, floorMat);
   }
 }
+
+// base camp stations (depth item 12, PR a): a plain pedestal per station, so the hub reads as places to walk to
+if (CAMP_MODE) level.stations.forEach(st => addBox(st.r*0.8, 1, st.r*0.8, st.x, 0.5, st.z, toon({color: 0x8a7a62})));
 
 const wallMeshes = [];   // every wall piece's mesh, so a cracked section can be hidden once it opens (depth item 15)
 for (const [x1,z1,x2,z2,base,h] of level.walls) {
@@ -6015,6 +6042,25 @@ function openWardrobe(){
   w.style.display = 'block';
 }
 document.getElementById('lvlwardrobe').addEventListener('click', e => { e.stopPropagation(); openWardrobe(); });
+// ---- base camp stations (depth item 12, PR a): a prompt shows while the hero stands within a station's reach.
+// The museum and the world map are not built yet (their own PRs); they say so.
+const campBtn = document.getElementById('campbtn'); let campStation = null;
+document.body.dataset.camp = CAMP_MODE ? 'yes' : '';
+const CAMP_ACTIONS = {
+  wardrobe: () => openWardrobe(),
+  workshop: () => openRelics(),
+  map: () => showToast('The world map comes in a later camp update'),
+  museum: () => showToast('The museum comes in a later camp update'),
+  exit: () => { location.search = ''; }
+};
+function updateCamp(){
+  if (!CAMP_MODE || !campBtn) return;
+  const st = level.stations.find(s => Math.hypot(s.x - SIM.p.x, s.z - SIM.p.z) < s.r) || null;
+  if (st === campStation) return;
+  campStation = st; campBtn.hidden = !st; campBtn.textContent = st ? 'Open ' + st.name : ''; campBtn.dataset.station = st ? st.id : '';
+}
+if (campBtn) campBtn.addEventListener('click', e => { e.stopPropagation(); if (campStation) CAMP_ACTIONS[campStation.id](); });
+document.getElementById('lvlcamp').addEventListener('click', e => { e.stopPropagation(); location.search = '?camp=1'; });
 heroRig.head.add(hatGroup); hatGroup.position.set(0, 0.25, 0);
 
 
@@ -6267,7 +6313,8 @@ function levelInfo(N){
 }
 (() => {
   const sel = document.getElementById('levels');
-  if (new URLSearchParams(location.search).has('level')) { sel.style.display = 'none'; return; }
+  const qp = new URLSearchParams(location.search);
+  if (qp.has('level') || qp.get('camp') === '1') { sel.style.display = 'none'; return; }   // the camp is not a level select (depth item 12)
   const next = clearedLevel() + 1;
   document.getElementById('lvlinfo').textContent = levelInfo(next);
   const today = dailySpec(localYmd(new Date())), dailyBtn = document.getElementById('lvldaily');
@@ -6616,6 +6663,7 @@ function updateWorld(){
   secretViews.forEach(v => v.update());
   keyViews.forEach(v => v.update());
   if (tabletView) tabletView.update();   // lore tablets (depth item 16)
+  updateCamp();   // base camp stations (depth item 12)
   doorViews.forEach(v => v.update());
   const keyHud = document.getElementById('keys'); if (keyHud) keyHud.hidden = !SIM.keys.size;   // a held key (depth item 18)
   cursedMeshes.forEach(({c, mesh}) => {

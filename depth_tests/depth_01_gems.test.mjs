@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { loadTomb } from '../tests/helpers/tomb.mjs';
+import { readFileSync } from 'node:fs';
 
 const T = loadTomb();
 const LEVELS = [2, 6, 12, 20, 33, 40];
@@ -59,7 +60,7 @@ test('gems: pickup, death and checkpoint banking', () => {
   Object.assign(sim.p, {x: g.x, z: g.z, y: g.y - 0.9, grounded: true, vy: 0});
   T.simStep(lv, sim, {}, 0.01);
   assert.ok(sim.got.has(g.id), 'gem should be in got after pickup');
-  assert.equal(sim.gemEvent, g.id);
+  assert.ok(sim.gemEvents.includes(g.id), "pickup should queue an event");
 
   // death (respawn mode): the gem since the last checkpoint is lost
   const sim2 = T.createSim(lv, {respawn: true});
@@ -88,4 +89,41 @@ test('gems: level 1 has its three handmade gems, standable', () => {
     const sim = T.createSim(T.HANDMADE);
     assert.notEqual(T.groundAtSim(T.HANDMADE, sim, g.x, g.z), null, `handmade gem ${g.id} has no floor`);
   }
+});
+
+test('gems: reaching the ruby banks what was picked up', () => {
+  const lv = T.generateLevel(6, 3);
+  const g = lv.gems[0];
+  const sim = T.createSim(lv);
+  Object.assign(sim.p, {x: g.x, z: g.z, y: g.y - 0.9, grounded: true, vy: 0});
+  T.simStep(lv, sim, {}, 0.01);
+  assert.ok(sim.got.has(g.id));
+  Object.assign(sim.p, {x: lv.ruby.x, z: lv.ruby.z, y: lv.ruby.top, grounded: true, vy: 0});
+  T.simStep(lv, sim, {}, 0.01);
+  assert.equal(sim.won, true, 'should have won');
+  assert.ok(sim.bank.has(g.id), 'gem should be banked on the win');
+  assert.equal(sim.got.size, 0);
+});
+
+test('gems: a banked gem cannot be picked up again', () => {
+  const lv = T.generateLevel(6, 3);
+  const g = lv.gems[0];
+  const sim = T.createSim(lv);
+  Object.assign(sim.p, {x: g.x, z: g.z, y: g.y - 0.9, grounded: true, vy: 0});
+  T.simStep(lv, sim, {}, 0.01);
+  const cp = lv.checkpoints[1];
+  Object.assign(sim.p, {x: cp.x, z: cp.z, y: cp.y, grounded: true, vy: 0});
+  T.simStep(lv, sim, {}, 0.01);
+  assert.ok(sim.bank.has(g.id));
+  sim.gemEvents.length = 0;
+  Object.assign(sim.p, {x: g.x, z: g.z, y: g.y - 0.9, grounded: true, vy: 0});
+  T.simStep(lv, sim, {}, 0.01);
+  assert.ok(!sim.got.has(g.id), 'banked gem re-entered got');
+  assert.ok(!sim.gemEvents.includes(g.id), 'banked gem fired a pickup event');
+});
+
+test('gems: the save credits only gems a seed has not paid out (source check)', () => {
+  const html = readFileSync(new URL('../src/index.html', import.meta.url), 'utf8');
+  assert.match(html, /if \(!g \|\| prev\.includes\(id\)\) continue;/);
+  assert.match(html, /function saveWinGems\(\)\{\n  try \{/);
 });

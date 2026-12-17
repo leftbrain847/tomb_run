@@ -4521,7 +4521,7 @@ function createSim(lv, {respawn = false} = {}){
   const cp = lv.checkpoints[0];
   return {t: 0, p: {x: cp.x, y: cp.y, z: cp.z, vy: 0, grounded: true}, cp: 0, dead: null, event: null,
     won: false, respawn, deaths: 0, gone: lv.slabs.map(() => false), touch: lv.slabs.map(() => null),
-    goneT: lv.slabs.map(() => null), got: new Set(), bank: new Set(), gemEvent: null};
+    goneT: lv.slabs.map(() => null), got: new Set(), bank: new Set(), gemEvents: []};
 }
 function dieSim(lv, sim, reason){
   if (!GEMS.keepOnDeath) sim.got.clear();   // gems since the last checkpoint reappear
@@ -4559,7 +4559,7 @@ function simStep(lv, sim, input, dt){
   }
   for (const g of (lv.gems || [])){
     if (sim.got.has(g.id) || sim.bank.has(g.id)) continue;
-    if (Math.hypot(p.x-g.x, p.z-g.z) < GEMS.R && Math.abs(p.y+0.9-g.y) < 1.0){ sim.got.add(g.id); sim.gemEvent = g.id; }
+    if (Math.hypot(p.x-g.x, p.z-g.z) < GEMS.R && Math.abs(p.y+0.9-g.y) < 1.0){ sim.got.add(g.id); sim.gemEvents.push(g.id); }
   }
   for (let i=sim.cp+1; i<lv.checkpoints.length; i++){
     const c = lv.checkpoints[i];
@@ -5192,20 +5192,29 @@ function levelInfo(N){
 // save: run gems are written to localStorage on a win (later items reuse this)
 const SAVE_KEY = 'tomb_run_save_v1';
 function defaultSave(){ return {v:1, gems:{}, wallet:0, levels:{}, badges:{}, relics:{owned:[], equipped:[]}, cosmetics:{owned:[], worn:{}}, stats:{deaths:{}, runs:0}}; }
-function loadSave(){ try { return Object.assign(defaultSave(), JSON.parse(localStorage.getItem(SAVE_KEY)) || {}); } catch (e) { return defaultSave(); } }
+function loadSave(){
+  let s = null;
+  try { s = JSON.parse(localStorage.getItem(SAVE_KEY)); } catch (e) { s = null; }
+  const d = defaultSave();
+  if (!s || typeof s !== 'object') return d;
+  for (const k of Object.keys(d)) if (s[k] === undefined || s[k] === null || typeof s[k] !== typeof d[k]) s[k] = d[k];
+  return Object.assign(d, s);
+}
 function writeSave(s){ try { localStorage.setItem(SAVE_KEY, JSON.stringify(s)); } catch (e) {} }
 function saveWinGems(){
-  const s = loadSave(), key = LEVEL_NO + ':' + SEED;
-  const ids = [...SIM.bank];
-  for (const id of ids){
-    const g = GEM_BY_ID[id];
-    if (!g) continue;
-    s.gems[g.kind] = (s.gems[g.kind] || 0) + 1;
-    s.wallet += GEMS.kinds[g.kind].value;
-  }
-  const prev = (s.levels[key] && s.levels[key].bestGems) || [];
-  s.levels[key] = {bestGems: [...new Set([...prev, ...ids])]};
-  writeSave(s);
+  try {
+    const s = loadSave(), key = LEVEL_NO + ':' + SEED;
+    const prev = (s.levels[key] && s.levels[key].bestGems) || [];
+    // credit only gems this seed has not already paid out (a replay of the same seed must not pay twice)
+    for (const id of SIM.bank){
+      const g = GEM_BY_ID[id];
+      if (!g || prev.includes(id)) continue;
+      s.gems[g.kind] = (s.gems[g.kind] || 0) + 1;
+      s.wallet += GEMS.kinds[g.kind].value;
+    }
+    s.levels[key] = {bestGems: [...new Set([...prev, ...SIM.bank])]};
+    writeSave(s);
+  } catch (e) { /* a save problem must never stop the game loop */ }
 }
 function onWin(){
   saveWinGems();
@@ -5266,7 +5275,7 @@ function gemPickup(g){
 }
 function runGemValue(){
   let v = 0;
-  for (const id of [...SIM.bank, ...SIM.got]) v += GEMS.kinds[GEM_BY_ID[id].kind].value;
+  for (const id of new Set([...SIM.bank, ...SIM.got])) v += GEMS.kinds[GEM_BY_ID[id].kind].value;
   return v;
 }
 const SHOT = QS.has('shot');
@@ -5294,11 +5303,12 @@ function frame(now){
   updateAttacker(dt);
   updateBoomerang(dt);
   updateWorld(dt);
-  if (SIM.gemEvent){ const g = GEM_BY_ID[SIM.gemEvent]; SIM.gemEvent = null; if (g) gemPickup(g); }
+  const gemEvs = SIM.gemEvents.splice(0);
+  if (!SIM.event) gemEvs.forEach(id => { const g = GEM_BY_ID[id]; if (g) gemPickup(g); });
   sparkles.forEach(sk => { sk.life -= dt; sk.sp.position.x += sk.vx*dt; sk.sp.position.y += sk.vy*dt; sk.sp.position.z += sk.vz*dt; sk.sp.material.opacity = Math.max(0, sk.life/0.4); });
-  for (let i = sparkles.length - 1; i >= 0; i--) if (sparkles[i].life <= 0){ scene.remove(sparkles[i].sp); sparkles.splice(i, 1); }
-  const gemHud = '💎 ' + runGemValue();
-  if (document.getElementById('gems').textContent !== gemHud) document.getElementById('gems').textContent = gemHud;
+  for (let i = sparkles.length - 1; i >= 0; i--) if (sparkles[i].life <= 0){ scene.remove(sparkles[i].sp); sparkles[i].sp.material.dispose(); sparkles.splice(i, 1); }
+  const gemEl = document.getElementById('gems');
+  if (gemEl && gemEl.textContent !== '💎 ' + runGemValue()) gemEl.textContent = '💎 ' + runGemValue();
   ruby.rotation.y = t*0.9;
   rubyHalo.material.opacity = 0.55 + 0.25*Math.sin(t*2.2);
   rubyLight.intensity = 1.8 + 0.6*Math.sin(t*2.2);

@@ -4979,20 +4979,44 @@ function ledgeGrabSim(lv, sim, p, y0){
 // floor on the far side of the anchor's pit (the side away from the body). The nearest anchor wins; when two are
 // about as near (a one-unit island between pits), an anchor the move input points away from loses by range.
 // Returns true when a swing starts.
+// whip line of sight (review fix): an anchor is a target only when the straight floor path from the body to the anchor,
+// and from the anchor to the landing, crosses no wall (lv.walls, the same walls the render side draws). Open space
+// between rooms is fine: a swing may land in another room. A blocked anchor is skipped for the next nearest.
+function segCrossSim(ax, az, bx, bz, cx, cz, dx, dz){
+  const side = (px, pz, qx, qz, rx, rz) => (qx - px)*(rz - pz) - (qz - pz)*(rx - px);
+  const d1 = side(cx, cz, dx, dz, ax, az), d2 = side(cx, cz, dx, dz, bx, bz);
+  const d3 = side(ax, az, bx, bz, cx, cz), d4 = side(ax, az, bx, bz, dx, dz);
+  return d1*d2 <= 0 && d3*d4 <= 0;   // touching counts as crossing
+}
+function wallCrossSim(lv, ax, az, bx, bz){
+  return (lv.walls || []).some(w => segCrossSim(ax, az, bx, bz, w[0], w[1], w[2], w[3]));
+}
+// one swing step's floor path: stays in lv.bounds, misses pillars (same pad canMoveSim uses) and crosses no wall
+function swingPathOK(lv, x0, z0, x1, z1){
+  if (!inBoundsSim(lv, x1, z1) || wallCrossSim(lv, x0, z0, x1, z1)) return false;
+  for (const c of lv.pillars){
+    const vx = x1 - x0, vz = z1 - z0, L = vx*vx + vz*vz || 1;
+    const h = Math.max(0, Math.min(1, ((c.x - x0)*vx + (c.z - z0)*vz) / L));
+    if (Math.hypot(x0 + vx*h - c.x, z0 + vz*h - c.z) < c.r + 0.3) return false;
+  }
+  return true;
+}
 function startSwingSim(lv, sim, mx, mz){
   const W = MOVES.whip, p = sim.p, aim = Math.hypot(mx, mz) || 1;
-  let best = null, bk = Infinity;
+  let best = null, bk = Infinity, bestTo = null;
   for (const a of (lv.anchors || [])){
     const d = Math.hypot(a.x - p.x, a.z - p.z);
     if (d > W.range || a.y <= p.y + 0.5 || d < 1e-9) continue;
     const facing = (mx*(a.x - p.x) + mz*(a.z - p.z)) / (aim*d);
     const key = d + (facing < -0.01 && (mx || mz) ? W.range : 0);
-    if (key < bk) { best = a; bk = key; }
+    if (key >= bk) continue;
+    const [n, f] = a.land, dn = Math.hypot(n.x - p.x, n.z - p.z), df = Math.hypot(f.x - p.x, f.z - p.z);
+    const to = dn < df ? f : n;
+    if (wallCrossSim(lv, p.x, p.z, a.x, a.z) || wallCrossSim(lv, a.x, a.z, to.x, to.z)) continue;   // no line of sight
+    best = a; bk = key; bestTo = to;
   }
   if (!best) return false;
-  const [n, f] = best.land, dn = Math.hypot(n.x - p.x, n.z - p.z), df = Math.hypot(f.x - p.x, f.z - p.z);
-  const to = dn < df ? f : n;
-  sim.swing = {anchor: best, t0: sim.t, dur: W.swingT, from: {x: p.x, y: p.y, z: p.z}, to};
+  sim.swing = {anchor: best, t0: sim.t, dur: W.swingT, from: {x: p.x, y: p.y, z: p.z}, to: bestTo};
   return true;
 }
 // one step (dt at most 0.05): (mx, mz) is a world direction of length at most 1; jump asks for a jump now
@@ -5035,9 +5059,14 @@ function simStep(lv, sim, input, dt){
   if (p.vy <= 0 && p.y <= gy + 0.6) { p.y = gy; p.vy = 0; p.grounded = true; } else p.grounded = false;
   if (sim.swing){   // the swing sets the body's place: a smooth slide from the start to the far floor, with a lift
     const S = sim.swing, k = Math.min(1, (sim.t - S.t0) / S.dur), e = k*k*(3 - 2*k);
-    p.x = S.from.x + (S.to.x - S.from.x)*e; p.z = S.from.z + (S.to.z - S.from.z)*e;
-    p.y = S.from.y + (S.to.y - S.from.y)*e + MOVES.whip.arc*Math.sin(Math.PI*k); p.vy = 0; p.grounded = false;
-    if (k >= 1){ sim.swing = null; p.x = S.to.x; p.z = S.to.z; p.y = S.to.y; p.grounded = true; }
+    const nx = S.from.x + (S.to.x - S.from.x)*e, nz = S.from.z + (S.to.z - S.from.z)*e;
+    if (!swingPathOK(lv, p.x, p.z, nx, nz)){   // review fix: the step would leave the bounds, hit a pillar or cross a wall
+      sim.swing = null; p.vy = 0; p.grounded = false;   // the swing ends here (no teleport); the body falls from where it is
+    } else {
+      p.x = nx; p.z = nz;
+      p.y = S.from.y + (S.to.y - S.from.y)*e + MOVES.whip.arc*Math.sin(Math.PI*k); p.vy = 0; p.grounded = false;
+      if (k >= 1){ sim.swing = null; p.x = S.to.x; p.z = S.to.z; p.y = S.to.y; p.grounded = true; }
+    }
   }
   if (!p.grounded && !sim.swing && sim.moves.has('ledge')) ledgeGrabSim(lv, sim, p, y0);
   if ((slabIndexAt(lv, sim, p.x, p.z) < 0 && p.y < -0.5) || p.y < -12) { dieSim(lv, sim, 'fell', 'fell'); if (sim.dead) return; }

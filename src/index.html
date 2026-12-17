@@ -5544,7 +5544,95 @@ function trialUnlocked(kind, cleared){
   return cleared + TRIAL_CFG.unlockAhead >= OBSTACLES[kind].minLevel;
 }
 
-const TOMB = {COSMETICS, COSMETIC_DEFAULTS, cosmeticOwned, wornCosmetic, buyCosmetic, wearCosmetic, MODES, nextMode, TRIAL_CFG, TRIALS, trialLevel, trialAfter, trialUnlocked, ESCAPE, makeEscape, escapeArc, escapeStep, GEMS, placeGems, CURSES, CURSE_RULES, placeCurses, applyCurse, bankGems, SETS, SET_CFG, creditSet, setDots, STARS, starsFor, BADGES, BADGE_CFG, runStats, newBadges,
+// ---- ghost racing (depth item 22). Pure. A run is its inputs, one packed entry per fixed sim step. The render side
+// records the steps it ran; a stored best run is replayed through a second sim in lockstep with the live one.
+const GHOST_CFG = {
+  step: 1/60,            // fixed sim step (s): the frame accumulator runs whole steps of this length
+  keep: 30,              // ghost records kept in the save; the oldest by date are dropped
+  quant: 127,            // movement is stored as an int8 in -quant..quant
+  alpha: 0.35,           // opacity of the ghost copy of the hero
+  flags: {jump: 1, slide: 2, whip: 4}
+};
+const GHOST_B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+// whole steps for a frame of length dt; the rest carries over in acc
+function fixedSteps(acc, dt, step = GHOST_CFG.step){
+  let n = 0, a = acc + dt;
+  while (a >= step - 1e-9){ a -= step; n++; }
+  return {n, acc: a};
+}
+// one step's input as 3 bytes: mx, mz (int8, quantised) and a flags byte. The live run also feeds the sim the
+// unpacked value, so a replay sees exactly what the live run saw.
+function packInput(raw){
+  const q = v => Math.max(-GHOST_CFG.quant, Math.min(GHOST_CFG.quant, Math.round((v || 0) * GHOST_CFG.quant)));
+  const f = GHOST_CFG.flags;
+  return [q(raw.mx) & 255, q(raw.mz) & 255, (raw.jump ? f.jump : 0) | (raw.slide ? f.slide : 0) | (raw.whip ? f.whip : 0)];
+}
+function unpackInput(pk){
+  const s = b => (b > 127 ? b - 256 : b) / GHOST_CFG.quant, f = GHOST_CFG.flags;
+  return {mx: s(pk[0]), mz: s(pk[1]), jump: !!(pk[2] & f.jump), slide: !!(pk[2] & f.slide), whip: !!(pk[2] & f.whip)};
+}
+function b64enc(bytes){
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 3){
+    const a = bytes[i], b = i+1 < bytes.length ? bytes[i+1] : 0, c = i+2 < bytes.length ? bytes[i+2] : 0;
+    const n = (a << 16) | (b << 8) | c;
+    out += GHOST_B64[(n >> 18) & 63] + GHOST_B64[(n >> 12) & 63] +
+      (i+1 < bytes.length ? GHOST_B64[(n >> 6) & 63] : '=') + (i+2 < bytes.length ? GHOST_B64[n & 63] : '=');
+  }
+  return out;
+}
+function b64dec(str){
+  const bytes = [];
+  let buf = 0, bits = 0;
+  for (const ch of str){
+    if (ch === '=') break;
+    const v = GHOST_B64.indexOf(ch);
+    if (v < 0) throw new Error('ghost: bad base64');
+    buf = ((buf << 6) | v) & 0xffffff; bits += 6;
+    if (bits >= 8){ bits -= 8; bytes.push((buf >> bits) & 255); }
+  }
+  return bytes;
+}
+// run-length encoding of the packed steps: each run is [count, mx, mz, flags] (count 1..255)
+function encodeGhost(steps){
+  const bytes = [];
+  for (let i = 0; i < steps.length;){
+    let j = i;
+    while (j < steps.length && j - i < 255 && steps[j][0] === steps[i][0] && steps[j][1] === steps[i][1] && steps[j][2] === steps[i][2]) j++;
+    bytes.push(j - i, steps[i][0], steps[i][1], steps[i][2]);
+    i = j;
+  }
+  return b64enc(bytes);
+}
+function decodeGhost(str){
+  const bytes = b64dec(str), steps = [];
+  if (bytes.length % 4) throw new Error('ghost: bad length');
+  for (let i = 0; i < bytes.length; i += 4){
+    if (bytes[i] === 0) throw new Error('ghost: empty run');
+    for (let k = 0; k < bytes[i]; k++) steps.push([bytes[i+1], bytes[i+2], bytes[i+3]]);
+  }
+  return steps;
+}
+// a saved record to playable form, or null when it is missing or malformed
+function ghostFromSave(rec){
+  if (!rec || typeof rec !== 'object' || typeof rec.data !== 'string') return null;
+  if (!(rec.t > 0) || !Array.isArray(rec.relics) || !Array.isArray(rec.moves) || !MODES[rec.mode]) return null;
+  try { return {t: rec.t, relics: rec.relics.slice(), moves: rec.moves.slice(), mode: rec.mode, steps: decodeGhost(rec.data)}; }
+  catch (e) { return null; }
+}
+// a finished run replaces the stored ghost only when it is faster (or none is stored)
+function ghostIsBetter(prev, t){ return !(prev && prev.t > 0) || t < prev.t; }
+// keeps the newest `keep` records (by date); older ones are dropped
+function ghostTrim(ghosts, keep = GHOST_CFG.keep){
+  const keys = Object.keys(ghosts);
+  if (keys.length <= keep) return ghosts;
+  keys.sort((a, b) => String(ghosts[b].date || '').localeCompare(String(ghosts[a].date || '')));
+  const out = {};
+  for (const k of keys.slice(0, keep)) out[k] = ghosts[k];
+  return out;
+}
+
+const TOMB = {GHOST_CFG, fixedSteps, packInput, unpackInput, encodeGhost, decodeGhost, ghostFromSave, ghostIsBetter, ghostTrim, COSMETICS, COSMETIC_DEFAULTS, cosmeticOwned, wornCosmetic, buyCosmetic, wearCosmetic, MODES, nextMode, TRIAL_CFG, TRIALS, trialLevel, trialAfter, trialUnlocked, ESCAPE, makeEscape, escapeArc, escapeStep, GEMS, placeGems, CURSES, CURSE_RULES, placeCurses, applyCurse, bankGems, SETS, SET_CFG, creditSet, setDots, STARS, starsFor, BADGES, BADGE_CFG, runStats, newBadges,
   RELICS, SLOTS, RELIC_UNLOCK, RELIC_CFG, RELIC_DEFAULTS, relicMods, slotCount, unlockedRelics, equippedRelics, gemWorth,
   SECRETS, placeSecrets, secretStepSim, segDist, KEYS, placeDoors, routeOKKeys, keyStepSim,
   LORE, LORE_CFG, loreSlot, loreComplete, placeTablet, tabletStepSim, SAVE_KEY_V1,
@@ -6319,6 +6407,63 @@ function updateWhip(){
 let won = false, theta = 0, pitch = 0.95, t = 0, last = performance.now();
 let FRAME_DT = 0.016;
 let boom = null, note = "", noteT = 0, shownLabel = "", FRAMES = 0;
+// ghost racing (depth item 22), render side. runRec holds the packed inputs of this run, one per fixed step.
+// ghostSim replays the stored best for this level and seed in lockstep; ghostMesh is a translucent copy of the hero.
+let runRec = [], runCfg = null, ghostBest = null, ghostSim = null, ghostMesh = null, ghostSteps = [], ghostYaw = 0;
+let simAcc = 0, pendingJump = false;
+function makeGhostMesh(){
+  const copy = heroRig.root.clone(true);
+  const fade = m => { const c = m.clone(); c.transparent = true; c.opacity = GHOST_CFG.alpha; c.depthWrite = false; return c; };
+  copy.traverse(o => { if (o.isMesh) o.material = Array.isArray(o.material) ? o.material.map(fade) : fade(o.material); });
+  const grp = new THREE.Group(); grp.add(copy); scene.add(grp); return grp;
+}
+// a new run: what it starts with (the same reads as createSim's callers), an empty record, and the best ghost if any
+function beginRun(){
+  runCfg = {relics: startRelics(), mode: RUN_MODE, moves: startMoves()};
+  runRec = []; simAcc = 0; pendingJump = false;
+  ghostBest = null; ghostSim = null; ghostSteps = [];
+  if (!TEST_LV && !TRIAL_KIND && !CAMP_MODE){
+    try { ghostBest = ghostFromSave(loadSave().ghosts[LEVEL_NO + ':' + SEED]); } catch (e) { ghostBest = null; }
+  }
+  if (ghostMesh) ghostMesh.visible = false;
+  document.documentElement.dataset.ghost = ghostBest ? '1' : '0';   // headless check: a ghost is racing
+  if (!ghostBest) return;
+  ghostSim = createSim(level, {respawn: true, relics: ghostBest.relics, mode: ghostBest.mode});
+  ghostSim.moves = new Set(ghostBest.moves);
+  ghostSteps = ghostBest.steps;
+  if (!ghostMesh) ghostMesh = makeGhostMesh();
+  ghostMesh.visible = true;
+  note = 'Racing your ghost: ' + fmtClock(ghostBest.t); noteT = 2.5;
+}
+// one ghost step for the main step just recorded (same index, same input)
+function ghostStep(){
+  const k = runRec.length - 1;
+  if (!ghostSim || ghostSim.won || k < 0 || k >= ghostSteps.length) return;
+  const inp = unpackInput(ghostSteps[k]);
+  simStep(level, ghostSim, inp, GHOST_CFG.step);
+  ghostSim.event = null;
+  if (Math.abs(inp.mx) + Math.abs(inp.mz) > 0.1) ghostYaw = Math.atan2(inp.mx, inp.mz);
+}
+function updateGhost(){
+  if (!ghostMesh || !ghostSim) return;
+  ghostMesh.visible = !ghostSim.won;
+  ghostMesh.position.set(ghostSim.p.x, ghostSim.p.y, ghostSim.p.z);
+  ghostMesh.rotation.y = ghostYaw;
+}
+// on a win: store this run as the ghost if it beat the saved one. A cursed run is not stored, because curse pickups
+// change the sim outside the recorded inputs.
+function saveGhost(){
+  try {
+    if (TRIAL_KIND || TEST_LV || !runCfg || SIM.curses.length) return;
+    const s = loadSave(), key = LEVEL_NO + ':' + SEED;
+    if (!ghostIsBetter(s.ghosts[key], SIM.t)) return;
+    s.ghosts[key] = {t: SIM.t, date: new Date().toISOString(), relics: runCfg.relics, mode: runCfg.mode,
+      moves: runCfg.moves, data: encodeGhost(runRec)};
+    s.ghosts = ghostTrim(s.ghosts);
+    writeSave(s);
+  } catch (e) {}
+}
+beginRun();
 const raycaster = new THREE.Raycaster();
 const aim = new THREE.Vector2();
 const roomLabel = document.getElementById('room');
@@ -6485,6 +6630,7 @@ renderer.domElement.addEventListener('pointerdown', e => { if (!photo.on) throwB
 const overlay = document.getElementById('over');
 function restart(){
   won = false; SIM = createSim(level, {respawn: true, relics: startRelics(), mode: RUN_MODE}); p = SIM.p; SIM.moves = new Set(startMoves());
+  beginRun();
   attacker.alive = true; attacker.grp.visible = true;
   respawn(null); noteT = 0; overlay.style.display = 'none';
   document.getElementById('lvlbtns').style.display = 'none'; document.getElementById('restart').style.display = '';
@@ -6515,7 +6661,7 @@ function levelInfo(N){
   }
 })();
 // save: run gems are written to localStorage on a win (later items reuse this)
-function defaultSave(){ return {v:1, gems:{}, wallet:0, levels:{}, badges:{}, relics:{owned:[], equipped:[]}, sets:{}, cosmetics:{owned:[], worn:{}}, stats:{deaths:{}, runs:0}, settings:{muted:false}, daily:{last:'', streak:0, best:{}}, lore:[]}; }
+function defaultSave(){ return {v:1, gems:{}, wallet:0, levels:{}, badges:{}, relics:{owned:[], equipped:[]}, sets:{}, cosmetics:{owned:[], worn:{}}, stats:{deaths:{}, runs:0}, settings:{muted:false}, ghosts:{}, daily:{last:'', streak:0, best:{}}, lore:[]}; }
 function loadSave(){
   let s = null;
   try { s = JSON.parse(localStorage.getItem(SAVE_KEY)); } catch (e) { s = null; }
@@ -6684,6 +6830,7 @@ function trialText(){
 function onWin(){
   SOUNDS.win.forEach((f, i) => setTimeout(() => tone({freq: f, type: 'triangle', dur: 0.25, gain: 0.2}), i * 140));
   if (TRIAL_KIND) recordTrialCrossing();
+  saveGhost();
   saveWinGems();
   renderStars();
   checkBadges();
@@ -7212,7 +7359,19 @@ function frame(now){
   if (slide && !photo.on) SIM.slideReq = true;   // a slide press; simStep consumes it
   const whip = input.whip; input.whip = false;
   if (whip && !photo.on) SIM.whipReq = true;     // a whip press; simStep consumes it
-  if (!photo.on) simStep(level, SIM, {mx: wx, mz: wz, jump}, dt);
+  if (!photo.on){
+    // fixed steps (depth item 22): the frame's dt is split into whole sim steps; each step's input is recorded for the ghost.
+    // A jump press waits for the first step it can use, so a short frame does not drop it.
+    const fs = fixedSteps(simAcc, dt); simAcc = fs.acc;
+    pendingJump = pendingJump || jump;
+    for (let i = 0; i < fs.n && !SIM.won; i++){
+      const pk = packInput({mx: wx, mz: wz, jump: pendingJump && i === 0, slide: SIM.slideReq, whip: SIM.whipReq});
+      runRec.push(pk);
+      simStep(level, SIM, unpackInput(pk), GHOST_CFG.step);
+      ghostStep();
+    }
+    if (fs.n > 0) pendingJump = false;
+  }
   updateWhip();
   if (m>0.1) hero.rotation.y = Math.atan2(wx,wz);
   updateHero(m, dt);
@@ -7257,6 +7416,7 @@ function frame(now){
   relicGem.rotation.y = t*1.2;
 
   hero.position.set(p.x,p.y,p.z);
+  updateGhost();
   const R = photo.on ? photo.dist : PHOTO_CFG.gameDist, cp = Math.cos(pitch), sn = Math.sin(pitch);
   cam.position.set(p.x - fx*R*cp, p.y + 1.2 + R*sn, p.z - fz*R*cp);
   cam.lookAt(p.x + fx*1.5, p.y + 1.2, p.z + fz*1.5);

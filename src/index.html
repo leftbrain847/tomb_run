@@ -4967,7 +4967,10 @@ function simStep(lv, sim, input, dt){
     if (sim.slideT <= 1e-9){ sim.slideT = 0; sim.slideCool = MOVES.slide.cooldown; }
   }
   const slidePress = !!(input.slide || sim.slideReq); sim.slideReq = false;
-  if (slidePress && p.grounded && sim.moves.has('slide') && sim.slideT <= 0 && sim.slideCool <= 0){
+  // a jump ends the slide (depth item 13 fix): full height and walking speed, then a normal jump; the cooldown starts here as it does at a slide end
+  const jumpNow = !!input.jump && p.grounded;
+  if (jumpNow && sim.slideT > 0){ sim.slideT = 0; sim.slideCool = MOVES.slide.cooldown; }
+  if (slidePress && !jumpNow && p.grounded && sim.moves.has('slide') && sim.slideT <= 0 && sim.slideCool <= 0){
     sim.slideT = MOVES.slide.dur; sim.slideCool = MOVES.slide.cooldown;
   }
   const sliding = sim.slideT > 0;
@@ -5732,7 +5735,8 @@ function takePhoto(){
   document.body.appendChild(a); a.click(); a.remove();
   showToast('Photo saved');
 }
-addEventListener('keydown', e => { keys[e.code]=true; if(e.code==='Space'){ input.jump=true; e.preventDefault(); } if(e.code==='ShiftLeft'){ input.slide=true; } });
+addEventListener('keydown', e => { if(e.repeat && e.code==='ShiftLeft') return;   // holding Shift auto-repeats keydown: one press, one slide
+  keys[e.code]=true; if(e.code==='Space'){ input.jump=true; e.preventDefault(); } if(e.code==='ShiftLeft'){ input.slide=true; } });
 addEventListener('keyup', e => { keys[e.code]=false; });
 
 function makeStick(el, setter){
@@ -5778,6 +5782,8 @@ function segDist(px,py,ax,ay,bx,by){
 const SAVE_KEY = 'tomb_run_save_v1';
 // the relics a run starts with: equipped in the save, owned, within the slot count
 function startMoves(){ try { const s = loadSave(); return unlockedMoves(starTotals(s), clearedLevel()); } catch (e) { return []; } }
+// the slide button follows the save: re-checked on restart and after a win, not only at page load (depth item 13 fix)
+function syncSlideButton(){ document.getElementById('slide').hidden = !startMoves().includes('slide'); }
 function startRelics(){ try { const s = loadSave(); return equippedRelics(s, starTotals(s)); } catch (e) { return []; } }
 let SIM = createSim(level, {respawn: true, relics: startRelics(), mode: RUN_MODE}), p = SIM.p;
 SIM.moves = new Set(startMoves());   // unlocked moves (depth item 13); the createSim line stays as it was
@@ -5896,6 +5902,7 @@ renderer.domElement.addEventListener('pointerdown', e => { if (!photo.on) throwB
 const overlay = document.getElementById('over');
 function restart(){
   won = false; SIM = createSim(level, {respawn: true, relics: startRelics(), mode: RUN_MODE}); p = SIM.p; SIM.moves = new Set(startMoves());
+  syncSlideButton();
   attacker.alive = true; attacker.grp.visible = true;
   respawn(null); noteT = 0; overlay.style.display = 'none';
   document.getElementById('lvlbtns').style.display = 'none'; document.getElementById('restart').style.display = '';
@@ -6096,6 +6103,7 @@ function onWin(){
   saveWinGems();
   renderStars();
   checkBadges();
+  syncSlideButton();
   if (!DAILY_RUN) { try { localStorage.setItem(PROGRESS_KEY, String(Math.max(clearedLevel(), LEVEL_NO))); } catch (e) {} }
   overlay.children[0].textContent = TRIAL_KIND ? 'Trial: ' + OBSTACLES[TRIAL_KIND].name : 'Level ' + LEVEL_NO + ' cleared';
   overlay.children[1].textContent = TRIAL_KIND ? trialText() : 'Next is level ' + (LEVEL_NO+1) + '. Replay rolls a new layout.';

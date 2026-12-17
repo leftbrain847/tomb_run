@@ -5012,7 +5012,8 @@ function startSwingSim(lv, sim, mx, mz){
     if (key >= bk) continue;
     const [n, f] = a.land, dn = Math.hypot(n.x - p.x, n.z - p.z), df = Math.hypot(f.x - p.x, f.z - p.z);
     const to = dn < df ? f : n;
-    if (wallCrossSim(lv, p.x, p.z, a.x, a.z) || wallCrossSim(lv, a.x, a.z, to.x, to.z)) continue;   // no line of sight
+    // no line of sight: the swing travels the straight body->landing path, so that path must be clear too (corner nit)
+    if (wallCrossSim(lv, p.x, p.z, a.x, a.z) || wallCrossSim(lv, a.x, a.z, to.x, to.z) || wallCrossSim(lv, p.x, p.z, to.x, to.z)) continue;
     best = a; bk = key; bestTo = to;
   }
   if (!best) return false;

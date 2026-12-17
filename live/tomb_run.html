@@ -3709,6 +3709,7 @@ const RULES = {
 };
 // Hand-built level 1. Blades and jets are hazards; slabs and walls are as before.
 const HANDMADE = {
+  N: 1,
   gems: [
     {id:'g0', kind:'topaz',   x:5,    y:0.9,  z:14.5, room:0, risk:0},  // start floor
     {id:'g1', kind:'emerald', x:2.5,  y:0.9,  z:5.9,  room:1, risk:1},  // beside the stone pit
@@ -4422,6 +4423,21 @@ function placeGems(lv, N, seed){
 // at a checkpoint or the win, the gems picked up so far are safe
 function bankGems(sim){ for (const id of sim.got) sim.bank.add(id); sim.got.clear(); }
 
+// mastery stars (depth item 8): four per level, judged at the win
+const STARS = {
+  parTime(N, lv){ const rooms = lv.rooms ? lv.rooms.length : (lv.bounds || []).length || 1; return Math.round(12 + rooms*7 + N*0.4); },
+  list: ['finish', 'allGems', 'noDeath', 'par']
+};
+// the stars a finished run has earned: pure, from the sim's own counts
+function starsFor(lv, sim){
+  return {
+    finish: sim.won,
+    allGems: sim.bank.size === (lv.gems || []).length,
+    noDeath: sim.deaths === 0,
+    par: sim.t <= STARS.parTime(lv.N ?? 1, lv)
+  };
+}
+
 // Passability: a search over floor slabs from the start to the ruby (topology only, hazards ignored).
 function routeOK(lv){
   const S = lv.slabs, n = S.length, sp = lv.checkpoints[0], rp = lv.ruby;
@@ -4575,7 +4591,7 @@ function simStep(lv, sim, input, dt){
   if (!sim.won && Math.hypot(p.x - lv.ruby.x, p.z - lv.ruby.z) < 1.8){ sim.won = true; bankGems(sim); }
 }
 
-const TOMB = {GEMS, placeGems, bankGems, LIGHTING, PHYS, FAIR, RULES, OBSTACLES, HANDMADE, makeRng, generateLevel, buildTestLevel, routeOK, createSim, simStep, dieSim,
+const TOMB = {GEMS, placeGems, bankGems, STARS, starsFor, LIGHTING, PHYS, FAIR, RULES, OBSTACLES, HANDMADE, makeRng, generateLevel, buildTestLevel, routeOK, createSim, simStep, dieSim,
   assemble, genLayout, slabIndexAt, groundAtSim, canMoveSim, RW, worldRect};
 
 // ==== LEVEL GEN END ====
@@ -5215,12 +5231,45 @@ function saveWinGems(){
       s.gems[g.kind] = (s.gems[g.kind] || 0) + 1;
       s.wallet += GEMS.kinds[g.kind].value;
     }
-    s.levels[key] = {bestGems: [...new Set([...prev, ...SIM.bank])]};
+    const now = starsFor(level, SIM), old = (s.levels[key] && s.levels[key].stars) || {};
+    const best = {};
+    for (const k of STARS.list) best[k] = !!(old[k] || now[k]);
+    s.levels[key] = {...(s.levels[key] || {}), bestGems: [...new Set([...prev, ...SIM.bank])], stars: best};
     writeSave(s);
   } catch (e) { /* a save problem must never stop the game loop */ }
 }
+// best stars per level number (the best across seeds), and their total
+function starTotals(s){
+  const best = {};
+  for (const k of Object.keys(s.levels || {})){
+    const n = parseInt(k, 10), st = (s.levels[k] && s.levels[k].stars) || {};
+    best[n] = Math.max(best[n] || 0, STARS.list.filter(x => st[x]).length);
+  }
+  return Object.values(best).reduce((a, b) => a + b, 0);
+}
+function renderStars(){
+  const s = loadSave(), mine = (s.levels[LEVEL_NO + ':' + SEED] && s.levels[LEVEL_NO + ':' + SEED].stars) || {};
+  const labels = {finish: 'Cleared', allGems: 'All gems', noDeath: 'No deaths', par: 'Par time'};
+  let row = document.getElementById('stars');
+  if (!row){
+    row = document.createElement('div'); row.id = 'stars';
+    row.style.cssText = 'display:flex;gap:14px;font-size:20px;text-align:center';
+    overlay.insertBefore(row, document.getElementById('restart'));
+    const tot = document.createElement('div'); tot.id = 'startotal'; tot.style.cssText = 'font-size:13px;opacity:.7';
+    overlay.insertBefore(tot, document.getElementById('restart'));
+  }
+  row.textContent = '';
+  for (const k of STARS.list){
+    const cell = document.createElement('div');
+    cell.textContent = mine[k] ? '★' : '☆';
+    const l = document.createElement('div'); l.style.cssText = 'font-size:11px;opacity:.7'; l.textContent = labels[k];
+    cell.appendChild(l); row.appendChild(cell);
+  }
+  document.getElementById('startotal').textContent = 'Stars across levels: ' + starTotals(s);
+}
 function onWin(){
   saveWinGems();
+  renderStars();
   try { localStorage.setItem(PROGRESS_KEY, String(Math.max(clearedLevel(), LEVEL_NO))); } catch (e) {}
   overlay.children[0].textContent = 'Level ' + LEVEL_NO + ' cleared';
   overlay.children[1].textContent = 'Next is level ' + (LEVEL_NO+1) + '. Replay rolls a new layout.';

@@ -197,3 +197,7 @@ PR #15 also carries one line in docs/depth_plan.md. CLAUDE.md wants referee chan
 ## 28. Boss hazards: placeBoss overwrites the hazard's animation phase (found in item 21 PR b, existing since PR a)
 - placeBoss sets `h.phase = i` (the phase index) on each boss hazard. Blades and jets also use `h.phase` as their animation offset (`sin(TAU*t/period + h.phase)`, `jetOn`), so a boss blade or jet runs at a different timing from the one its build gave it.
 - This changes boss hit timing, so it is a difficulty effect, and I have not changed it. Options: (a) keep as is; (b) store the phase index as `h.bossPhase` and keep the build's animation offset (changes timing, so question 25 applies). Default: (a), so nothing changes until you pick.
+
+## 29. Item 17 PR d (light beams): not started in this run (Haiku builder 2026-12-17)
+- The run ended after item 21 PR b. Light beams (beam source, rotatable mirrors, receiver that opens the gate; solver tests; render) were not built. Their spec is in docs/depth_steps/05_phase4_5_modes_social_bosses.md, item 17 step 3.
+- Default: build it next, stacked on depth_21_boss_b, once the item 17 PR c and item 21 PR b reviews are in.

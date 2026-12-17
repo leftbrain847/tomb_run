@@ -57,3 +57,10 @@ PR #15 also carries one line in docs/depth_plan.md. CLAUDE.md wants referee chan
 
 ## Item 3 (relics) not started
 - Item 3 is high risk (it changes the sim). It needs an independent review by a fresh agent before merge. Not started in this run, because the run stopped after item 9. Next run: start from item 3 on a branch off depth_09_daily.
+
+## Item 3 (relics): decisions the builder made, with defaults
+- (a) jumpCount is a total (spring boots = 2 jumps), not an added count. Default: keep.
+- (b) The ward is reset on respawn as well as at each checkpoint. Default: keep.
+- (c) Idol of Greed (cost shields -99) clamps to 0 wards, and a death clears the whole bank. Default: keep.
+- (d) Gem worth under Hourglass (0.8x) and Greed (1.5x) is rounded to whole points. Default: keep.
+- (e) Relic fairness test uses the plain sim as its baseline: the log level already fails without relics (see item 6). Default: keep.

@@ -44,7 +44,7 @@ canvas{display:block}
 <button id="introOk" type="button">Got it</button>
 </div></div>
 
-<div id="levels" style="position:fixed;inset:0;background:#120e0b;color:#e8d9bf;z-index:10;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;font-family:system-ui,sans-serif;text-align:center"><div style="font-size:24px">Next level</div><div id="lvlinfo" style="font-size:14px;opacity:.85;max-width:320px;min-height:60px"></div><button id="lvlplay" type="button" class="lvlbtn">Play</button><button id="lvlreplay" type="button" class="lvlbtn" style="display:none">Replay</button><button id="lvldaily" type="button" class="lvlbtn">Daily tomb</button><button id="lvljournal" type="button" class="lvlbtn">Journal</button></div>
+<div id="levels" style="position:fixed;inset:0;background:#120e0b;color:#e8d9bf;z-index:10;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;font-family:system-ui,sans-serif;text-align:center"><div style="font-size:24px">Next level</div><div id="lvlinfo" style="font-size:14px;opacity:.85;max-width:320px;min-height:60px"></div><button id="lvlplay" type="button" class="lvlbtn">Play</button><button id="lvlreplay" type="button" class="lvlbtn" style="display:none">Replay</button><button id="lvldaily" type="button" class="lvlbtn">Daily tomb</button><button id="lvlrelics" type="button" class="lvlbtn">Relics</button><button id="lvljournal" type="button" class="lvlbtn">Journal</button></div>
 <div id="over" style="display:none;position:fixed;inset:0;background:rgba(18,14,11,.85);color:#e8d9bf;flex-direction:column;align-items:center;justify-content:center;gap:16px;z-index:5"><div style="font-size:24px">Game over</div><div style="font-size:14px;opacity:.7">You reached the ruby</div><button id="restart" style="padding:12px 28px;border-radius:24px;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.12);color:#e8d9bf;font-size:16px">Restart</button><div id="lvlbtns" style="display:none;gap:10px;flex-wrap:wrap;justify-content:center"><button id="nextlvl" type="button" class="lvlbtn">Next level</button><button id="replay" type="button" class="lvlbtn">Replay</button><button id="levelsback" type="button" class="lvlbtn">Level select</button></div></div><style>.lvlbtn{padding:10px 18px;border-radius:24px;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.12);color:#e8d9bf;font-size:15px}</style>
 <div id="camstick" class="stick"><div class="knob"></div></div>
 <div id="movestick" class="stick"><div class="knob"></div></div>
@@ -4625,7 +4625,7 @@ function pillarHitSim(lv, x, z, pad){
 function blockedSim(lv, sim, x, z){
   for (const h of lv.hazards) {
     const o = OBSTACLES[h.kind];
-    if (o.blocks && o.blocks(h, x, z, sim.t)) return true;
+    if (o.blocks && o.blocks(h, x, z, sim.ht)) return true;
   }
   return false;
 }
@@ -4633,35 +4633,107 @@ function canMoveSim(lv, sim, x, z, grounded){
   return inBoundsSim(lv, x, z) && !pillarHitSim(lv, x, z, 0.3) &&
     (!grounded || groundAtSim(lv, sim, x, z) !== null) && !blockedSim(lv, sim, x, z);
 }
-function createSim(lv, {respawn = false} = {}){
-  const cp = lv.checkpoints[0];
-  return {t: 0, p: {x: cp.x, y: cp.y, z: cp.z, vy: 0, grounded: true}, cp: 0, dead: null, event: null,
+// ---- relics (depth item 3): equippable perks with trade-offs. Each relic's mods and costs are merged into
+// sim.mods in createSim; with no relics equipped every mod is its default, so the sim plays as before.
+const RELICS = {
+  spring_boots: {name:'Spring Boots', mods:{jumpCount:2}, cost:{speedMult:0.92}, desc:'Double jump, slightly slower'},
+  feather: {name:'Feather Charm', mods:{gravityMult:0.82}, cost:{}, desc:'Floatier jumps'},
+  stonesight: {name:'Stonesight', mods:{crumbleDelayMult:1.6}, cost:{}, desc:'Crumbling stones hold longer'},
+  magnet: {name:'Gem Magnet', mods:{gemMagnetR:2.2}, cost:{}, desc:'Pulls nearby gems'},
+  hourglass: {name:'Hourglass', mods:{hazardTimeMult:0.85}, cost:{gemValueMult:0.8}, desc:'Hazards move slower, gems worth less'},
+  ward: {name:'Ward', mods:{shields:1}, cost:{}, desc:'Survive one hit per checkpoint'},
+  lantern: {name:'Lantern', mods:{torchRMult:1.6}, cost:{}, desc:'Bigger light radius'},
+  sprint: {name:'Sprinter Wraps', mods:{speedMult:1.12}, cost:{}, desc:'Faster'},
+  greed: {name:'Idol of Greed', mods:{gemValueMult:1.5}, cost:{shields:-99, noCheckpointBank:true}, desc:'Gems worth more, but a death loses all gems'}
+};
+const SLOTS = {base: 1, perStars: [12, 40, 90]};   // one more slot at each total star count
+const RELIC_UNLOCK = {spring_boots: 5, stonesight: 10};  // total stars that unlock a relic (gem sets and trials add more later)
+const RELIC_CFG = {pullSpeed: 8, shieldInvuln: 1};      // gem magnet pull (units/s); seconds of invulnerability after a ward breaks
+const RELIC_DEFAULTS = {jumpCount: 1, gravityMult: 1, speedMult: 1, crumbleDelayMult: 1, gemMagnetR: 0, hazardTimeMult: 1,
+  shields: 0, gemValueMult: 1, torchRMult: 1, noCheckpointBank: false};
+// one mod or cost into the merged set: booleans OR, jumpCount is a total (max), *Mult multiplies, counts add
+function addRelicMod(mods, key, v){
+  if (typeof v === 'boolean') mods[key] = mods[key] || v;
+  else if (key === 'jumpCount') mods[key] = Math.max(mods[key], v);
+  else if (/Mult$/.test(key)) mods[key] *= v;
+  else mods[key] = (mods[key] || 0) + v;
+}
+// a relic id is valid only as an own key of RELICS ("toString" and "constructor" are inherited, not relics)
+function isRelicId(id){ return typeof id === 'string' && Object.prototype.hasOwnProperty.call(RELICS, id); }
+// a relics record from a save: owned and equipped are arrays of known relic ids, anything else is dropped
+function normalizeRelics(rel){
+  const keep = list => Array.isArray(list) ? list.filter(isRelicId) : [];
+  const r = (rel && typeof rel === 'object') ? rel : {};
+  return {owned: keep(r.owned), equipped: keep(r.equipped)};
+}
+// the merged modifiers for a list of equipped relic ids (unknown ids are ignored)
+function relicMods(ids = []){
+  const mods = {...RELIC_DEFAULTS};
+  for (const id of (Array.isArray(ids) ? ids : [])){
+    if (!isRelicId(id)) continue;
+    const r = RELICS[id];
+    for (const k of Object.keys(r.mods)) addRelicMod(mods, k, r.mods[k]);
+    for (const k of Object.keys(r.cost)) addRelicMod(mods, k, r.cost[k]);
+  }
+  mods.shields = Math.max(0, mods.shields);
+  return mods;
+}
+// relic slots for a total star count
+function slotCount(stars){ return SLOTS.base + SLOTS.perStars.filter(n => stars >= n).length; }
+// relics unlocked by stars alone
+function unlockedRelics(stars){ return Object.keys(RELIC_UNLOCK).filter(id => stars >= RELIC_UNLOCK[id]); }
+// the relics to equip for a run: owned only, no duplicates, at most the slot count
+function equippedRelics(save, stars){
+  const rel = normalizeRelics(save && save.relics), owned = new Set([...unlockedRelics(stars), ...rel.owned]), out = [];
+  for (const id of rel.equipped){
+    if (owned.has(id) && isRelicId(id) && !out.includes(id) && out.length < slotCount(stars)) out.push(id);
+  }
+  return out;
+}
+// gem worth for a run: the kind's value times the run's gem multiplier, rounded to whole points
+function gemWorth(kind, mods){ return Math.round(GEMS.kinds[kind].value * ((mods && mods.gemValueMult) || 1)); }
+// pulls a gem a little toward the hero when it is inside the magnet radius R
+function pullGem(q, p, R, dt){
+  const d = Math.hypot(p.x - q.x, p.z - q.z);
+  if (d >= R || d < 1e-6) return;
+  const s = Math.min(d, RELIC_CFG.pullSpeed*dt) / d;
+  q.x += (p.x - q.x)*s; q.z += (p.z - q.z)*s;
+}
+function createSim(lv, {respawn = false, relics = []} = {}){
+  const cp = lv.checkpoints[0], mods = relicMods(relics);
+  return {t: 0, ht: 0, p: {x: cp.x, y: cp.y, z: cp.z, vy: 0, grounded: true}, cp: 0, dead: null, event: null,
     won: false, respawn, deaths: 0, gone: lv.slabs.map(() => false), touch: lv.slabs.map(() => null),
-    goneT: lv.slabs.map(() => null), got: new Set(), bank: new Set(), gemEvents: [], touchedPlank: false};
+    goneT: lv.slabs.map(() => null), got: new Set(), bank: new Set(), gemEvents: [], touchedPlank: false,
+    mods, relics: relics.slice(), shieldsLeft: mods.shields, invulnUntil: -Infinity, jumpsLeft: 0, gemPos: {}, notes: []};
 }
 function dieSim(lv, sim, reason, kind = null){
   sim.lastKill = kind || reason;
   if (!GEMS.keepOnDeath) sim.got.clear();   // gems since the last checkpoint reappear
+  if (sim.mods.noCheckpointBank) sim.bank.clear();  // Idol of Greed: a death loses every gem of the run
   if (!sim.respawn) { sim.dead = reason; return; }
   const cp = lv.checkpoints[sim.cp];
   Object.assign(sim.p, {x: cp.x, y: cp.y, z: cp.z, vy: 0, grounded: true});
+  sim.shieldsLeft = sim.mods.shields; sim.invulnUntil = -Infinity; sim.jumpsLeft = 0; sim.gemPos = {};
   sim.event = reason; sim.deaths++;
 }
 // one step (dt at most 0.05): (mx, mz) is a world direction of length at most 1; jump asks for a jump now
 function simStep(lv, sim, input, dt){
   if (sim.dead || sim.won) return;
   dt = Math.min(dt, 0.05);
-  const p = sim.p;
-  const sp = PHYS.SPEED*dt;
+  const p = sim.p, M = sim.mods;
+  const sp = PHYS.SPEED*M.speedMult*dt;
   let mx = input.mx || 0, mz = input.mz || 0;
   const m = Math.hypot(mx, mz); if (m > 1) { mx /= m; mz /= m; }
   const wasGrounded = p.grounded;
   if (canMoveSim(lv, sim, p.x + mx*sp, p.z, wasGrounded)) p.x += mx*sp;
   if (canMoveSim(lv, sim, p.x, p.z + mz*sp, wasGrounded)) p.z += mz*sp;
-  sim.t += dt;
+  sim.t += dt; sim.ht = sim.t*M.hazardTimeMult;
   const g = groundAtSim(lv, sim, p.x, p.z), gy = g === null ? -1e9 : g;
+  // the first jump needs ground, as before; extra jumps (spring boots) come back on landing and are spent in the air
+  if (p.grounded) sim.jumpsLeft = M.jumpCount - 1;
   if (input.jump && p.grounded) { p.vy = PHYS.JUMP; p.grounded = false; }
-  p.vy -= PHYS.G*dt; p.y += p.vy*dt;
+  else if (input.jump && sim.jumpsLeft > 0) { p.vy = PHYS.JUMP; sim.jumpsLeft--; }
+  p.vy -= PHYS.G*M.gravityMult*dt; p.y += p.vy*dt;
   if (p.vy <= 0 && p.y <= gy + 0.6) { p.y = gy; p.vy = 0; p.grounded = true; } else p.grounded = false;
   if ((slabIndexAt(lv, sim, p.x, p.z) < 0 && p.y < -0.5) || p.y < -12) { dieSim(lv, sim, 'fell', 'fell'); if (sim.dead) return; }
   // crumbling slabs: touched for delay seconds, then gone for back seconds
@@ -4672,24 +4744,32 @@ function simStep(lv, sim, input, dt){
     const under = slabIndexAt(lv, sim, p.x, p.z);
     if (under === i && p.grounded) { if (sim.touch[i] === null) sim.touch[i] = sim.t; if (s.plank) sim.touchedPlank = true; }
     else if (sim.touch[i] !== null) sim.touch[i] = null;
-    if (sim.touch[i] !== null && sim.t - sim.touch[i] > s.crumble.delay) { sim.gone[i] = true; sim.goneT[i] = sim.t; sim.touch[i] = null; }
+    if (sim.touch[i] !== null && sim.t - sim.touch[i] > s.crumble.delay*M.crumbleDelayMult) { sim.gone[i] = true; sim.goneT[i] = sim.t; sim.touch[i] = null; }
   }
   for (const g of (lv.gems || [])){
     if (sim.got.has(g.id) || sim.bank.has(g.id)) continue;
-    if (Math.hypot(p.x-g.x, p.z-g.z) < GEMS.R && Math.abs(p.y+0.9-g.y) < 1.0){ sim.got.add(g.id); sim.gemEvents.push(g.id); }
+    // the gem magnet (relic) pulls a gem toward the hero; the pulled spot lives in the sim, not in lv
+    let q = g;
+    if (M.gemMagnetR > 0){ q = sim.gemPos[g.id] || (sim.gemPos[g.id] = {x: g.x, z: g.z}); pullGem(q, p, M.gemMagnetR, dt); }
+    if (Math.hypot(p.x-q.x, p.z-q.z) < GEMS.R && Math.abs(p.y+0.9-g.y) < 1.0){ sim.got.add(g.id); sim.gemEvents.push(g.id); }
   }
   for (let i=sim.cp+1; i<lv.checkpoints.length; i++){
     const c = lv.checkpoints[i];
-    if (Math.hypot(p.x-c.x, p.z-c.z) < 1.5 && Math.abs(p.y-c.y) < 1.5){ sim.cp = i; bankGems(sim); }
+    if (Math.hypot(p.x-c.x, p.z-c.z) < 1.5 && Math.abs(p.y-c.y) < 1.5){
+      sim.cp = i; if (!M.noCheckpointBank) bankGems(sim); sim.shieldsLeft = M.shields;
+    }
   }
   for (const h of lv.hazards){
-    const r = OBSTACLES[h.kind].hit(h, p, sim.t);
+    const r = OBSTACLES[h.kind].hit(h, p, sim.ht);
+    if (r && sim.t < sim.invulnUntil) break;   // a ward was just used: no hit lands during its window
+    if (r && sim.shieldsLeft > 0){ sim.shieldsLeft--; sim.invulnUntil = sim.t + RELIC_CFG.shieldInvuln; sim.notes.push('Ward broke'); break; }
     if (r) { dieSim(lv, sim, r, h.kind); if (sim.dead) return; break; }
   }
   if (!sim.won && Math.hypot(p.x - lv.ruby.x, p.z - lv.ruby.z) < 1.8){ sim.won = true; bankGems(sim); }
 }
 
 const TOMB = {GEMS, placeGems, bankGems, STARS, starsFor, BADGES, BADGE_CFG, runStats, newBadges,
+  RELICS, SLOTS, RELIC_UNLOCK, RELIC_CFG, RELIC_DEFAULTS, relicMods, slotCount, unlockedRelics, equippedRelics, gemWorth, isRelicId, normalizeRelics,
   DAILY, LEADERBOARD, dailySpec, dailyUpdate, dailyShare, prevDay, localYmd, dayOfYear, fmtClock, LIGHTING, PHYS, FAIR, RULES, OBSTACLES, HANDMADE, makeRng, generateLevel, buildTestLevel, routeOK, createSim, simStep, dieSim,
   assemble, genLayout, slabIndexAt, groundAtSim, canMoveSim, RW, worldRect};
 
@@ -4915,7 +4995,7 @@ level.hazards.forEach(h => {
     const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.9,0.9,0.12,24), hubMat);
     disc.rotation.z = Math.PI/2; disc.position.y = -h.L; grp.add(disc);
     scene.add(grp);
-    addView(h, grp, () => { const a = h.amp*Math.sin(TAU*t/h.period + h.phase); grp.rotation.x = h.swing === 'x' ? 0 : a; grp.rotation.z = h.swing === 'x' ? -a : 0; });
+    addView(h, grp, () => { const a = h.amp*Math.sin(TAU*SIM.ht/h.period + h.phase); grp.rotation.x = h.swing === 'x' ? 0 : a; grp.rotation.z = h.swing === 'x' ? -a : 0; });
   } else if (h.kind === 'jets') {
     const jg = new THREE.Group(); jg.position.set(h.x, h.y+1.25, h.z); jg.rotation.y = Math.atan2(-h.dz, h.dx); scene.add(jg);
     const hole = new THREE.Mesh(new THREE.CylinderGeometry(0.35,0.35,0.08,16), toon({color:0x1a1210}));
@@ -4934,8 +5014,8 @@ level.hazards.forEach(h => {
       scene.add(sp); parts.push({sp, life: i/44, spd: 0.9+Math.random()*0.6, lat:(Math.random()-0.5)*0.5, vert:(Math.random()-0.5)*0.4});
     }
     addView(h, jg, () => {
-      const on = jetOn(h, t);
-      const untilOn = (h.period - ((t + h.phase) % h.period)) % h.period;
+      const on = jetOn(h, SIM.ht);
+      const untilOn = (h.period - ((SIM.ht + h.phase) % h.period)) % h.period;
       hole.material.color.setHex(!on && untilOn < FAIR.TELEGRAPH ? 0xff7a2a : 0x1a1210);
       flame.scale.x += ((on ? 1 : 0.02) - flame.scale.x) * Math.min(1, FRAME_DT*12);
       cones.forEach((c,i) => { c.scale.y = c.scale.z = 0.8 + 0.22*Math.sin(t*(21+i*7)+h.phase*3) + 0.08*Math.sin(t*47+i); });
@@ -4963,12 +5043,12 @@ level.hazards.forEach(h => {
       const q = fw(h, h.u0 + (h.u1-h.u0)*(k+0.5)/2, h.v0 + (h.v1-h.v0)*(i+0.5)/n);
       s.position.set(q.x, h.y, q.z); scene.add(s); spikes.push(s);
     }
-    addView(h, null, () => { const up = OBSTACLES.spikes.active(h, t); spikes.forEach(s => { s.position.y = h.y + (up ? 0.3 : -0.1); }); });
+    addView(h, null, () => { const up = OBSTACLES.spikes.active(h, SIM.ht); spikes.forEach(s => { s.position.y = h.y + (up ? 0.3 : -0.1); }); });
   } else if (h.kind === 'log') {
     const g = new THREE.Group(); g.rotation.y = frameYaw(h); scene.add(g);
     const log = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 2*h.v1, 14), woodMat);
     log.rotation.x = Math.PI/2; g.add(log);
-    addView(h, g, () => { const c = OBSTACLES.log.centre(h, t), q = fw(h, c.u, 0); g.position.set(q.x, c.y, q.z); });
+    addView(h, g, () => { const c = OBSTACLES.log.centre(h, SIM.ht), q = fw(h, c.u, 0); g.position.set(q.x, c.y, q.z); });
   } else if (h.kind === 'arrows') {
     const m = h.mounts[0];
     const launch = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.4, 0.4), boxMat);
@@ -4976,7 +5056,7 @@ level.hazards.forEach(h => {
     const bolt = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 0.9), bronzeMat);
     bolt.rotation.y = frameYaw(h); scene.add(bolt);
     addView(h, bolt, () => {
-      const m2 = (t + h.phase) % h.period;
+      const m2 = (SIM.ht + h.phase) % h.period;
       const flying = m2 < h.flight;
       bolt.visible = flying;
       if (flying) { const tip = h.side*(h.w/2 - h.speed*m2), q = fw(h, h.lu, tip); bolt.position.set(q.x, h.hz, q.z); }
@@ -4991,7 +5071,7 @@ level.hazards.forEach(h => {
     const ring = new THREE.Mesh(new THREE.RingGeometry(0.6, 0.9, 32), new THREE.MeshBasicMaterial({color:0xd8b070, transparent:true, opacity:0, depthWrite:false}));
     ring.rotation.x = -Math.PI/2; scene.add(ring);
     addView(h, b, () => {
-      const m2 = OBSTACLES.blocks.stage(h, t);
+      const m2 = OBSTACLES.blocks.stage(h, SIM.ht);
       const up = h.y + 3.0, down = h.y + 0.5;
       const y = m2 < 0.7 ? up : m2 < 0.9 ? up + (down - up)*(m2-0.7)/0.2 : m2 < 1.7 ? down : down + (up - down)*Math.min(1, (m2-1.7)/1.0);
       const c = fw(h, (h.u0+h.u1)/2, (h.v0+h.v1)/2);
@@ -5014,7 +5094,7 @@ level.hazards.forEach(h => {
     for (let k = 0; k < 4; k++) { const st = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.1, 8), trimMat); scene.add(st); studs.push({st, u: h.u0 + L*(k+0.5)/4}); }
     let lastC = null;
     addView(h, b, () => {
-      const c = OBSTACLES.sliding_wall.centre(h, t), q = fw(h, (h.u0+h.u1)/2, c);
+      const c = OBSTACLES.sliding_wall.centre(h, SIM.ht), q = fw(h, (h.u0+h.u1)/2, c);
       b.position.set(q.x, h.y + 1.1, q.z);
       strip.position.set(q.x, h.y + 2.2, q.z);
       // the strip glows brighter while the wall is moving
@@ -5030,7 +5110,7 @@ level.hazards.forEach(h => {
       scene.add(ball); balls.push(ball);
     }
     addView(h, null, () => {
-      const cs = OBSTACLES.boulder.centres(h, t);
+      const cs = OBSTACLES.boulder.centres(h, SIM.ht);
       balls.forEach((b, k) => { if (k < cs.length) { const q = fw(h, cs[k], 0); b.visible = true; b.position.set(q.x, h.y + h.radius, q.z); } else b.visible = false; });
     });
   }
@@ -5170,7 +5250,10 @@ function segDist(px,py,ax,ay,bx,by){
   return Math.hypot(wx-vx*h, wy-vy*h);
 }
 
-let SIM = createSim(level, {respawn: true}), p = SIM.p;
+const SAVE_KEY = 'tomb_run_save_v1';
+// the relics a run starts with: equipped in the save, owned, within the slot count
+function startRelics(){ try { const s = loadSave(); return equippedRelics(s, starTotals(s)); } catch (e) { return []; } }
+let SIM = createSim(level, {respawn: true, relics: startRelics()}), p = SIM.p;
 let won = false, theta = 0, pitch = 0.95, t = 0, last = performance.now();
 let FRAME_DT = 0.016;
 let boom = null, note = "", noteT = 0, shownLabel = "", FRAMES = 0;
@@ -5283,7 +5366,7 @@ fitCanvas();
 renderer.domElement.addEventListener('pointerdown', e => throwBoomerang(e.clientX, e.clientY));
 const overlay = document.getElementById('over');
 function restart(){
-  won = false; SIM = createSim(level, {respawn: true}); p = SIM.p;
+  won = false; SIM = createSim(level, {respawn: true, relics: startRelics()}); p = SIM.p;
   attacker.alive = true; attacker.grp.visible = true;
   respawn(null); noteT = 0; overlay.style.display = 'none';
   document.getElementById('lvlbtns').style.display = 'none'; document.getElementById('restart').style.display = '';
@@ -5313,7 +5396,6 @@ function levelInfo(N){
   }
 })();
 // save: run gems are written to localStorage on a win (later items reuse this)
-const SAVE_KEY = 'tomb_run_save_v1';
 function defaultSave(){ return {v:1, gems:{}, wallet:0, levels:{}, badges:{}, relics:{owned:[], equipped:[]}, cosmetics:{owned:[], worn:{}}, stats:{deaths:{}, runs:0}, settings:{muted:false}, daily:{last:'', streak:0, best:{}}}; }
 function loadSave(){
   let s = null;
@@ -5321,6 +5403,7 @@ function loadSave(){
   const d = defaultSave();
   if (!s || typeof s !== 'object') return d;
   for (const k of Object.keys(d)) if (s[k] === undefined || s[k] === null || typeof s[k] !== typeof d[k]) s[k] = d[k];
+  s.relics = normalizeRelics(s.relics);   // drops unknown or non-string ids; non-array lists become []
   return Object.assign(d, s);
 }
 function writeSave(s){ try { localStorage.setItem(SAVE_KEY, JSON.stringify(s)); } catch (e) {} }
@@ -5341,7 +5424,7 @@ function saveWinGems(){
       const g = GEM_BY_ID[id];
       if (!g || prev.includes(id)) continue;
       s.gems[g.kind] = (s.gems[g.kind] || 0) + 1;
-      s.wallet += GEMS.kinds[g.kind].value;
+      s.wallet += gemWorth(g.kind, SIM.mods);
     }
     const now = starsFor(level, SIM), old = (s.levels[key] && s.levels[key].stars) || {};
     const best = {};
@@ -5457,6 +5540,8 @@ document.getElementById('levelsback').addEventListener('click', e => { e.stopPro
 function updateWorld(){
   gemMeshes.forEach(({g, mesh}) => {
     mesh.visible = !(SIM.got.has(g.id) || SIM.bank.has(g.id));
+    const pulled = SIM.gemPos[g.id];
+    if (pulled){ mesh.position.x = pulled.x; mesh.position.z = pulled.z; } else { mesh.position.x = g.x; mesh.position.z = g.z; }
     mesh.rotation.y = t*1.5 + g.x;
     mesh.position.y = g.y + Math.sin(t*2 + g.z)*0.08;
   });
@@ -5526,7 +5611,10 @@ function soundHazards(){
   level.hazards.forEach((h, i) => {
     const o = OBSTACLES[h.kind], cfg = SOUNDS[h.kind];
     if (!o || !o.warn || !cfg || !cfg.warn) return;
-    const now = !!o.warn(h, SIM.t);
+    // timed stones switch on the sim clock (sim.t), the same clock updateWorld uses to fade and remove them;
+    // the other hazards keep the hazard clock (sim.ht)
+    const clock = h.kind === 'timed_stones' ? SIM.t : SIM.ht;
+    const now = !!o.warn(h, clock);
     if (now && !warnPrev[i]){
       const R = level.rooms[h.room], d = R ? Math.hypot(p.x - R.O.x, p.z - R.O.z) : 0;
       tone(Object.assign({}, cfg.warn, {scale: clamp(1 - d/14, 0, 1)}));
@@ -5625,6 +5713,44 @@ function openJournal(){
 }
 document.getElementById('journalbtn').addEventListener('click', e => { e.stopPropagation(); openJournal(); });
 document.getElementById('lvljournal').addEventListener('click', e => { e.stopPropagation(); openJournal(); });
+// ---- relics screen (depth item 3): owned relics as buttons; tap to equip into a free slot, tap again to take off
+function renderRelics(box){
+  const s = loadSave(), stars = starTotals(s), slots = slotCount(stars);
+  const rel = normalizeRelics(s.relics);
+  const owned = new Set([...unlockedRelics(stars), ...rel.owned]);
+  const eq = equippedRelics(s, stars);
+  box.textContent = '';
+  const head = document.createElement('div');
+  head.textContent = 'Relic slots: ' + eq.length + ' of ' + slots + ' used (' + stars + ' stars)';
+  box.appendChild(head);
+  for (const id of Object.keys(RELICS)){
+    const r = RELICS[id], on = eq.includes(id), locked = !owned.has(id);
+    const card = document.createElement('button'); card.type = 'button';
+    const need = RELIC_UNLOCK[id] !== undefined ? ' (unlocks at ' + RELIC_UNLOCK[id] + ' stars)' : ' (not found yet)';
+    card.textContent = r.name + (locked ? ' - locked' + need : '') + ' - ' + r.desc + (on ? ' [equipped]' : '');
+    card.disabled = locked;
+    card.addEventListener('click', e => {
+      e.stopPropagation();
+      const next = on ? eq.filter(x => x !== id) : (eq.length < slots ? [...eq, id] : eq);
+      s.relics = {owned: rel.owned, equipped: next}; writeSave(s); renderRelics(box);
+    });
+    box.appendChild(card);
+  }
+}
+function openRelics(){
+  let r = document.getElementById('relics');
+  if (!r){
+    r = document.createElement('div'); r.id = 'relics';
+    r.style.cssText = 'display:none;position:fixed;inset:0;z-index:12;background:rgba(18,14,11,.94);color:#e8d9bf;font-family:system-ui,sans-serif;padding:18px;box-sizing:border-box;overflow-y:auto';
+    const close = document.createElement('button'); close.type = 'button'; close.textContent = 'Close';
+    close.addEventListener('click', e => { e.stopPropagation(); r.style.display = 'none'; });
+    const box = document.createElement('div'); box.id = 'relics-body';
+    r.appendChild(close); r.appendChild(box); document.body.appendChild(r);
+  }
+  renderRelics(document.getElementById('relics-body'));
+  r.style.display = 'block';
+}
+document.getElementById('lvlrelics').addEventListener('click', e => { e.stopPropagation(); openRelics(); });
 
 // ---- gems: one mesh per gem, hidden once picked up; a sparkle burst and "+value" on pickup; run total top-right
 const GEM_BY_ID = Object.fromEntries((level.gems || []).map(g => [g.id, g]));
@@ -5647,11 +5773,11 @@ function gemPickup(g){
     sp.scale.set(0.25, 0.25, 1); sp.position.set(g.x, g.y, g.z); scene.add(sp);
     sparkles.push({sp, vx: Math.cos(k) * 0.8, vy: 2.2, vz: Math.sin(k) * 0.8, life: 0.4});
   }
-  note = '+' + GEMS.kinds[g.kind].value; noteT = 1;
+  note = '+' + gemWorth(g.kind, SIM.mods); noteT = 1;
 }
 function runGemValue(){
   let v = 0;
-  for (const id of new Set([...SIM.bank, ...SIM.got])) v += GEMS.kinds[GEM_BY_ID[id].kind].value;
+  for (const id of new Set([...SIM.bank, ...SIM.got])) v += gemWorth(GEM_BY_ID[id].kind, SIM.mods);
   return v;
 }
 const SHOT = QS.has('shot');
@@ -5681,6 +5807,7 @@ function frame(now){
   updateWorld(dt);
   const gemEvs = SIM.gemEvents.splice(0);
   if (!SIM.event) gemEvs.forEach(id => { const g = GEM_BY_ID[id]; if (g) gemPickup(g); });
+  SIM.notes.splice(0).forEach(n => { note = n; noteT = 1.5; });
   sparkles.forEach(sk => { sk.life -= dt; sk.sp.position.x += sk.vx*dt; sk.sp.position.y += sk.vy*dt; sk.sp.position.z += sk.vz*dt; sk.sp.material.opacity = Math.max(0, sk.life/0.4); });
   for (let i = sparkles.length - 1; i >= 0; i--) if (sparkles[i].life <= 0){ scene.remove(sparkles[i].sp); sparkles[i].sp.material.dispose(); sparkles.splice(i, 1); }
   const gemEl = document.getElementById('gems');
@@ -5695,6 +5822,7 @@ function frame(now){
   });
   const tch = LIGHTING.torchFor(LB, t);
   heroTorch.distance = tch.distance;
+  heroTorch.distance *= SIM.mods.torchRMult;   // lantern relic (1 with none equipped)
   heroTorch.intensity = tch.intensity;
   lights.forEach((l,i)=>{ l.intensity = LIGHT.torch + Math.sin(t*10+i*1.7)*LIGHT.flicker + Math.sin(t*23+i)*LIGHT.flicker/3; });
   relicGem.rotation.y = t*1.2;

@@ -82,14 +82,14 @@ test('depth 13 review: a slide then a jump gains at most the momentum carry over
   const B = T.createSim(lv, {respawn: false, moves: ['slide']});
   Object.assign(B.p, {x: spot.x, y: spot.y, z: spot.z, vy: 0, grounded: true});
   T.simStep(lv, B, {mx: R.dir.x, mz: R.dir.z, jump: true}, DT);
-  for (let i = 0; i < 200 && !B.p.grounded; i++) T.simStep(lv, B, {mx: R.dir.x, mz: R.dir.z}, DT);
+  let airSteps = 0;   // the steps after the jump step until landing: the only steps the carry can act on before the test stops
+  for (let i = 0; i < 200 && !B.p.grounded; i++){ T.simStep(lv, B, {mx: R.dir.x, mz: R.dir.z}, DT); airSteps++; }
   const dB = Math.hypot(B.p.x - spot.x, B.p.z - spot.z);
 
   assert.ok(dB > 2.5, `a walking jump covers real distance: ${dB}`);
-  const air = 2 * T.PHYS.JUMP / T.PHYS.G;   // time in the air of a jump from flat ground
-  const bound = T.MOMENTUM.slideJumpCarry * (T.MOVES.slide.speedMult - 1) * T.PHYS.SPEED * air;
+  const bound = T.MOMENTUM.slideJumpCarry * (T.MOVES.slide.speedMult - 1) * T.PHYS.SPEED * airSteps * DT;   // the carry's extra speed over the measured air time
   assert.ok(dA > dB, `the carry adds ground: slide-jump ${dA} vs walking jump ${dB}`);
-  assert.ok(dA <= dB + bound + 0.05, `slide-jump ${dA} gains at most the carry over walking jump ${dB} (bound ${bound.toFixed(3)})`);
+  assert.ok(dA <= dB + bound + 0.01, `slide-jump ${dA} gains at most the carry over walking jump ${dB} (bound ${bound.toFixed(3)}, ${airSteps} air steps)`);
 });
 
 test('depth 13 review: Shift keydown ignores auto-repeat (e.repeat guard in source)', () => {

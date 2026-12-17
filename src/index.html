@@ -59,7 +59,7 @@ body.photo > *:not(canvas):not(#photobar):not(#camstick):not(#movestick){visibil
 </div></div>
 
 <div id="levels" style="position:fixed;inset:0;background:#120e0b;color:#e8d9bf;z-index:10;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;font-family:system-ui,sans-serif;text-align:center"><div style="font-size:24px">Next level</div><div id="lvlinfo" style="font-size:14px;opacity:.85;max-width:320px;min-height:60px"></div><button id="lvlplay" type="button" class="lvlbtn">Play</button><button id="lvlreplay" type="button" class="lvlbtn" style="display:none">Replay</button><button id="lvldaily" type="button" class="lvlbtn">Daily tomb</button><button id="lvlrelics" type="button" class="lvlbtn">Relics</button>
-<button id="lvlwardrobe" type="button" class="lvlbtn">Wardrobe</button><button id="lvlcamp" type="button" class="lvlbtn">Camp</button><button id="lvlmap" type="button" class="lvlbtn">World map</button><button id="lvlendless" type="button" class="lvlbtn">Endless</button><button id="lvlmode" type="button" class="lvlbtn">Mode</button><button id="lvltrials" type="button" class="lvlbtn">Trials</button><div id="trialbox" style="display:none;flex-direction:column;gap:6px;max-height:50vh;overflow:auto;width:min(92vw,360px)"></div><button id="lvljournal" type="button" class="lvlbtn">Journal</button></div>
+<button id="lvlwardrobe" type="button" class="lvlbtn">Wardrobe</button><button id="lvlcamp" type="button" class="lvlbtn">Camp</button><button id="lvlmap" type="button" class="lvlbtn">World map</button><button id="lvlendless" type="button" class="lvlbtn">Endless</button><button id="lvlweekly" type="button" class="lvlbtn">Weekly expedition</button><button id="lvlmode" type="button" class="lvlbtn">Mode</button><button id="lvltrials" type="button" class="lvlbtn">Trials</button><div id="trialbox" style="display:none;flex-direction:column;gap:6px;max-height:50vh;overflow:auto;width:min(92vw,360px)"></div><button id="lvljournal" type="button" class="lvlbtn">Journal</button></div>
 <div id="over" style="display:none;position:fixed;inset:0;background:rgba(18,14,11,.85);color:#e8d9bf;flex-direction:column;align-items:center;justify-content:center;gap:16px;z-index:5"><div style="font-size:24px">Game over</div><div style="font-size:14px;opacity:.7">You reached the ruby</div><button id="restart" style="padding:12px 28px;border-radius:24px;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.12);color:#e8d9bf;font-size:16px">Restart</button><div id="lvlbtns" style="display:none;gap:10px;flex-wrap:wrap;justify-content:center"><button id="nextlvl" type="button" class="lvlbtn">Next level</button><button id="replay" type="button" class="lvlbtn">Replay</button><button id="levelsback" type="button" class="lvlbtn">Level select</button></div></div><style>.lvlbtn{padding:10px 18px;border-radius:24px;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.12);color:#e8d9bf;font-size:15px}</style>
 <div id="camstick" class="stick"><div class="knob"></div></div>
 <div id="movestick" class="stick"><div class="knob"></div></div>
@@ -3854,6 +3854,26 @@ const ENDLESS = {startN: 2, livesStart: 3, lifeEvery: 5};
 function endlessLivesAt(depth){ return ENDLESS.livesStart + Math.floor(Math.max(0, depth - ENDLESS.startN) / ENDLESS.lifeEvery); }
 function endlessNext(N, seed){ return {N: N + 1, seed: (makeRng(seed)() * 4294967296) >>> 0}; }
 
+// weekly expedition (depth item 10): five levels for the ISO week, one shared pool of lives, and a score of total time
+// plus a penalty for each death (lower is better). Level i is base + week % mod; its seed comes from the week's stream.
+const WEEKLY = {stages: [[10, 5], [14, 7], [18, 9], [22, 11], [26, 13]], lives: 5, deathPenalty: 30};
+function isoWeek(date){
+  const d = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+  const day = d.getUTCDay() || 7;
+  d.setUTCDate(d.getUTCDate() + 4 - day);
+  const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+  return {year: d.getUTCFullYear(), week: Math.ceil(((d - yearStart) / 86400000 + 1) / 7)};
+}
+function weeklySpec(date){
+  const {year, week} = isoWeek(date), rng = makeRng((year * 100 + week) >>> 0);
+  const key = year + '-W' + String(week).padStart(2, '0');
+  const levels = WEEKLY.stages.map(([base, mod]) => ({N: base + week % mod, seed: (rng() * 4294967296) >>> 0}));
+  return {key, year, week, levels, lives: WEEKLY.lives};
+}
+// the score of a finished expedition: total time plus the death penalty (lower is better)
+function weeklyScore(totalSeconds, deaths){ return Math.round((totalSeconds + WEEKLY.deathPenalty * deaths) * 10) / 10; }
+function weeklyShare(key, score){ return 'Weekly expedition ' + key + ': ' + score.toFixed(1) + ' s'; }
+
 // lighting bands by level (depth item 26): deeper tombs are darker, with a shorter hero torch
 const LIGHTING = {
   bands: [
@@ -5528,7 +5548,7 @@ const TOMB = {COSMETICS, COSMETIC_DEFAULTS, cosmeticOwned, wornCosmetic, buyCosm
   RELICS, SLOTS, RELIC_UNLOCK, RELIC_CFG, RELIC_DEFAULTS, relicMods, slotCount, unlockedRelics, equippedRelics, gemWorth,
   SECRETS, placeSecrets, secretStepSim, segDist, KEYS, placeDoors, routeOKKeys, keyStepSim,
   LORE, LORE_CFG, loreSlot, loreComplete, placeTablet, tabletStepSim, SAVE_KEY_V1,
-  CAMP, CAMP_CFG, MAP, mapState, ENDLESS, endlessLivesAt, endlessNext,
+  CAMP, CAMP_CFG, MAP, mapState, ENDLESS, endlessLivesAt, endlessNext, WEEKLY, isoWeek, weeklySpec, weeklyScore, weeklyShare,
   DAILY, LEADERBOARD, dailySpec, dailyUpdate, dailyShare, prevDay, localYmd, dayOfYear, fmtClock, LIGHTING, PHYS, FAIR, RULES, OBSTACLES, HANDMADE, makeRng, generateLevel, buildTestLevel, routeOK, createSim, simStep, dieSim,
   assemble, genLayout, slabIndexAt, groundAtSim, canMoveSim, RW, worldRect,
   BIOMES, biomeOf, biomeWeight, biomeDecor, DECOR, BIOME_DECOR, MOVES, unlockedMoves};
@@ -6170,6 +6190,7 @@ function openWorldMap(){
 }
 document.getElementById('lvlmap').addEventListener('click', e => { e.stopPropagation(); openWorldMap(); });
 document.getElementById('lvlendless').addEventListener('click', e => { e.stopPropagation(); location.search = '?level=' + ENDLESS.startN + '&seed=' + (Math.floor(Math.random() * 2147483647) >>> 0) + '&endless=1'; });
+document.getElementById('lvlweekly').addEventListener('click', e => { e.stopPropagation(); const wk = weeklySpec(new Date()), f = wk.levels[0]; location.search = '?level=' + f.N + '&seed=' + f.seed + '&weekly=1&stage=0&total=0&deaths=0&lives=' + wk.lives; });
 heroRig.head.add(hatGroup); hatGroup.position.set(0, 0.25, 0);
 
 
@@ -6336,10 +6357,36 @@ function endlessAdvance(){
   } catch (e) {}
   return {nx, lives};
 }
+// ---- weekly expedition (depth item 10): ?weekly=1 runs the five stages in order. Time, deaths and lives carry in the URL.
+const WEEKLY_MODE = QS.get('weekly') === '1';
+const WEEKLY_RUN = {stage: parseInt(QS.get('stage'), 10) || 0, total: parseFloat(QS.get('total')) || 0,
+  deaths: parseInt(QS.get('deaths'), 10) || 0, lives: QS.has('lives') ? parseInt(QS.get('lives'), 10) : WEEKLY.lives};
+function weeklyHud(){
+  if (!WEEKLY_MODE || !endlessHud) return;
+  endlessHud.hidden = false;
+  endlessHud.textContent = 'Stage ' + (WEEKLY_RUN.stage + 1) + ' of ' + WEEKLY.stages.length + '  lives ' + WEEKLY_RUN.lives + '  time ' + WEEKLY_RUN.total.toFixed(1) + ' s';
+}
+weeklyHud();
+function weeklyDeath(){
+  if (!WEEKLY_MODE) return false;
+  WEEKLY_RUN.deaths += 1; WEEKLY_RUN.lives -= 1; weeklyHud();
+  if (WEEKLY_RUN.lives > 0) return false;
+  note = 'Expedition over: out of lives'; noteT = 2.5;
+  setTimeout(() => { location.search = ''; }, 2500);
+  return true;
+}
+function saveWeeklyBest(key, score){
+  try {
+    const sv = loadSave(); sv.weekly = sv.weekly || {};
+    const old = sv.weekly[key];
+    if (!old || score < old.best){ sv.weekly[key] = {best: score}; writeSave(sv); }
+  } catch (e) {}
+}
 function respawn(reason){
   playDeath(reason);
   if (SIM.permadeath) { runOver(); return; }   // hardcore: no respawn
   if (endlessDeath()) return;   // endless: out of lives
+  if (weeklyDeath()) return;    // weekly expedition: out of lives (depth item 10)
   const cp = level.checkpoints[SIM.cp];
   attacker.aggro = false; attacker.x = level.attacker.x; attacker.z = level.attacker.z;
   if (boom) { scene.remove(boom.mesh); boom = null; }
@@ -6645,6 +6692,21 @@ function onWin(){
     overlay.children[0].textContent = 'Depth ' + LEVEL_NO + ' cleared';
     overlay.children[1].textContent = 'Going down to depth ' + adv.nx.N + '...';
     setTimeout(() => { location.search = '?level=' + adv.nx.N + '&seed=' + adv.nx.seed + '&endless=1&lives=' + adv.lives; }, 1200);
+    return;
+  }
+  if (WEEKLY_MODE){   // weekly expedition: the next stage, or the score at the last one (depth item 10)
+    const wk = weeklySpec(new Date()), total = WEEKLY_RUN.total + (SIM.t || 0);
+    if (WEEKLY_RUN.stage + 1 < wk.levels.length){
+      const nx = wk.levels[WEEKLY_RUN.stage + 1];
+      overlay.children[0].textContent = 'Stage ' + (WEEKLY_RUN.stage + 1) + ' of ' + wk.levels.length + ' cleared';
+      overlay.children[1].textContent = 'Next stage: level ' + nx.N + '...';
+      setTimeout(() => { location.search = '?level=' + nx.N + '&seed=' + nx.seed + '&weekly=1&stage=' + (WEEKLY_RUN.stage + 1) + '&total=' + total.toFixed(2) + '&deaths=' + WEEKLY_RUN.deaths + '&lives=' + WEEKLY_RUN.lives; }, 1200);
+    } else {
+      const score = weeklyScore(total, WEEKLY_RUN.deaths);
+      saveWeeklyBest(wk.key, score);
+      overlay.children[0].textContent = 'Expedition done: ' + score.toFixed(1) + ' s';
+      overlay.children[1].textContent = weeklyShare(wk.key, score);
+    }
     return;
   }
   if (!DAILY_RUN) { try { localStorage.setItem(PROGRESS_KEY, String(Math.max(clearedLevel(), LEVEL_NO))); } catch (e) {} }

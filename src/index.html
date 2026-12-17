@@ -4422,53 +4422,7 @@ function placeGems(lv, N, seed){
       gems.push({id: 'g' + gems.length, kind, x: spot.x, y, z: spot.z, room: ri, risk: spot.risk});
     }
   }
-  // gem sets (depth item 2): one set gem on each listed level, at a risk-1 spot. It comes from its own rng (per level and set),
-  // so the main gems and the layout are unchanged
-  Object.keys(SETS).forEach((setId, si) => {
-    const set = SETS[setId];
-    if (!set.levels.includes(N)) return;
-    const srng = makeRng(((N*SET_CFG.mult) ^ SET_CFG.salt ^ Math.imul(si + 1, 0x9e3779b9)) >>> 0);
-    for (let c = 0; c < SET_CFG.tries; c++){
-      const ri = 1 + Math.floor(srng() * Math.max(1, lv.rooms.length - 1));
-      const R = lv.rooms[ri];
-      if (!R || R.type === 'stairs') continue;
-      const u = 0.8 + srng() * Math.max(0, R.l - 1.6), v = (srng() - 0.5) * Math.max(0, R.w - 1.2);
-      const w = RW(R, u, v);
-      if (!standable(w.x, w.z) || gemRisk(lv, ri, u) !== SET_CFG.risk) continue;
-      const floor = groundAtSim(lv, sim, w.x, w.z);
-      gems.push({id: 'set_' + setId + '_' + N, kind: set.gem, x: w.x, y: floor + 0.9, z: w.z, room: ri, risk: SET_CFG.risk, set: setId});
-      return;
-    }
-  });
   return gems;
-}
-// gem sets: which level numbers hold each set's gem; collecting them all grants the reward relic
-const SETS = {
-  sand_sapphires:  {gem:'sapphire', count:5, levels:[3, 7, 11, 15, 19], reward:'feather'},
-  jungle_emeralds: {gem:'emerald',  count:5, levels:[4, 9, 14, 19, 24], reward:'magnet'},
-  temple_topaz:    {gem:'topaz',    count:5, levels:[2, 6, 10, 14, 18], reward:'ward'},
-  dune_sapphires:  {gem:'sapphire', count:5, levels:[8, 13, 17, 21, 25], reward:'lantern'},
-  ruin_emeralds:   {gem:'emerald',  count:5, levels:[12, 16, 20, 28, 32], reward:'sprint'},
-  deep_topaz:      {gem:'topaz',    count:5, levels:[22, 26, 30, 34, 38], reward:'hourglass'}
-};
-// rare gems (diamond, ruby shard) are never set gems: the rare-gem rule (depth item 1) is risk 2 only
-const SET_CFG = {risk: 1, salt: 0x51ed, mult: 7919, tries: 400};
-// credit one set gem found on a level (sv is a save): returns the relic granted now, or null
-function creditSet(sv, setId, level){
-  const set = SETS[setId];
-  if (!set) return null;
-  sv.sets = sv.sets || {};
-  const have = sv.sets[setId] = sv.sets[setId] || [];
-  if (set.levels.includes(level) && !have.includes(level)) have.push(level);
-  const done = set.levels.filter(l => have.includes(l)).length >= set.count;
-  if (!done || sv.relics.owned.includes(set.reward)) return null;
-  sv.relics.owned.push(set.reward);
-  return set.reward;
-}
-// the progress row for a set, one dot per level: filled when found
-function setDots(sv, setId){
-  const set = SETS[setId], have = (sv.sets && sv.sets[setId]) || [];
-  return set.levels.map(l => have.includes(l) ? '\u25cf' : '\u25cb').join('');
 }
 // at a checkpoint or the win, the gems picked up so far are safe
 function bankGems(sim){ for (const id of sim.got) sim.bank.add(id); sim.got.clear(); }
@@ -4806,7 +4760,7 @@ function simStep(lv, sim, input, dt){
   if (!sim.won && Math.hypot(p.x - lv.ruby.x, p.z - lv.ruby.z) < 1.8){ sim.won = true; bankGems(sim); }
 }
 
-const TOMB = {GEMS, placeGems, bankGems, SETS, SET_CFG, creditSet, setDots, STARS, starsFor, BADGES, BADGE_CFG, runStats, newBadges,
+const TOMB = {GEMS, placeGems, bankGems, STARS, starsFor, BADGES, BADGE_CFG, runStats, newBadges,
   RELICS, SLOTS, RELIC_UNLOCK, RELIC_CFG, RELIC_DEFAULTS, relicMods, slotCount, unlockedRelics, equippedRelics, gemWorth,
   DAILY, LEADERBOARD, dailySpec, dailyUpdate, dailyShare, prevDay, localYmd, dayOfYear, fmtClock, LIGHTING, PHYS, FAIR, RULES, OBSTACLES, HANDMADE, makeRng, generateLevel, buildTestLevel, routeOK, createSim, simStep, dieSim,
   assemble, genLayout, slabIndexAt, groundAtSim, canMoveSim, RW, worldRect};
@@ -5434,7 +5388,7 @@ function levelInfo(N){
   }
 })();
 // save: run gems are written to localStorage on a win (later items reuse this)
-function defaultSave(){ return {v:1, gems:{}, wallet:0, levels:{}, badges:{}, relics:{owned:[], equipped:[]}, sets:{}, cosmetics:{owned:[], worn:{}}, stats:{deaths:{}, runs:0}, settings:{muted:false}, daily:{last:'', streak:0, best:{}}}; }
+function defaultSave(){ return {v:1, gems:{}, wallet:0, levels:{}, badges:{}, relics:{owned:[], equipped:[]}, cosmetics:{owned:[], worn:{}}, stats:{deaths:{}, runs:0}, settings:{muted:false}, daily:{last:'', streak:0, best:{}}}; }
 function loadSave(){
   let s = null;
   try { s = JSON.parse(localStorage.getItem(SAVE_KEY)); } catch (e) { s = null; }
@@ -5457,20 +5411,17 @@ function saveWinGems(){
     const s = loadSave(), key = LEVEL_NO + ':' + SEED;
     const prev = (s.levels[key] && s.levels[key].bestGems) || [];
     // credit only gems this seed has not already paid out (a replay of the same seed must not pay twice)
-    const rewards = [];
     for (const id of SIM.bank){
       const g = GEM_BY_ID[id];
       if (!g || prev.includes(id)) continue;
       s.gems[g.kind] = (s.gems[g.kind] || 0) + 1;
       s.wallet += gemWorth(g.kind, SIM.mods);
-      if (g.set){ const r = creditSet(s, g.set, LEVEL_NO); if (r) rewards.push(r); }
     }
     const now = starsFor(level, SIM), old = (s.levels[key] && s.levels[key].stars) || {};
     const best = {};
     for (const k of STARS.list) best[k] = !!(old[k] || now[k]);
     s.levels[key] = {...(s.levels[key] || {}), bestGems: [...new Set([...prev, ...SIM.bank])], stars: best};
     writeSave(s);
-    if (rewards.length) showToast('Relic unlocked: ' + rewards.map(id => RELICS[id].name).join(', '));
   } catch (e) { /* a save problem must never stop the game loop */ }
 }
 // best stars per level number (the best across seeds), and their total
@@ -5512,19 +5463,17 @@ function checkBadges(){
     showBadgeToast(earned);
   } catch (e) { /* a badge problem must never stop the win screen */ }
 }
-function showBadgeToast(list){ showToast('Badge: ' + list.map(b => b.name).join(', ')); }
-// one toast line at the bottom of the screen; the badge and set rewards share it
-function showToast(text){
+function showBadgeToast(list){
   let el = document.getElementById('badge-toast');
   if (!el){
     el = document.createElement('div'); el.id = 'badge-toast';
     el.style.cssText = 'position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:9;padding:10px 16px;border-radius:14px;background:rgba(18,14,11,.9);color:#ffd98a;font-family:system-ui,-apple-system,sans-serif;font-size:15px;pointer-events:none;display:none';
     document.body.appendChild(el);
   }
-  el.textContent = text;
+  el.textContent = 'Badge: ' + list.map(b => b.name).join(', ');
   el.style.display = 'block';
-  clearTimeout(showToast.timer);
-  showToast.timer = setTimeout(() => { el.style.display = 'none'; }, BADGE_CFG.toastMs);
+  clearTimeout(showBadgeToast.timer);
+  showBadgeToast.timer = setTimeout(() => { el.style.display = 'none'; }, BADGE_CFG.toastMs);
 }
 // the daily record and its win panel: streak, time and a copyable share line
 function saveDaily(){
@@ -5690,11 +5639,6 @@ function journalTab(name){
       t.appendChild(tr);
     }
     box.appendChild(t);
-    for (const id of Object.keys(SETS)){
-      const row = document.createElement('div'), reward = RELICS[SETS[id].reward];
-      row.textContent = id.replace(/_/g, ' ') + '  ' + setDots(sv, id) + '  reward: ' + (reward ? reward.name : '?');
-      box.appendChild(row);
-    }
   } else if (name === 'levels'){
     const rows = Object.keys(sv.levels || {}).map(k => {
       const [n, seed] = k.split(':'), st = (sv.levels[k].stars) || {}, found = (sv.levels[k].bestGems || []).length;

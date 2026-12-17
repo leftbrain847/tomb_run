@@ -5,6 +5,12 @@ html,body{margin:0;height:100%;overflow:hidden;background:#120e0b;touch-action:n
 canvas{display:block}
 #room{position:fixed;top:14px;left:14px;color:#e8d9bf;font-size:14px;pointer-events:none}
 #gems{position:fixed;top:56px;right:14px;color:#e8d9bf;font-size:14px;pointer-events:none}
+#journalbtn{position:fixed;top:130px;right:14px;z-index:4;width:34px;height:34px;border-radius:50%;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.12);font-size:16px;padding:0}
+#journal{display:none;position:fixed;inset:0;z-index:7;background:rgba(18,14,11,.94);color:#e8d9bf;font-family:system-ui,-apple-system,sans-serif;padding:18px;box-sizing:border-box;overflow-y:auto}
+#journal .tabs button{margin-right:6px;padding:8px 12px;border-radius:18px;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.1);color:#e8d9bf;font-size:14px}
+#journal table{border-collapse:collapse;width:100%;font-size:14px;margin-top:12px}
+#journal td,#journal th{border-bottom:1px solid rgba(255,255,255,.12);padding:6px 4px;text-align:left}
+#journal .unknown{color:#6b6257}
 #mute{position:fixed;top:88px;right:14px;z-index:4;width:34px;height:34px;border-radius:50%;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.12);font-size:16px;padding:0}
 .stick{position:fixed;bottom:28px;width:124px;height:124px;border-radius:50%;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.22)}
 .knob{position:absolute;left:50%;top:50%;width:50px;height:50px;margin:-25px 0 0 -25px;border-radius:50%;background:rgba(255,255,255,.3)}
@@ -23,6 +29,7 @@ canvas{display:block}
 <div id="room">room_1</div>
 <div id="gems">💎 0</div>
 <button id="mute" type="button" aria-label="sound on or off">🔊</button>
+<button id="journalbtn" type="button" aria-label="explorer journal">📖</button>
 <div id="banner" class="hide" role="status">Built with Haiku 5.5</div>
 <button id="help" type="button" aria-label="How to play">?</button>
 <div id="intro" role="dialog" aria-labelledby="introTitle"><div class="card">
@@ -4539,7 +4546,8 @@ function createSim(lv, {respawn = false} = {}){
     won: false, respawn, deaths: 0, gone: lv.slabs.map(() => false), touch: lv.slabs.map(() => null),
     goneT: lv.slabs.map(() => null), got: new Set(), bank: new Set(), gemEvents: []};
 }
-function dieSim(lv, sim, reason){
+function dieSim(lv, sim, reason, kind = null){
+  sim.lastKill = kind || reason;
   if (!GEMS.keepOnDeath) sim.got.clear();   // gems since the last checkpoint reappear
   if (!sim.respawn) { sim.dead = reason; return; }
   const cp = lv.checkpoints[sim.cp];
@@ -4562,7 +4570,7 @@ function simStep(lv, sim, input, dt){
   if (input.jump && p.grounded) { p.vy = PHYS.JUMP; p.grounded = false; }
   p.vy -= PHYS.G*dt; p.y += p.vy*dt;
   if (p.vy <= 0 && p.y <= gy + 0.6) { p.y = gy; p.vy = 0; p.grounded = true; } else p.grounded = false;
-  if ((slabIndexAt(lv, sim, p.x, p.z) < 0 && p.y < -0.5) || p.y < -12) { dieSim(lv, sim, 'fell'); if (sim.dead) return; }
+  if ((slabIndexAt(lv, sim, p.x, p.z) < 0 && p.y < -0.5) || p.y < -12) { dieSim(lv, sim, 'fell', 'fell'); if (sim.dead) return; }
   // crumbling slabs: touched for delay seconds, then gone for back seconds
   for (let i=0; i<lv.slabs.length; i++){
     const s = lv.slabs[i];
@@ -4583,7 +4591,7 @@ function simStep(lv, sim, input, dt){
   }
   for (const h of lv.hazards){
     const r = OBSTACLES[h.kind].hit(h, p, sim.t);
-    if (r) { dieSim(lv, sim, r); if (sim.dead) return; break; }
+    if (r) { dieSim(lv, sim, r, h.kind); if (sim.dead) return; break; }
   }
   if (!sim.won && Math.hypot(p.x - lv.ruby.x, p.z - lv.ruby.z) < 1.8){ sim.won = true; bankGems(sim); }
 }
@@ -5218,6 +5226,14 @@ function loadSave(){
   return Object.assign(d, s);
 }
 function writeSave(s){ try { localStorage.setItem(SAVE_KEY, JSON.stringify(s)); } catch (e) {} }
+function recordDeath(kind){
+  if (!kind) return;
+  try {
+    const sv = loadSave();
+    sv.stats.deaths[kind] = (sv.stats.deaths[kind] || 0) + 1;
+    writeSave(sv);
+  } catch (e) {}
+}
 function saveWinGems(){
   try {
     const s = loadSave(), key = LEVEL_NO + ':' + SEED;
@@ -5376,6 +5392,70 @@ AUDIO.muted = !!loadSave().settings?.muted;
 muteBtn.textContent = AUDIO.muted ? '🔇' : '🔊';
 muteBtn.addEventListener('click', e => { e.stopPropagation(); setMuted(!AUDIO.muted); });
 
+// the explorer journal: gems owned, levels with stars and gems, and deaths by obstacle kind
+const JOURNAL_NAMES = {arrows:'arrows', blades:'blades', boulder:'boulder', fell:'a fall', jets:'fire jets', lava:'lava', log:'swinging log', sliding_wall:'sliding wall', spikes:'spikes', stones:'stepping stones', bridge:'crumbling bridge', timed_stones:'timed stones', blocks:'blocks'};
+function journalTab(name){
+  const sv = loadSave(), box = document.getElementById('journal-body');
+  box.textContent = '';
+  if (name === 'gems'){
+    const t = document.createElement('table');
+    t.innerHTML = '<tr><th>Gem</th><th>Owned</th><th>Value</th></tr>';
+    for (const k of GEM_KINDS){
+      const n = sv.gems[k] || 0, tr = document.createElement('tr');
+      tr.innerHTML = n > 0 ? '<td></td><td></td><td></td>' : '<td class="unknown">?</td><td class="unknown">?</td><td class="unknown">?</td>';
+      if (n > 0){ tr.children[0].textContent = k.replace('_', ' '); tr.children[1].textContent = String(n); tr.children[2].textContent = String(GEMS.kinds[k].value); }
+      t.appendChild(tr);
+    }
+    box.appendChild(t);
+  } else if (name === 'levels'){
+    const rows = Object.keys(sv.levels || {}).map(k => {
+      const [n, seed] = k.split(':'), st = (sv.levels[k].stars) || {}, found = (sv.levels[k].bestGems || []).length;
+      let total = 0; try { total = generateLevel(+n, +seed).gems.length; } catch (e) {}
+      return {n: +n, seed, stars: STARS.list.filter(x => st[x]).length, found, total};
+    }).sort((a, b) => a.n - b.n || a.seed - b.seed);
+    const t = document.createElement('table');
+    t.innerHTML = '<tr><th>Level</th><th>Seed</th><th>Stars</th><th>Gems</th><th>Best time</th></tr>';
+    for (const r of rows){
+      const tr = document.createElement('tr');
+      tr.innerHTML = '<td></td><td></td><td></td><td></td><td>not tracked yet</td>';
+      tr.children[0].textContent = r.n; tr.children[1].textContent = r.seed;
+      tr.children[2].textContent = r.stars + ' of 4'; tr.children[3].textContent = r.found + ' of ' + r.total;
+      t.appendChild(tr);
+    }
+    if (!rows.length){ const p = document.createElement('div'); p.textContent = 'No levels cleared yet.'; box.appendChild(p); }
+    else box.appendChild(t);
+  } else {
+    const rows = Object.entries(sv.stats.deaths || {}).sort((a, b) => b[1] - a[1]);
+    const t = document.createElement('table');
+    t.innerHTML = '<tr><th>Obstacle</th><th>Deaths</th></tr>';
+    for (const [k, n] of rows){ const tr = document.createElement('tr'); tr.innerHTML = '<td></td><td></td>'; tr.children[0].textContent = JOURNAL_NAMES[k] || k; tr.children[1].textContent = String(n); t.appendChild(tr); }
+    if (!rows.length){ const p = document.createElement('div'); p.textContent = 'No deaths recorded yet.'; box.appendChild(p); }
+    else box.appendChild(t);
+  }
+  box.dataset.tab = name;
+}
+function openJournal(){
+  let j = document.getElementById('journal');
+  if (!j){
+    j = document.createElement('div'); j.id = 'journal';
+    const top = document.createElement('div'); top.className = 'tabs';
+    for (const [id, label] of [['gems','Gems'], ['levels','Levels'], ['deaths','Deaths']]){
+      const b = document.createElement('button'); b.type = 'button'; b.textContent = label;
+      b.addEventListener('click', e => { e.stopPropagation(); journalTab(id); });
+      top.appendChild(b);
+    }
+    const close = document.createElement('button'); close.type = 'button'; close.textContent = 'Close';
+    close.addEventListener('click', e => { e.stopPropagation(); j.style.display = 'none'; });
+    top.appendChild(close);
+    const body = document.createElement('div'); body.id = 'journal-body';
+    j.appendChild(top); j.appendChild(body);
+    document.body.appendChild(j);
+  }
+  j.style.display = 'block';
+  journalTab('gems');
+}
+document.getElementById('journalbtn').addEventListener('click', e => { e.stopPropagation(); openJournal(); });
+
 // ---- gems: one mesh per gem, hidden once picked up; a sparkle burst and "+value" on pickup; run total top-right
 const GEM_BY_ID = Object.fromEntries((level.gems || []).map(g => [g.id, g]));
 const gemMeshes = (level.gems || []).map(g => {
@@ -5422,7 +5502,7 @@ function frame(now){
   simStep(level, SIM, {mx: wx, mz: wz, jump}, dt);
   if (m>0.1) hero.rotation.y = Math.atan2(wx,wz);
   updateHero(m, dt);
-  if (SIM.event) { const r = SIM.event; SIM.event = null; respawn(r); }
+  if (SIM.event) { const r = SIM.event; SIM.event = null; recordDeath(SIM.lastKill); respawn(r); }
   if (SIM.won && !won) { won = true; overlay.style.display = 'flex'; onWin(); }
   }
 

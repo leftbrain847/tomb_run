@@ -4,7 +4,7 @@ Goal: a deep game people come back to many times. The items are ordered by value
 Size: S = under a day, M = 1–3 days, L = more than 3 days. Value: ★ to ★★★.
 
 ## Handoff for the next builder (Haiku): start here
-1. Read `docs/depth_steps/00_how_to_work.md`. It has the code map, the locked files, and the loop for every item.
+1. Read `docs/depth_steps/00_how_to_work.md`, **NEVER STOP RULES first**. It has the code map, the locked files, and the loop for every item.
 2. Do `docs/depth_steps/01_phase0_finish_obstacles.md` first. Nothing else starts until Phase 0's PR is open.
 3. Then take items in the **Suggested PR order** at the bottom. Each item's numbered steps are in:
    - `02_phase1_core_loop.md`: items 26, 1, 8, 27, 24, 25, 9
@@ -84,3 +84,4 @@ Phase 0 → 26 → 1 → 8 → 27 → 24 → 25 → 9 → 3 → 2 → 4 → 30 �
 
 ## Log
 (one line per loop: item, what shipped, tests added, what failed)
+- 2026-12-17 09:15 (Opus) Phase 0 PR #11 is open (draft). Added the never-stop rules and docs/questions_for_j.md. Next: item 26 on branch depth_26_lighting (stacked on obstacles_v1). Hourly wake-ups are scheduled 09:30–23:30.

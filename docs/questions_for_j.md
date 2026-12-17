@@ -64,3 +64,8 @@ PR #15 also carries one line in docs/depth_plan.md. CLAUDE.md wants referee chan
 - (c) Idol of Greed (cost shields -99) clamps to 0 wards, and a death clears the whole bank. Default: keep.
 - (d) Gem worth under Hourglass (0.8x) and Greed (1.5x) is rounded to whole points. Default: keep.
 - (e) Relic fairness test uses the plain sim as its baseline: the log level already fails without relics (see item 6). Default: keep.
+
+## Item 2 (gem sets): the set gem spot cannot be the same across seeds
+- Blocked: nothing. The spec asks for the same set gem position across seeds, but the room layout changes with the seed, so a fixed room-local spot does not exist. The builder keeps the spot the same for each (level, seed) and uses a fixed rng per level and set.
+- Options: (a) keep this; (b) a fixed layout per level number for sets only; (c) put set gems in the start room, which is always the same shape.
+- Default: (a). Also: set gems count toward the all-gems star.

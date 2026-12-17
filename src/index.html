@@ -4361,10 +4361,12 @@ function assemble(N, rng, rooms, opts = {}){
   const attacker = opts.test
     ? {x: rp.x, z: rp.z, trig: footprint(attRoom), patrol:{ax:rp.x, az:rp.z, bx:rp.x, bz:rp.z}, speed: 1, color: 0}
     : {x:A.x, z:A.z, trig: footprint(attRoom), patrol:{ax:A.x, az:A.z, bx:B.x, bz:B.z}, speed: RULES.attackerSpeed(N), color: rng() * ATK_COLORS.length | 0};
-  return {N, seed: opts.seed ?? null, rooms: rooms.map(R => ({type:R.type, O:R.O, dir:R.dir, perp:R.perp, w:R.w, l:R.l, base:R.base})),
+  const out = {N, seed: opts.seed ?? null, rooms: rooms.map(R => ({type:R.type, O:R.O, dir:R.dir, perp:R.perp, w:R.w, l:R.l, base:R.base})),
     checkpoints, bounds, slabs, walls, torches, hazards, attacker,
     pillars: [{x:rp.x, z:rp.z, r:0.9, base:endR.base, h:0.8}],
-    ruby: {x:rp.x, z:rp.z, top: endR.base + 0.8, r:0.85}};
+    ruby: {x:rp.x, z:rp.z, top: endR.base + 0.8, r:0.85}, escape: null};
+  out.escape = opts.test ? null : makeEscape(out);
+  return out;
 }
 
 // gems (depth item 1): five tiers; rarer gems sit in riskier spots. The ruby stays the level goal.
@@ -4691,6 +4693,67 @@ function buildTestLevel(kind, N, seed, opts = {}){
 }
 
 
+// ---- escape sequence (depth item 20): grabbing the ruby collapses the tomb. A collapse front starts at the ruby and
+// runs back along the route to the entrance. Slabs behind it fall for good; the hero dies if the front passes them.
+// Only levels from minLevel have one. Tunables are here; the logic reads ESCAPE and never a bare number.
+const ESCAPE = {
+  enabled: false,                                     // off until J approves: on, the ruby stops being a win (see docs/questions_for_j.md)
+  minLevel: 4,
+  speed(N){ return 3.2 + Math.min(1.6, N*0.04); },   // front speed (units per second) by level
+  delay: 2.0,                                          // seconds after the ruby before the front moves
+  exitR: 1.2,                                          // how close to the entrance counts as escaped
+  bypass: ['boulder']                                  // while the hero is in a room with one of these, the front waits
+};
+// the escape route of a generated level: the ruby, then each checkpoint in reverse; it ends at the entrance (checkpoint 0)
+function makeEscape(lv){
+  if (!ESCAPE.enabled || lv.N < ESCAPE.minLevel) return null;
+  const path = [{x: lv.ruby.x, z: lv.ruby.z}, ...lv.checkpoints.slice().reverse().map(c => ({x: c.x, z: c.z}))];
+  const dist = [0];
+  for (let i = 1; i < path.length; i++) dist.push(dist[i-1] + Math.hypot(path[i].x - path[i-1].x, path[i].z - path[i-1].z));
+  const E = {exit: {x: lv.checkpoints[0].x, z: lv.checkpoints[0].z}, path, dist, total: dist[dist.length-1], slabArc: [], holdRects: []};
+  // a slab is on the route at the arc position of its centre
+  E.slabArc = lv.slabs.map(s => escapeArc(E, (s.x0+s.x1)/2, (s.z0+s.z1)/2));
+  // rooms whose hazards are in ESCAPE.bypass hold the front while the hero stands in them
+  const held = new Set(lv.hazards.filter(h => ESCAPE.bypass.includes(h.kind)).map(h => h.room));
+  E.holdRects = lv.bounds.filter(b => held.has(Number(String(b.name).replace('room_', ''))) && String(b.name).startsWith('room_'));
+  return E;
+}
+// arc position (distance from the ruby along the route) of the point of the route nearest to (x, z)
+function escapeArc(E, x, z){
+  let best = Infinity, arc = 0;
+  for (let i = 0; i + 1 < E.path.length; i++){
+    const a = E.path[i], b = E.path[i+1];
+    const vx = b.x - a.x, vz = b.z - a.z, L2 = vx*vx + vz*vz || 1;
+    const h = Math.max(0, Math.min(1, ((x-a.x)*vx + (z-a.z)*vz) / L2));
+    const d = Math.hypot(a.x + vx*h - x, a.z + vz*h - z);
+    if (d < best - 1e-12){ best = d; arc = E.dist[i] + h*(E.dist[i+1] - E.dist[i]); }
+  }
+  return arc;
+}
+// the ruby was touched in a run: the escape starts here and the hero keeps the spot to respawn at
+function startEscape(sim){
+  sim.phase = 'escape'; sim.escT = 0; sim.front = 0;
+  sim.escAt = {x: sim.p.x, y: sim.p.y, z: sim.p.z};
+}
+// after a death in the escape: the slabs come back and the hero stands at the spot the ruby was taken from
+function restartEscape(lv, sim){
+  sim.gone.fill(false); sim.collapsed.fill(false); sim.goneT.fill(null); sim.touch.fill(null);
+  Object.assign(sim.p, {x: sim.escAt.x, y: sim.escAt.y, z: sim.escAt.z, vy: 0, grounded: true});
+  sim.escT = 0; sim.front = 0; sim.jumpsLeft = 0;
+}
+// one step of the escape: the front advances, slabs behind it fall, and the hero dies if the front reaches them
+function escapeStep(lv, sim, dt){
+  const E = lv.escape, p = sim.p;
+  if (!E.holdRects.some(r => p.x >= r.x0 && p.x <= r.x1 && p.z >= r.z0 && p.z <= r.z1)) sim.escT += dt;
+  const s = Math.max(0, (sim.escT - ESCAPE.delay) * ESCAPE.speed(lv.N));
+  sim.front = s;
+  for (let i = 0; i < lv.slabs.length; i++){
+    if (!sim.gone[i] && E.slabArc[i] < s){ sim.gone[i] = true; sim.goneT[i] = sim.t; sim.collapsed[i] = true; }
+  }
+  if (escapeArc(E, p.x, p.z) < s){ dieSim(lv, sim, 'the collapse caught you', 'collapse'); if (sim.dead) return; }
+  if (Math.hypot(p.x - E.exit.x, p.z - E.exit.z) < ESCAPE.exitR){ sim.won = true; bankGems(sim); }
+}
+
 // ---- simulation: the player's physics and hits, shared by the game frame and the tests
 const slabSolid = (s, t) => !s.timed || ((t + s.timed.phase) % s.timed.period) < s.timed.on;
 // index of the solid slab under (x, z) at time t, or -1
@@ -4794,7 +4857,8 @@ function createSim(lv, {respawn = false, relics = [], curses = [], mode = 'norma
     won: false, respawn, deaths: 0, gone: lv.slabs.map(() => false), touch: lv.slabs.map(() => null),
     goneT: lv.slabs.map(() => null), got: new Set(), bank: new Set(), gemEvents: [], touchedPlank: false,
     mods, relics: relics.slice(), shieldsLeft: mods.shields, invulnUntil: -Infinity, jumpsLeft: 0, gemPos: {}, notes: [],
-    curses: [], payout: 1, cursedGems: new Set(), curseEvents: [], permadeath: M0.permadeath};
+    curses: [], payout: 1, cursedGems: new Set(), curseEvents: [], permadeath: M0.permadeath,
+    phase: 'run', escT: 0, front: 0, escAt: null, collapsed: lv.slabs.map(() => false)};
   for (const id of curses) applyCurse(sim, id);
   return sim;
 }
@@ -4808,6 +4872,7 @@ function dieSim(lv, sim, reason, kind = null){
   Object.assign(sim.p, {x: cp.x, y: cp.y, z: cp.z, vy: 0, grounded: true});
   sim.shieldsLeft = sim.mods.shields; sim.invulnUntil = -Infinity; sim.jumpsLeft = 0; sim.gemPos = {};
   sim.event = reason; sim.deaths++;
+  if (sim.phase === 'escape') restartEscape(lv, sim);
 }
 // one step (dt at most 0.05): (mx, mz) is a world direction of length at most 1; jump asks for a jump now
 function simStep(lv, sim, input, dt){
@@ -4832,7 +4897,7 @@ function simStep(lv, sim, input, dt){
   // crumbling slabs: touched for delay seconds, then gone for back seconds
   for (let i=0; i<lv.slabs.length; i++){
     const s = lv.slabs[i];
-    if (!s.crumble) continue;
+    if (!s.crumble || sim.collapsed[i]) continue;
     if (sim.gone[i]) { if (sim.t - sim.goneT[i] > s.crumble.back) sim.gone[i] = false; continue; }
     const under = slabIndexAt(lv, sim, p.x, p.z);
     if (under === i && p.grounded) { if (sim.touch[i] === null) sim.touch[i] = sim.t; if (s.plank) sim.touchedPlank = true; }
@@ -4862,7 +4927,10 @@ function simStep(lv, sim, input, dt){
     if (r && sim.shieldsLeft > 0){ sim.shieldsLeft--; sim.invulnUntil = sim.t + RELIC_CFG.shieldInvuln; sim.notes.push('Ward broke'); break; }
     if (r) { dieSim(lv, sim, r, h.kind); if (sim.dead) return; break; }
   }
-  if (!sim.won && Math.hypot(p.x - lv.ruby.x, p.z - lv.ruby.z) < 1.8){ sim.won = true; bankGems(sim); }
+  if (sim.phase === 'run' && !sim.won && Math.hypot(p.x - lv.ruby.x, p.z - lv.ruby.z) < 1.8){
+    if (lv.escape) startEscape(sim); else { sim.won = true; bankGems(sim); }
+  }
+  if (sim.phase === 'escape' && !sim.won && !sim.dead) escapeStep(lv, sim, dt);
 }
 
 // ---- modes (depth item 29): normal, assist (more time and shields; its stars and badges are marked A) and hardcore
@@ -4961,7 +5029,7 @@ function trialUnlocked(kind, cleared){
   return cleared + TRIAL_CFG.unlockAhead >= OBSTACLES[kind].minLevel;
 }
 
-const TOMB = {COSMETICS, COSMETIC_DEFAULTS, cosmeticOwned, wornCosmetic, buyCosmetic, wearCosmetic, MODES, nextMode, TRIAL_CFG, TRIALS, trialLevel, trialAfter, trialUnlocked, GEMS, placeGems, CURSES, CURSE_RULES, placeCurses, applyCurse, bankGems, SETS, SET_CFG, creditSet, setDots, STARS, starsFor, BADGES, BADGE_CFG, runStats, newBadges,
+const TOMB = {COSMETICS, COSMETIC_DEFAULTS, cosmeticOwned, wornCosmetic, buyCosmetic, wearCosmetic, MODES, nextMode, TRIAL_CFG, TRIALS, trialLevel, trialAfter, trialUnlocked, ESCAPE, makeEscape, escapeArc, escapeStep, GEMS, placeGems, CURSES, CURSE_RULES, placeCurses, applyCurse, bankGems, SETS, SET_CFG, creditSet, setDots, STARS, starsFor, BADGES, BADGE_CFG, runStats, newBadges,
   RELICS, SLOTS, RELIC_UNLOCK, RELIC_CFG, RELIC_DEFAULTS, relicMods, slotCount, unlockedRelics, equippedRelics, gemWorth,
   DAILY, LEADERBOARD, dailySpec, dailyUpdate, dailyShare, prevDay, localYmd, dayOfYear, fmtClock, LIGHTING, PHYS, FAIR, RULES, OBSTACLES, HANDMADE, makeRng, generateLevel, buildTestLevel, routeOK, createSim, simStep, dieSim,
   assemble, genLayout, slabIndexAt, groundAtSim, canMoveSim, RW, worldRect};

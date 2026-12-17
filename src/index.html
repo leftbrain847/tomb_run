@@ -8254,9 +8254,9 @@ function frame(now){
   if (noteT > 0) noteT -= dt;
   const label = (noteT > 0 || won) ? note : roomName(p.x,p.z);
   if (label !== shownLabel) { shownLabel = label; roomLabel.textContent = label; }
-  document.documentElement.dataset.frames = String(++FRAMES);
-
   renderer.render(scene, cam);
+  // count only frames that were actually drawn: render() returns early when the WebGL context is lost
+  if (!renderer.getContext().isContextLost()) document.documentElement.dataset.frames = String(++FRAMES);
   requestAnimationFrame(frame);
 }
 refreshCosmetics();   // after SAVE_KEY exists: reads the saved wardrobe at page load

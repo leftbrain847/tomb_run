@@ -5162,9 +5162,9 @@ function frame(now){
   if (noteT > 0) noteT -= dt;
   const label = (noteT > 0 || won) ? note : roomName(p.x,p.z);
   if (label !== shownLabel) { shownLabel = label; roomLabel.textContent = label; }
-  document.documentElement.dataset.frames = String(++FRAMES);
-
   renderer.render(scene, cam);
+  // count only after the draw, so a blank or lost canvas cannot pass the browser check
+  document.documentElement.dataset.frames = String(++FRAMES);
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);

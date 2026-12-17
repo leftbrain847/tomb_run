@@ -188,3 +188,12 @@ PR #15 also carries one line in docs/depth_plan.md. CLAUDE.md wants referee chan
 - Not built (so this is not yet a playable room): the room type in genLayout/assemble, the level's routeOK with the gate treated as open, the sim (blocks and plates in the continuous sim, pushing one cell per press), the render (blocks, plates, the gate), and RULES.puzzleChance (one per level from 9). The pressure plates are only the PUZZLE.plates count and the plate cells, not a room.
 - Options: (a) I build the room, sim and render next, as the follow-up PR; (b) J reviews the pure part first. Default: (a), not started in this run, because the room touches the generator and the sim.
 - Question 22 (plates need a block first) is answered by this: the plates are built together with the blocks, and each plate has a block in the solved state.
+
+## 27. Item 21 PR b (boss visuals): the ring of blades and the rotating jets are not built (Haiku builder 2026-12-17)
+- Built in PR b: phase gating (a boss's hazards show only in its phase), the guardian statue (decor, not a hit target; eyes glow in the last 2 s of a phase), the red arena light in the final phase, and shields now take a boss hit like a hazard hit.
+- Not built: `ring: true` on blades and `rotate: true` on jets. In the spec these change where the hazards are, so they change boss difficulty. Question 25 is yours, so I did not do it. A spinning ring drawn over the current hit geometry would look like a hazard that does not hurt, so I left it out.
+- Options: (a) you approve the ring and rotation as a difficulty change, and I build them on the item 21 chain; (b) keep the bosses as they are and drop the ring and rotation from the spec. Default: (b) until you answer.
+
+## 28. Boss hazards: placeBoss overwrites the hazard's animation phase (found in item 21 PR b, existing since PR a)
+- placeBoss sets `h.phase = i` (the phase index) on each boss hazard. Blades and jets also use `h.phase` as their animation offset (`sin(TAU*t/period + h.phase)`, `jetOn`), so a boss blade or jet runs at a different timing from the one its build gave it.
+- This changes boss hit timing, so it is a difficulty effect, and I have not changed it. Options: (a) keep as is; (b) store the phase index as `h.bossPhase` and keep the build's animation offset (changes timing, so question 25 applies). Default: (a), so nothing changes until you pick.

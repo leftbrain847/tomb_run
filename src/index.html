@@ -5092,6 +5092,7 @@ function buildTestLevel(kind, N, seed, opts = {}){
 // the ruby opens when the last one ends. Phase hazards live in lv.bossHazards (not lv.hazards), tagged with their phase.
 const BOSS = {
   every: 10, arena: {w: 14, l: 14}, ruby: 11.5, zones: [1.5, 7.5], salt: 0x1b873593,
+  telegraph: 2, lightLevel: 1.4,   // the eyes glow in the last `telegraph` seconds of a phase; the final phase lights the arena red (render only)
   // one entry per boss; a level past 50 cycles through the five (60 is Sand Guardian again, with its own seed)
   table: {
     10: {name: 'Sand Guardian', phases: [{kind:'blades', dur:12}, {kind:'jets', dur:12}, {kind:'boulder', dur:10}]},
@@ -5820,7 +5821,10 @@ function simStep(lv, sim, input, dt){
   // a kill queued by the attacker kinds (mummy lunge, scarab swarm) lands here, like a hazard hit
   if (sim.pendingKill){ const k = sim.pendingKill; sim.pendingKill = null; dieSim(lv, sim, k.reason, k.kind); if (sim.dead) return; }
   const bh = bossHitSim(lv, sim);   // the guardian's current phase (depth item 21)
-  if (bh){ dieSim(lv, sim, bh.reason, bh.kind); if (sim.dead) return; }
+  if (bh && !(sim.t < sim.invulnUntil)){   // a boss hit meets the same ward as a hazard hit
+    if (sim.shieldsLeft > 0){ sim.shieldsLeft--; sim.invulnUntil = sim.t + RELIC_CFG.shieldInvuln; sim.notes.push('Ward broke'); }
+    else { dieSim(lv, sim, bh.reason, bh.kind); if (sim.dead) return; }
+  }
   for (const h of lv.hazards){
     const r = OBSTACLES[h.kind].hit(h, p, sim.ht);
     if (r && sim.t < sim.invulnUntil) break;   // a ward was just used: no hit lands during its window
@@ -6351,7 +6355,36 @@ function updatePuzzleView(){
   g.scale.y = Z.open ? 0.2 : 1;
   g.position.set(RW(R, G.uG, (G.gb0 + G.gb1)/2).x, R.base + 1.5*g.scale.y, RW(R, G.uG, (G.gb0 + G.gb1)/2).z);
 }
+// ---- boss chamber (depth item 21, PR b): the guardian statue (decor, not a hit target; its eyes glow in the telegraph before
+// a phase ends), a red light over the arena in the final phase, and only the current phase's hazards shown. Meshes only.
+const bossView = {statue: null, eyeMat: null, light: null};
+// the boss's own hazards show only in their phase (depth item 21, PR b). Keyed on membership in lv.boss.hazards, because
+// ordinary hazards already use h.phase as an animation offset. Every other hazard is always shown.
+const isBossHazard = h => !!level.boss && level.boss.hazards.includes(h);
+const hazardShown = h => !isBossHazard(h) || (!!SIM.boss && !SIM.boss.beaten && h.phase === SIM.boss.phase);
+function buildBossView(){
+  const bo = level.boss; if (!bo) return;
+  const base = level.rooms[level.rooms.length - 1].base, cx = (bo.box.x0 + bo.box.x1)/2, cz = (bo.box.z0 + bo.box.z1)/2;
+  const g = new THREE.Group(); g.position.set(cx, base, cz); scene.add(g);
+  const stone = toon({color:0x8a7a62});
+  const plinth = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.7, 0.6, 12), stone); plinth.position.y = 0.3; g.add(plinth);
+  const body = new THREE.Mesh(new THREE.BoxGeometry(1.4, 2.2, 1.0), stone); body.position.y = 1.7; g.add(body);
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.6, 16, 12), stone); head.position.y = 3.2; g.add(head);
+  const eyeMat = toon({color:0x402010, emissive:0xff2a1a, emissiveIntensity:0});
+  for (const x of [-0.22, 0.22]){ const e = new THREE.Mesh(new THREE.SphereGeometry(0.1, 10, 8), eyeMat); e.position.set(x, 3.25, 0.5); g.add(e); }
+  const light = new THREE.PointLight(0xff2a1a, 0, 16); light.position.set(cx, base + 4, cz); scene.add(light);
+  Object.assign(bossView, {statue: g, eyeMat, light});
+}
+function updateBossView(){
+  const bo = level.boss, B = SIM.boss; if (!bo || !B) return;
+  const last = bo.phases.length - 1, live = !B.beaten;
+  const ph = bo.phases[Math.min(B.phase, last)];
+  bossView.eyeMat.emissiveIntensity = live && B.started && B.t > ph.dur - BOSS.telegraph ? 1.5 : 0;
+  bossView.light.intensity = live && B.started && B.phase === last ? BOSS.lightLevel : 0;
+  hazardViews.forEach(v => { if (v.obj && isBossHazard(v.h)) v.obj.visible = hazardShown(v.h); });
+}
 buildPuzzleView();
+buildBossView();
 [...level.hazards, ...(level.boss ? level.boss.hazards : [])].forEach(h => {   // boss phase hazards get views too (depth item 21)
   if (h.kind === 'blades') {
     const grp = new THREE.Group(); grp.position.set(h.x, h.y0, h.z);
@@ -6408,7 +6441,7 @@ buildPuzzleView();
       const q = fw(h, h.u0 + (h.u1-h.u0)*(k+0.5)/2, h.v0 + (h.v1-h.v0)*(i+0.5)/n);
       s.position.set(q.x, h.y, q.z); scene.add(s); spikes.push(s);
     }
-    addView(h, null, () => { const up = OBSTACLES.spikes.active(h, SIM.ht); spikes.forEach(s => { s.position.y = h.y + (up ? 0.3 : -0.1); }); });
+    addView(h, null, () => { const up = OBSTACLES.spikes.active(h, SIM.ht); spikes.forEach(s => { s.visible = hazardShown(h); s.position.y = h.y + (up ? 0.3 : -0.1); }); });
   } else if (h.kind === 'log') {
     const g = new THREE.Group(); g.rotation.y = frameYaw(h); scene.add(g);
     const log = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 2*h.v1, 14), woodMat);
@@ -6476,7 +6509,7 @@ buildPuzzleView();
     }
     addView(h, null, () => {
       const cs = OBSTACLES.boulder.centres(h, SIM.ht);
-      balls.forEach((b, k) => { if (k < cs.length) { const q = fw(h, cs[k], 0); b.visible = true; b.position.set(q.x, h.y + h.radius, q.z); } else b.visible = false; });
+      balls.forEach((b, k) => { const on = hazardShown(h) && k < cs.length; b.visible = on; if (on){ const q = fw(h, cs[k], 0); b.position.set(q.x, h.y + h.radius, q.z); } });
     });
   }
 });
@@ -7594,6 +7627,7 @@ function updateWorld(){
     }
   });
   updatePuzzleView();   // the puzzle room's blocks, plates and gate (depth item 17, PR c)
+  updateBossView();     // the guardian's phase, eyes and light (depth item 21, PR b)
   hazardViews.forEach(v => v.update());
   soundHazards();
 }

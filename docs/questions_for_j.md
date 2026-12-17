@@ -79,3 +79,4 @@ PR #15 also carries one line in docs/depth_plan.md. CLAUDE.md wants referee chan
 - Blocked: nothing. The step file says the cursed gem sits in room 1 near the start, off the main line. The generator has no main-line definition, so it uses risk 1 or more (near a hazard), as the cheapest reading.
 - Options: (a) risk 1 or more in room 1 (built); (b) any standable spot in room 1; (c) a spot off the route found by routeOK.
 - Default: (a). Change CURSE_RULES.minRisk to 0 to take (b). Option (c) needs a new route notion and is not built.
+- Reviewer note (PR #23): a cursed gem is collected just by walking into it, so in a narrow first room a player may pick up a curse (e.g. Exile) without choosing it. Options: (a) keep, (b) require a deliberate action such as a jump or a pause on the gem, (c) keep cursed gems out of the main crossing line. Default: (a) until J decides.

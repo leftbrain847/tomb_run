@@ -4502,8 +4502,10 @@ function placeCurses(lv, N, seed){
   return [];
 }
 // the curse merge: mod into sim.mods (same merge as relics), payout multiplies the run; exile drops the hero back to the start
+// only the curse table's own ids count: 'toString' or 'constructor' must not reach CURSES through the prototype
+function ownCurse(id){ return Object.prototype.hasOwnProperty.call(CURSES, id) ? CURSES[id] : null; }
 function applyCurse(sim, id){
-  const c = CURSES[id];
+  const c = ownCurse(id);
   if (!c || sim.curses.includes(id)) return false;
   for (const k of Object.keys(c.mod)) addRelicMod(sim.mods, k, c.mod[k]);
   sim.payout *= c.payout;
@@ -5877,7 +5879,8 @@ cursesEl.id = 'curses';
 cursesEl.style.cssText = 'position:fixed;top:8px;left:8px;font:600 12px system-ui,sans-serif;color:#d9b3ff;text-shadow:0 1px 2px #000;pointer-events:none';
 document.body.appendChild(cursesEl);
 function cursePickup(id){
-  const c = CURSES[id];
+  const c = ownCurse(id);
+  if (!c) return;
   tone(SOUNDS.gem);
   showToast('Cursed: ' + c.name + ' (gems x' + c.payout + ')');
 }
@@ -5915,6 +5918,9 @@ function frame(now){
   simStep(level, SIM, {mx: wx, mz: wz, jump}, dt);
   if (m>0.1) hero.rotation.y = Math.atan2(wx,wz);
   updateHero(m, dt);
+  // curse pickups from this step show first, so a death on the same frame cannot hide their toast
+  const curseEvs = SIM.curseEvents.splice(0);
+  curseEvs.forEach(id => cursePickup(id));
   if (SIM.event) { const r = SIM.event; SIM.event = null; recordDeath(SIM.lastKill); respawn(r); }
   if (SIM.won && !won) { won = true; overlay.style.display = 'flex'; onWin(); }
   }
@@ -5924,14 +5930,13 @@ function frame(now){
   updateWorld(dt);
   const gemEvs = SIM.gemEvents.splice(0);
   if (!SIM.event) gemEvs.forEach(id => { const g = GEM_BY_ID[id]; if (g) gemPickup(g); });
-  const curseEvs = SIM.curseEvents.splice(0);
-  if (!SIM.event) curseEvs.forEach(id => cursePickup(id));
   for (const cm of cursedMeshes){
-    if (cm.warned || SIM.cursedGems.has(cm.c.id) || Math.hypot(p.x-cm.c.x, p.z-cm.c.z) > CURSED_LOOK.warnDist) continue;
+    const cc = ownCurse(cm.c.curse);
+    if (cm.warned || !cc || SIM.cursedGems.has(cm.c.id) || Math.hypot(p.x-cm.c.x, p.z-cm.c.z) > CURSED_LOOK.warnDist) continue;
     cm.warned = true;
-    showToast('Cursed gem: ' + CURSES[cm.c.curse].name + ' x' + CURSES[cm.c.curse].payout + '. Walk in to accept.');
+    showToast('Cursed gem: ' + cc.name + ' x' + cc.payout + '. Walk in to accept.');
   }
-  const cursesText = SIM.curses.map(id => CURSES[id].name).join('  |  ');
+  const cursesText = SIM.curses.map(id => ownCurse(id)?.name || '').filter(Boolean).join('  |  ');
   if (cursesEl.textContent !== cursesText) cursesEl.textContent = cursesText;
   ambLight.intensity = LIGHT.ambient * LB.ambient * SIM.mods.ambientMult;
   SIM.notes.splice(0).forEach(n => { note = n; noteT = 1.5; });

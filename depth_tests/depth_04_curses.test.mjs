@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { loadTomb, KINDS, MIN_LEVEL } from '../tests/helpers/tomb.mjs';
 import { fairness } from '../tests/helpers/bots.mjs';
+import { readFileSync } from 'node:fs';
 
 const T = loadTomb();
 const DT = 1 / 60;
@@ -153,4 +154,24 @@ test('curses: a curse never makes a fair obstacle unfair (fairness with the curs
   } finally {
     T.createSim = orig;
   }
+});
+
+test('curses: inherited object keys are not curses (toString, constructor are ignored)', () => {
+  const lv = flatLevel();
+  let sim;
+  assert.doesNotThrow(() => { sim = T.createSim(lv, { curses: ['toString', 'constructor'] }); });
+  assert.deepEqual(sim.curses, [], 'no curse is applied');
+  assert.equal(sim.payout, 1, 'the payout is unchanged');
+  assert.deepEqual(sim.mods, T.createSim(lv).mods, 'the mods are unchanged');
+  assert.deepEqual(sim.curseEvents, [], 'no pickup event');
+});
+
+test('curses: a cursed gem pickup shows its toast before the death on the same frame is handled', () => {
+  // source check: the frame drains curse pickups first, then runs the death handler (SIM.event)
+  const html = readFileSync(new URL('../src/index.html', import.meta.url), 'utf8');
+  const pickup = html.indexOf('curseEvs.forEach(id => cursePickup(id))');
+  const death = html.indexOf('if (SIM.event) { const r = SIM.event;');
+  assert.ok(pickup > 0, 'curse pickups are drawn from curseEvents in the frame loop');
+  assert.ok(death > 0, 'the death handler is present');
+  assert.ok(pickup < death, 'curse toasts are shown before the death event is handled');
 });

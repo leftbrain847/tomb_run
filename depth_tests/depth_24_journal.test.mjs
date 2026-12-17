@@ -31,3 +31,9 @@ test('journal: deaths are saved by kind, and the journal has its four tabs (badg
   assert.match(HTML, /\[\['gems','Gems'\], \['levels','Levels'\], \['deaths','Deaths'\], \['badges','Badges'\]\]/);
   assert.match(HTML, /unfound gem kinds|class="unknown"|'unknown'/);
 });
+
+test('journal: the level select has a Journal button, and the journal overlays it', () => {
+  assert.match(HTML, /<button id="lvljournal" type="button" class="lvlbtn">Journal<\/button><\/div>/);
+  assert.match(HTML, /getElementById\('lvljournal'\)\.addEventListener/);
+  assert.match(HTML, /#journal\{display:none;position:fixed;inset:0;z-index:11;/);
+});

@@ -7,6 +7,8 @@ These decisions need J. The builder logs them here and keeps working on other it
 3. **Character models in live/ (src/amos, src/walter, src/motions):** confirm the license and that you may publish them. Default: no change.
 4. **browser_check hangs** when Chrome is launched from Node (zero frames; the same command from a shell works). Fixing it needs an edit to the locked `scripts/browser_check.mjs`. Default: shell screenshots as evidence, and the check stays unticked.
 
+## 5. Gem rarity skew (item 1, from the PR #13 review)
+Over 1631 generated gems (levels 2, 6, 12, 20, 33, 40 x seeds 1-10), topaz is 55% against a configured 45%, and 72% sit at risk 2. Cause: rare gems that find no riskier spot in 20 tries are downgraded to topaz. Options: (a) keep as is, (b) give the rare tiers a bigger share of riskier spots, (c) allow more tries. Which do you want?
 ## Answers from J, 2026-12-17 11:30 ET (answered, mapped to the entries above)
 
 ANSWERED 2026-12-17 (entry 3, models): Yes. src/amos, src/walter and src/motions were built from CC0 materials and all can go public.
@@ -31,3 +33,6 @@ The hit covers a band about 8.4 units wide along the hall (the boulder must span
 
 ## 8. Sliding wall: fixed (tuning only)
 The wall's hit now reaches the body (the wall band grows by the body radius on each side). Test passes. No rule change.
+
+## 5b. Rare = risky: status after the fix (Haiku, 2026-12-17)
+Rare gems are never downgraded to topaz now. A rare gem with no risky spot is skipped (200 candidates tried first). Measured over levels 2,6,12,20,33,40 x seeds 1-10 (1533 gems): topaz 51.9% (design 45%), sapphire 17.4% (17), emerald 22.0% (28), diamond 6.8% (8), ruby_shard 1.8% (2). Cause: few standable spots inside a hazard zone, so rare gems skip more often than they place. The test allows 8 points of deviation per tier. Options: (a) accept this mix, (b) add risky spots (more hazard-zone floor per room), (c) tighten the tolerance once (b) is done. Which?

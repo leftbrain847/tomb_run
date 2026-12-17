@@ -1,0 +1,88 @@
+# tomb_run depth plan (approved by J, 2026-12-17: all 30 items)
+
+Goal: a deep game people come back to many times. The items are ordered by value per unit of build effort, and each phase builds on the one before it.
+Size: S = under a day, M = 1–3 days, L = more than 3 days. Value: ★ to ★★★.
+
+## Handoff for the next builder (Haiku): start here
+1. Read `docs/depth_steps/00_how_to_work.md`. It has the code map, the locked files, and the loop for every item.
+2. Do `docs/depth_steps/01_phase0_finish_obstacles.md` first. Nothing else starts until Phase 0's PR is open.
+3. Then take items in the **Suggested PR order** at the bottom. Each item's numbered steps are in:
+   - `02_phase1_core_loop.md`: items 26, 1, 8, 27, 24, 25, 9
+   - `03_phase2_run_building.md`: items 3, 2, 4, 30, 29, 5, 28
+   - `04_phase3_content.md`: items 20, 6, 13, 15, 18, 16
+   - `05_phase4_5_modes_social_bosses.md`: items 12, 7, 11, 10, 22, 23, 14, 17, 19, 21
+4. One item per branch and PR. Never merge; J approves. If an item fails 3 times, log it and move on.
+5. State at handoff (2026-12-17): `obstacles_v1` holds the render rewrite (sim-driven frame), the camera raised (pitch 0.95), and spike and bridge visuals. `node --test tests/*.test.mjs` gives 34 pass and 3 fail (log, sliding_wall, boulder zone tests: design conflicts, see Phase 0). The browser check hangs when Chrome is launched from Node (see P0.4). No PR is open yet.
+
+## Rules for every item (read first)
+- **Keep the obstacle referee intact.** Never edit `tests/` (existing files), `docs/obstacle_rules.md`, `scripts/browser_check.mjs` or `tests/referee.lock.json`. New features get **new** test files (`tests/depth_*.test.mjs`).
+- **Gameplay data comes from the generator.** Gems, relics, curses, secrets and keys are placed in the pure generator block (seeded `makeRng`, no DOM, no `Math.random`). The sim (`createSim`/`simStep`) owns pickups and state, and the render side only draws them. Every item stays deterministic per (level, seed) and testable in Node.
+- **Settings live in config objects.** Every tunable is an object or variable: gem tables, relic stats, curse multipliers, biome palettes, star thresholds. No magic numbers in logic.
+- **Level 1 stays hand-built and plays the same.** The page stays one self-contained file, with no external fonts or scripts.
+- **Save data** goes under one versioned localStorage key (`tomb_run_save_v1`), wrapped in try/catch, with a migration function per version.
+- **Workflow:** one feature per PR, with a Log line in this file per loop. Never work around a failing check. Stop and log instead.
+
+## Phase 0: finish the obstacle build (blocks everything else)
+- Lighting pass: the floor and hazards are washed out in yellow. Lower the floor emissive and torch intensity, and add contrast so the hazards stand out. Item 26 builds on this.
+- Visuals for **blocks** and **sliding_wall**: they are plain boxes now. Add a stone texture, carved edges, grind marks or a rail, and a telegraph (dust or glow before moving).
+- Three failing zone tests (log, sliding_wall, boulder). Evidence is in `obstacles_progress.md`. These need J's design decision. Do not loosen the tests.
+- Browser check: `spawnSync` Chrome dumps time out at 120 s, while the same command from a shell takes about 6 s. The cause is not found yet (closing stdin didn't fix it). The script is locked, so report this to J.
+- Open the PR for `obstacles_v1` (ship-pr skill, high risk, independent review). Do not merge.
+
+## Phase 1: cheap, high value (the core loop and retention)
+| # | Item | Size | Value | Build notes |
+|---|---|---|---|---|
+| 26 | Darkness and torch radius in deeper levels | S | ★★★ | `LIGHTING[level band]` config: ambient, fog and hero-torch radius. Fixes the flat look and adds tension. Render only. |
+| 1 | Gem tiers (ruby, sapphire, emerald, topaz, diamond) | M | ★★★ | `GEMS = {kind: {rarity, value, color, riskMin}}`. The generator places gems per room, with rarity rising with risk (off the safe line, inside the hazard zone). The sim adds `sim.gems[]` on overlap and drops gems picked up since the last checkpoint on death. The main ruby stays the level goal. Test: deterministic placement, every gem reachable (route check), pickups counted. |
+| 8 | Mastery stars per level | S | ★★★ | `STARS = {finish, allGems, noDeath, parTime(N)}`. The sim tracks deaths, time and gems. Show on the win screen and the level select. Test: star logic on scripted runs. |
+| 27 | Sound cues for every telegraph | S | ★★ | Generated with WebAudio, no files. `SOUNDS[kind] = {warn, hit}`, triggered from each obstacle's `warn()` and `active()`. |
+| 24 | Explorer journal | S | ★★ | A save-data view: deaths by obstacle, best times, gem catalogue with blank slots, stars per level. |
+| 25 | Badges | S | ★★ | `BADGES = [{id, name, test(runStats, save)}]`, checked at run end. Start with about 30, e.g. "bridge without touching a plank", "no deaths, levels 10–20". |
+| 9 | Daily seed tomb | S→M | ★★★ | The seed comes from the date (e.g. `yyyymmdd`) and the level band rotates. Local streak first. The leaderboard needs a Cloudflare Worker later; keep it behind a `LEADERBOARD.enabled` flag. |
+
+## Phase 2: the build-your-run layer
+| # | Item | Size | Value | Build notes |
+|---|---|---|---|---|
+| 3 | Relics (equippable perks with trade-offs) | M | ★★★ | `RELICS = {id: {name, effect, cost, slotType}}`. Effects are sim modifiers applied in `createSim`, e.g. `jumpCount`, `crumbleDelayMult`, `gemMagnetR`, `bladeSlowR`, `extraCheckpoint`. One slot at start, more unlocked by stars. Test: each modifier changes the sim as specified and nothing else. |
+| 2 | Gem sets per temple | S | ★★ | `SETS = {temple: {gem, count, reward: relicId}}`. Set gems go into fixed (level, seed) slots so they can be found again. Test: the set is completable. |
+| 4 | Cursed gems (risk multipliers) | M | ★★★ | `CURSES = {id: {mod, payoutMult}}`. A cursed pickup applies its mod for the rest of the run (faster attacker, no checkpoints, darkness+). Payout stacks, Hades-heat style. |
+| 30 | Trial rooms (master one obstacle, earn a relic) | M | ★★ | Built on `buildTestLevel(kind)` with conditions, e.g. "3 crossings, no deaths, under X s". The test harness already exists. |
+| 29 | Assist mode and hardcore permadeath | S | ★★ | `MODES = {assist: {slowMo, extraLives}, hardcore: {permadeath, board: 'hc'}}`. Separate stats per mode. |
+| 5 | Cosmetics bought with gems | M | ★★ | `COSMETICS = {hat, whip, outfit, trail}`, colour and shape swaps on the hero. Gems are the currency. Nothing affects gameplay. |
+| 28 | Photo mode | S | ★ | Pause, a free camera within limits, hide the HUD, and save via `canvas.toDataURL`. |
+
+## Phase 3: the big content multipliers
+| # | Item | Size | Value | Build notes |
+|---|---|---|---|---|
+| 20 | Escape sequence (the tomb collapses after the ruby) | M | ★★★ | On grabbing the ruby, the sim enters `phase: 'escape'`: the route reverses to the start, there is a timer, floor slabs crumble behind a "collapse front" moving at `ESCAPE.speed(N)`, and the obstacles stay live. The win moves to the start door. Test: an escape-route bot can clear it in time on all generated levels (fairness, like T7). |
+| 6 | Temple biomes (sand, jungle, ice, flooded, volcano) | L | ★★★ | `BIOMES = {id: {palette, lighting, obstacleWeights, signatureKinds, gem, levels: [a, b]}}`. Mostly config plus 2–3 new obstacles per biome added through the existing OBSTACLES registry, each with its own zone test file. Ice: slippery floor (a sim friction param). Flooded: water slows you. Volcano: rising lava. |
+| 13 | New moves: slide, ledge grab, wall jump, whip swing | L | ★★★ | Each is a sim ability flag in `MOVES`, unlocked by progress. Slide lowers body height under blades and arrows. Ledge grab gives a jump grace on slab edges. Wall jump needs wall normals. Whip swing uses anchor points placed by the generator over pits. The generator may put gems reachable **only** with a move, and the route check must still pass without it. |
+| 15 | Hidden rooms behind cracked walls | M | ★★★ | The generator marks some walls `cracked` and attaches a small alcove room with secret gems. Opened by whip or slide. Tests: the alcove is reachable once opened, and the main route never depends on it. |
+| 18 | Keys and locked doors | M | ★★ | Generator places `{key, door}` pairs, with the key in a side branch before the door. The sim tracks keys. The route check gains a "needs key k" step. |
+| 16 | Lore tablets | S→M | ★★ | `LORE = [{id, text, temple}]` written once. Tablets are pickups, and collecting a full set reveals a secret route on a later level. |
+
+## Phase 4: modes and social
+| # | Item | Size | Value | Build notes |
+|---|---|---|---|---|
+| 12 | Base camp hub | L | ★★★ | A hand-built hub scene (like Level 1) with a museum (a gem in a case for each gem owned), a workshop (equip relics), a map table (the world map) and a wardrobe (cosmetics). Upgrades cost gems. |
+| 7 | World map with branching temple routes | M | ★★ | `MAP = nodes/edges`, each node a (biome, level range, modifiers). Unlocks come from stars and keys. |
+| 11 | Endless descent | S | ★★ | Chains `generateLevel(N+1, seed)` with lives carried over and a depth record. Cheap once phase 3 is done. |
+| 10 | Weekly expedition | S | ★★ | 5 chained seeds from the week number, limited lives, one score. |
+| 22 | Ghost racing | M | ★★ | Record inputs per frame (`{mx, mz, jump}` at a fixed dt). The sim is deterministic, so a ghost is just a replay through `simStep`. Store the best per (level, seed). |
+| 23 | Async friend challenges | M | ★★★ | A share link carries (level, seed, time, compressed ghost). The friend plays the same seed against your ghost. Fits J's Cloudflare game-night setup. |
+| 14 | Speed tech (slide-jump momentum) | S | ★ | Momentum carry params in `PHYS` after item 13 ships. Tune for speedrunners and leave it optional. |
+
+## Phase 5: hard and high polish
+| # | Item | Size | Value | Build notes |
+|---|---|---|---|---|
+| 17 | Puzzle rooms (plates, mirrors and beams, block pushing) | L | ★★ | New room types in the generator with a solver test proving each one solvable. Start with pressure plates, then block pushing, then light beams. |
+| 19 | Attacker variety (mummy, scarab swarm, rival explorer) | L | ★★ | `ATTACKERS = {id: {speed, behavior, biome}}`. The rival races the bot route to the ruby, so losing the race means losing the gem, not dying. |
+| 21 | Boss chamber every 10 levels | L | ★★★ | A guardian whose attack patterns are built from registry obstacles on a schedule (`BOSS[n].phases`). Fairness test: the referee bot survives each phase, like the zone tests. |
+
+## Suggested PR order (one feature per PR)
+Phase 0 → 26 → 1 → 8 → 27 → 24 → 25 → 9 → 3 → 2 → 4 → 30 → 29 → 5 → 28 → 20 → 6 → 13 → 15 → 18 → 16 → 12 → 7 → 11 → 10 → 22 → 23 → 14 → 17 → 19 → 21
+
+## Log
+(one line per loop: item, what shipped, tests added, what failed)
+- 2026-12-17 11:33 (Opus): J answered all five questions. Wrote docs/depth_steps/06_next_up.md (A tune obstacles, B browser check, C rare = risky, D item 27 on). Haiku builds from there.
+- 2026-12-17 11:37 (Haiku): step A. Sliding wall FIXED (hit band grows by body radius; zone test passes). Log and boulder NOT passable as the rules are written: three attempts each, analysis in docs/questions_for_j.md items 6 and 7; both need J to change the rule. obstacles_v1: 35 pass, 2 fail (log, boulder).

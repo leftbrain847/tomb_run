@@ -3924,7 +3924,7 @@ function routeOK(lv){
       const pa = {x: Math.min(Math.max(cx(b), a.x0), a.x1), z: Math.min(Math.max(cz(b), a.z0), a.z1)};
       const pb = {x: Math.min(Math.max(cx(a), b.x0), b.x1), z: Math.min(Math.max(cz(a), b.z0), b.z1)};
       const mid = {x:(pa.x+pb.x)/2, z:(pa.z+pb.z)/2};
-      const inRoom = pt => lv.bounds.some(r => pt.x >= r.x0-0.05 && pt.x <= r.x1+0.05 && pt.z >= r.z0-0.05 && pt.z <= r.z1+0.05);
+      const inRoom = pt => lv.bounds.some(r => pt.x >= r.x0 && pt.x <= r.x1 && pt.z >= r.z0 && pt.z <= r.z1);
       if (!inRoom(pa) || !inRoom(mid) || !inRoom(pb)) continue;
       seen[j] = 1; q.push(j);
     }

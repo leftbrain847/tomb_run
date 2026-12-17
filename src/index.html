@@ -4810,6 +4810,7 @@ function generateLevel(N, seed, opts = {}){
     const taught = KIND_ORDER.every(k => OBSTACLES[k].minLevel !== N || lv.hazards.some(h => h.kind === k));
     if (taught && routeOK(lv)){
       placeDoors(lv, N, seed); if (!routeOKKeys(lv)) continue;
+      placePlates(lv, N, seed); if (!routeOKPlates(lv)) continue;
       lv.gems = gems ? placeGems(lv, N, seed) : []; lv.cursed = gems ? placeCurses(lv, N, seed) : [];
       // the secret route (depth item 16): a finished biome set forces a hidden room on each of its levels
       lv.secretRoute = loreComplete(opts.lore, biomeOf(N));
@@ -4951,6 +4952,84 @@ function keyStepSim(lv, sim){
     if (sim.keys.has(key.id)) continue;
     if (Math.hypot(key.x - p.x, key.z - p.z) < GEMS.R && Math.abs(key.y - p.y) < KEYS.pickR) sim.keys.add(key.id);
   }
+}
+
+// ---- pressure plates (depth item 17, PR a): one gate across the exit of a puzzle room, opened when every plate of that
+// room is pressed at once. A plate is pressed by the hero standing on it or by a block resting on it. PR a rests a
+// block on every plate but one, so the hero's job is to stand on the last free plate (movable blocks come in PR b).
+// Plates and gates are data only: no slabs change. Own rng stream, so existing layouts do not move.
+const PLATES = {
+  salt: 0x1b873593,
+  minLevel: 9,
+  chance: 0.35,
+  count: [2, 3],      // plates in the room (picked at random)
+  spotTries: 60,      // tries for the plate spots in the room
+  spacing: 1.6,       // plates keep this far apart (xz)
+  edge: 0.8,          // along the room, kept this far from either end
+  across: 0.6,        // across the room, kept this far from the side walls
+  plateY: 0.05,       // a plate sits this high above the floor
+  plateR: 0.6,        // the hero presses a plate standing within this distance (xz) ...
+  plateH: 0.5,        // ... and this close in height
+  reach: 0.35         // the hero is blocked this close to a closed gate
+};
+function placePlates(lv, N, seed){
+  const rng = makeRng((seed ^ PLATES.salt) >>> 0);
+  lv.gates = []; lv.plates = [];
+  if (N < PLATES.minLevel || !(rng() < PLATES.chance)) return lv.gates;
+  const rooms = lv.rooms, last = rooms.length - 3;
+  if (last < 2) return lv.gates;
+  const k = 2 + Math.floor(rng() * (last - 1));          // the gate sits on the exit of room k
+  const R = rooms[k];
+  if (R.type === 'stairs' || R.type === 'plaza') return lv.gates;
+  const next = lv.bounds.find(b => b.name === 'room_' + (k + 1));
+  const sim = createSim(lv);
+  const standable = (x, z) => inBoundsSim(lv, x, z) && !pillarHitSim(lv, x, z, 0.3) && groundAtSim(lv, sim, x, z) !== null;
+  const n = PLATES.count[0] + Math.floor(rng() * (PLATES.count[1] - PLATES.count[0] + 1));
+  const spots = [];
+  for (let c = 0; c < PLATES.spotTries && spots.length < n; c++){
+    const u = PLATES.edge + rng() * Math.max(0, R.l - 2*PLATES.edge);
+    const v = (rng() - 0.5) * Math.max(0, R.w - 2*PLATES.across);
+    const w = RW(R, u, v);
+    if (!standable(w.x, w.z)) continue;
+    if (spots.some(s => Math.hypot(s.x - w.x, s.z - w.z) < PLATES.spacing)) continue;
+    spots.push({x: w.x, z: w.z});
+  }
+  if (spots.length < 2) return lv.gates;
+  // the gate goes on the side of room k that opens onto room k+1 (same search as the key door)
+  const sides = [
+    {a: RW(R, 0, -R.w/2), b: RW(R, R.l, -R.w/2), n: {x: -R.perp.x, z: -R.perp.z}},
+    {a: RW(R, 0, R.w/2), b: RW(R, R.l, R.w/2), n: {x: R.perp.x, z: R.perp.z}},
+    {a: RW(R, 0, -R.w/2), b: RW(R, 0, R.w/2), n: {x: -R.dir.x, z: -R.dir.z}},
+    {a: RW(R, R.l, -R.w/2), b: RW(R, R.l, R.w/2), n: {x: R.dir.x, z: R.dir.z}}
+  ];
+  const face = sides.find(sd => {
+    const q = {x: (sd.a.x + sd.b.x)/2 + sd.n.x*0.5, z: (sd.a.z + sd.b.z)/2 + sd.n.z*0.5};
+    return next && q.x >= next.x0 && q.x <= next.x1 && q.z >= next.z0 && q.z <= next.z1;
+  });
+  if (!face) return lv.gates;
+  lv.plates = spots.map((s, i) => ({id: 'plate' + i, room: k, x: s.x, y: groundAtSim(lv, sim, s.x, s.z) + PLATES.plateY, z: s.z, block: i < spots.length - 1}));
+  lv.gates = [{id: 'gate0', room: k, a: face.a, b: face.b, c: {x: (face.a.x + face.b.x)/2, z: (face.a.z + face.b.z)/2}, n: face.n, plates: lv.plates.map(p => p.id)}];
+  return lv.gates;
+}
+// the route check for plates: a gate's plates stand in its room and at least one of them is free for the hero.
+// Levels without gates pass.
+function routeOKPlates(lv){
+  if (!lv.gates || !lv.gates.length) return true;
+  return lv.gates.every(g => g.plates.length > 0
+    && g.plates.every(id => (lv.plates || []).some(p => p.id === id && p.room === g.room))
+    && (lv.plates || []).some(p => !p.block && g.plates.includes(p.id)));
+}
+// a plate is pressed by a block resting on it, or by the hero standing on it. A gate opens in the step when every
+// plate of its room is pressed at once, and stays open (as a key door does once its key is held).
+function plateStepSim(lv, sim){
+  if (!lv.plates || !lv.plates.length || sim.dead || sim.won) return;
+  sim.gates = sim.gates || new Set();
+  const p = sim.p, down = new Set();
+  for (const pl of lv.plates){
+    if (pl.block || (Math.hypot(pl.x - p.x, pl.z - p.z) < PLATES.plateR && Math.abs(pl.y - p.y) < PLATES.plateH)) down.add(pl.id);
+  }
+  sim.pressed = down;
+  for (const g of lv.gates || []) if (g.plates.every(id => down.has(id))) sim.gates.add(g.id);
 }
 
 // Lore tablets (depth item 16): 25 fragments, 5 per temple, in story order. A tablet is a pickup on five levels of each
@@ -5167,6 +5246,8 @@ function blockedSim(lv, sim, x, z){
   if ((lv.secrets || []).some(s => !(sim.opened && sim.opened.has(s.id)) && segDist(x, z, s.a, s.b) < SECRETS.contact)) return true;
   // a locked door (depth item 18) blocks until its key is held
   if ((lv.doors || []).some(d => !(sim.keys && sim.keys.has(d.key)) && segDist(x, z, d.a, d.b) < KEYS.reach)) return true;
+  // a plate gate (depth item 17) blocks until every plate of its room is pressed at once
+  if ((lv.gates || []).some(g => !(sim.gates && sim.gates.has(g.id)) && segDist(x, z, g.a, g.b) < PLATES.reach)) return true;
   for (const h of lv.hazards) {
     const o = OBSTACLES[h.kind];
     if (o.blocks && o.blocks(h, x, z, sim.ht)) return true;
@@ -5357,6 +5438,7 @@ function simStep(lv, sim, input, dt){
   dt = Math.min(dt, 0.05);
   secretStepSim(lv, sim, input);
   keyStepSim(lv, sim);
+  plateStepSim(lv, sim);
   tabletStepSim(lv, sim);
   const p = sim.p, M = sim.mods, y0 = p.y;
   // whip (depth item 13, PR c): a press starts a swing; a swinging body ignores move and jump input
@@ -5685,6 +5767,7 @@ const TOMB = {GHOST_CFG, fixedSteps, packInput, unpackInput, encodeGhost, decode
   assemble, genLayout, slabIndexAt, groundAtSim, canMoveSim, RW, worldRect,
   BIOMES, biomeOf, biomeWeight, biomeDecor, DECOR, BIOME_DECOR, MOVES, unlockedMoves};
 
+Object.assign(TOMB, {PLATES, placePlates, routeOKPlates, plateStepSim});   // pressure plates (depth item 17)
 // ==== LEVEL GEN END ====
 const QS = new URLSearchParams(location.search);
 const LEVEL_NO = Math.max(1, parseInt(QS.get('level'), 10) || 1);
@@ -7025,6 +7108,34 @@ const doorViews = (level.doors || []).map(d => {
   }};
 });
 
+// ---- pressure plates (depth item 17, PR a): a stone plate per plate that sinks while pressed, and a block on each plate
+// that a block rests on. The gate sinks into the floor once it opens.
+const PLATE_LOOK = {color: 0x8a7a66, blockColor: 0x6b4f32, blockS: 0.8, down: 0.06, gateColor: 0x5c4a3a, gateH: 3.2, gateSpeed: 3};
+const plateViews = (level.plates || []).map(pl => {
+  const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 0.1, 24), toon({color: PLATE_LOOK.color}));
+  disc.position.set(pl.x, pl.y, pl.z); scene.add(disc);
+  let box = null;
+  if (pl.block){
+    box = new THREE.Mesh(new THREE.BoxGeometry(PLATE_LOOK.blockS, PLATE_LOOK.blockS, PLATE_LOOK.blockS), toon({color: PLATE_LOOK.blockColor}));
+    box.position.set(pl.x, pl.y + PLATE_LOOK.blockS/2, pl.z); scene.add(box);
+  }
+  return {pl, update(){ const down = !!(SIM.pressed && SIM.pressed.has(pl.id)); disc.position.y = pl.y - (down ? PLATE_LOOK.down : 0); }};
+});
+const gateViews = (level.gates || []).map(g => {
+  const len = Math.hypot(g.b.x - g.a.x, g.b.z - g.a.z), mx = (g.a.x + g.b.x)/2, mz = (g.a.z + g.b.z)/2;
+  const yBase = level.rooms[g.room].base;
+  const slab = addBox(len, PLATE_LOOK.gateH, 0.5, mx, yBase + PLATE_LOOK.gateH/2, mz, toon({color: PLATE_LOOK.gateColor}));
+  slab.rotation.y = -Math.atan2(g.b.z - g.a.z, g.b.x - g.a.x);
+  let t0 = null;
+  return {g, update(){
+    const open = !!(SIM.gates && SIM.gates.has(g.id));
+    if (open && t0 === null) t0 = SIM.t;
+    const drop = open ? Math.min(PLATE_LOOK.gateH, (SIM.t - t0) * PLATE_LOOK.gateSpeed) : 0;
+    slab.position.y = yBase + PLATE_LOOK.gateH/2 - drop;
+  }};
+});
+document.body.dataset.plates = String((level.plates || []).length);   // pressure plates on this level (depth item 17)
+
 // ---- hidden rooms (depth item 15): each cracked wall gets a crack decal and a periodic glint. Once opened, its wall
 // pieces hide, stone chunks fly out, and the alcove gems show until the hero picks them up (sim.secretGot).
 const SECRET_LOOK = {crackH: 2.6, lift: 0.25, glintEvery: 3, glintOn: 0.4, chunks: 6, chunkLife: 1.4, chunkG: 9, gemY: 0.9};
@@ -7085,6 +7196,8 @@ function updateWorld(){
   if (tabletView) tabletView.update();   // lore tablets (depth item 16)
   updateCamp();   // base camp stations (depth item 12)
   doorViews.forEach(v => v.update());
+  plateViews.forEach(v => v.update());   // pressure plates and their gates (depth item 17)
+  gateViews.forEach(v => v.update());
   const keyHud = document.getElementById('keys'); if (keyHud) keyHud.hidden = !SIM.keys.size;   // a held key (depth item 18)
   cursedMeshes.forEach(({c, mesh}) => {
     mesh.visible = !SIM.cursedGems.has(c.id);

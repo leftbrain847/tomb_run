@@ -4892,6 +4892,17 @@ function badgeHaves(mode, save){
   if (!modeCredits(mode)) return all;
   return Object.fromEntries(Object.entries(all).filter(([, v]) => !String(v).startsWith('A ')));
 }
+// the end screen's star record for a level: normal shows the normal stars, assist its own stars (marked A), hardcore save.hc.
+// A missing or odd field gives an empty record, never an error.
+function endStarsFor(mode, save, key){
+  const m = resolveMode(mode);
+  const obj = x => (x && typeof x === 'object') ? x : {};
+  const s = obj(save);
+  const stars = m === 'hardcore' ? obj(obj(obj(s.hc)[key]).stars)
+    : m === 'assist' ? obj(obj(obj(s.levels)[key]).assistStars)
+    : obj(obj(obj(s.levels)[key]).stars);
+  return {stars, assist: m === 'assist'};
+}
 
 // ---- trial rooms (depth item 30): master one obstacle to earn its relic. A trial is that obstacle's test room at its
 // minLevel + levelOffset. One crossing is one page load: it counts as clean when the hero took no death and reached the
@@ -4926,7 +4937,7 @@ function trialUnlocked(kind, cleared){
   return cleared + TRIAL_CFG.unlockAhead >= OBSTACLES[kind].minLevel;
 }
 
-const TOMB = {MODES, resolveMode, nextMode, modeCredits, dailyCredit, trialRecordAfter, creditSetFor, gemsToCredit, badgeHaves, TRIAL_CFG, TRIALS, trialLevel, trialAfter, trialUnlocked, GEMS, placeGems, CURSES, CURSE_RULES, placeCurses, applyCurse, bankGems, SETS, SET_CFG, creditSet, setDots, STARS, starsFor, BADGES, BADGE_CFG, runStats, newBadges,
+const TOMB = {MODES, resolveMode, nextMode, modeCredits, dailyCredit, trialRecordAfter, creditSetFor, gemsToCredit, badgeHaves, endStarsFor, TRIAL_CFG, TRIALS, trialLevel, trialAfter, trialUnlocked, GEMS, placeGems, CURSES, CURSE_RULES, placeCurses, applyCurse, bankGems, SETS, SET_CFG, creditSet, setDots, STARS, starsFor, BADGES, BADGE_CFG, runStats, newBadges,
   RELICS, SLOTS, RELIC_UNLOCK, RELIC_CFG, RELIC_DEFAULTS, relicMods, slotCount, unlockedRelics, equippedRelics, gemWorth,
   DAILY, LEADERBOARD, dailySpec, dailyUpdate, dailyShare, prevDay, localYmd, dayOfYear, fmtClock, LIGHTING, PHYS, FAIR, RULES, OBSTACLES, HANDMADE, makeRng, generateLevel, buildTestLevel, routeOK, createSim, simStep, dieSim,
   assemble, genLayout, slabIndexAt, groundAtSim, canMoveSim, RW, worldRect};
@@ -5631,7 +5642,7 @@ function starTotals(s){
 }
 function renderStars(){
   if (TRIAL_KIND) return;
-  const s = loadSave(), mine = (s.levels[LEVEL_NO + ':' + SEED] && s.levels[LEVEL_NO + ':' + SEED].stars) || {};
+  const s = loadSave(), shown = endStarsFor(RUN_MODE, s, LEVEL_NO + ':' + SEED), mine = shown.stars;
   const labels = {finish: 'Cleared', allGems: 'All gems', noDeath: 'No deaths', par: 'Par time'};
   let row = document.getElementById('stars');
   if (!row){
@@ -5647,6 +5658,10 @@ function renderStars(){
     cell.textContent = mine[k] ? '★' : '☆';
     const l = document.createElement('div'); l.style.cssText = 'font-size:11px;opacity:.7'; l.textContent = labels[k];
     cell.appendChild(l); row.appendChild(cell);
+  }
+  if (shown.assist){
+    const a = document.createElement('div'); a.id = 'stars-assist'; a.title = 'Assist run'; a.textContent = 'A';
+    a.style.cssText = 'font-size:14px;opacity:.8;align-self:center'; row.appendChild(a);
   }
   document.getElementById('startotal').textContent = 'Stars across levels: ' + starTotals(s);
 }

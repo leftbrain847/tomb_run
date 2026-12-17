@@ -5075,11 +5075,11 @@ function simStep(lv, sim, input, dt){
   if (p.grounded) sim.coyoteT = MOVES.ledge.grace; else sim.coyoteT = Math.max(0, sim.coyoteT - dt);
   const coyote = sim.moves.has('ledge') && sim.coyoteT > 0;
   if (input.jump && (p.grounded || coyote)) { p.vy = PHYS.JUMP; p.grounded = false; sim.coyoteT = 0; }
+  else if (input.jump && sim.jumpsLeft > 0) { p.vy = PHYS.JUMP; sim.jumpsLeft--; }   // spring boots: the double jump is spent before a wall kick
   else if (input.jump && wallN && sim.moves.has('walljump')){
     const W = MOVES.walljump;
     p.vy = W.up; sim.kick = {x: wallN.x*W.push, z: wallN.z*W.push, t: W.kickT};
   }
-  else if (input.jump && sim.jumpsLeft > 0) { p.vy = PHYS.JUMP; sim.jumpsLeft--; }
   p.vy -= PHYS.G*M.gravityMult*dt; p.y += p.vy*dt;
   if (p.vy <= 0 && p.y <= gy + 0.6) { p.y = gy; p.vy = 0; p.grounded = true; } else p.grounded = false;
   if (sim.swing){   // the swing sets the body's place: a smooth slide from the start to the far floor, with a lift

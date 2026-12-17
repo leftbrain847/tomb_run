@@ -110,3 +110,5 @@ PR #15 also carries one line in docs/depth_plan.md. CLAUDE.md wants referee chan
 - Blocked: nothing. A swing can still cross into another room over open space (no wall in between), so a whip can skip a whole room, as the wall jump does. The rule is the one the sim already uses for walls: walls are the segments in lv.walls, and adjacent rooms share an open edge.
 - Options: (a) keep: whip swings may cross into other rooms over open space; (b) limit swings to the anchor's own room.
 - Default: (a), matching your taste for big moves that skip rooms. Option (b) is one check in startSwingSim and in swingPathOK (compare the room of the body and the landing).
+## 14. Item 13 (wall jump) with spring boots
+With spring boots, the first press in the air beside a wall is now spent as the double jump, not as a wall kick. Climbing without spring boots is unchanged. Options: (a) keep, (b) make the wall kick win for the first press only when the input pushes into the wall. Default: (a).

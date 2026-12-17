@@ -45,3 +45,15 @@ PR #15 also carries one line in docs/depth_plan.md. CLAUDE.md wants referee chan
 
 ## 11. Publish the living page — not blocking
 `structure: the living page is built from the current source` fails on every depth branch because live/tomb_run.html is stale. Fixing it means running the --live --public publish step, which makes the page public. Default: hold until you say publish.
+
+## Item 9 (daily tomb): which date counts as "today"
+- Blocked: nothing. The daily tomb uses the browser's local date. The spec does not say which timezone.
+- Options: (a) local date (current); (b) America/New_York, as the sprint uses; (c) UTC.
+- Default: (a). A player near midnight can get the next day's tomb.
+
+## Item 25 (badges): badges are judged at the win only
+- Blocked: nothing. Deaths do not end a run, so a death alone earns nothing. Badges like "die to every obstacle" use the save's death counts.
+- Default: keep as built.
+
+## Item 3 (relics) not started
+- Item 3 is high risk (it changes the sim). It needs an independent review by a fresh agent before merge. Not started in this run, because the run stopped after item 9. Next run: start from item 3 on a branch off depth_09_daily.

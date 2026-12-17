@@ -4504,14 +4504,16 @@ const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x120e0b);
 scene.fog = new THREE.Fog(0x120e0b, 18, 40);
 const cam = new THREE.PerspectiveCamera(55, innerWidth/innerHeight, 0.1, 200);
-scene.add(new THREE.AmbientLight(0x4a3a2a, 0.9));
+// every light and floor tone lives here so it can be tuned in one place
+const LIGHT = {ambient: 0.9, ambientColor: 0x4a3a2a, torch: 1.0, torchDist: 9, torchDecay: 1.6, torchColor: 0xff9a3c, flicker: 0.12, floorColor: 0x95795a, floorDark: 0.78};
+scene.add(new THREE.AmbientLight(LIGHT.ambientColor, LIGHT.ambient));
 
 const toonTex = new THREE.DataTexture(new Uint8Array([70,70,70,255, 150,150,150,255, 255,255,255,255]), 3, 1, THREE.RGBAFormat);
 toonTex.minFilter = toonTex.magFilter = THREE.NearestFilter; toonTex.needsUpdate = true;
 const toon = o => new THREE.MeshToonMaterial(Object.assign({gradientMap: toonTex}, o));
 const occluders = [];
 const stoneMat = toon({color:0x7d6a53});
-const floorMat = toon({color:0x95795a});
+const floorMat = toon({color: new THREE.Color(LIGHT.floorColor).multiplyScalar(LIGHT.floorDark)});
 const steelMat = toon({color:0x9aa3ad});
 function addBox(w,h,d,x,y,z,mat){
   const m = new THREE.Mesh(new THREE.BoxGeometry(w,h,d), mat);
@@ -4629,7 +4631,12 @@ level.slabs.forEach((s, i) => {
   if (!(s.stone || s.crumble || s.timed || s.plank)) return;
   const seed = i*1.37 + 0.4;
   let m;
-  if (s.plank) m = addBox(s.x1-s.x0, 0.4, s.z1-s.z0, (s.x0+s.x1)/2, s.y-0.2, (s.z0+s.z1)/2, toon({color:0x9a7650, map:rockTexes[i%3]}));
+  if (s.plank) {
+    m = addBox(s.x1-s.x0, 0.4, s.z1-s.z0, (s.x0+s.x1)/2, s.y-0.2, (s.z0+s.z1)/2, toon({color:0x9a7650, map:rockTexes[i%3]}));
+    // rails along both long edges, so the bridge reads as a crossing, not a floor
+    const railMat = toon({color:0x4a3320, map:rockTexes[1]});
+    [s.z0+0.06, s.z1-0.06].forEach(z => addBox(s.x1-s.x0, 0.32, 0.12, (s.x0+s.x1)/2, s.y+0.16, z, railMat));
+  }
   else m = rockMesh(s, s.crumble ? toon({color:0xffffff, map:crackTex, emissive:0x2a0c00}) : toon({color:0xffffff, map:rockTexes[i%3]}), seed);
   if (s.timed) { m.material = m.material.clone(); m.material.transparent = true; }
   s.mesh = m; s.baseX = m.position.x; s.idx = i;
@@ -4664,7 +4671,7 @@ const lights = [];
 for (const tc of level.torches) {
   const flame = new THREE.Mesh(new THREE.SphereGeometry(0.14,8,8), new THREE.MeshBasicMaterial({color:0xffa040}));
   flame.position.set(tc.x,tc.y,tc.z); scene.add(flame);
-  const pl = new THREE.PointLight(0xff9a3c, 1.2, 12);
+  const pl = new THREE.PointLight(LIGHT.torchColor, LIGHT.torch, LIGHT.torchDist, LIGHT.torchDecay);
   pl.position.set(tc.x,tc.y,tc.z); scene.add(pl); lights.push(pl);
 }
 
@@ -4673,9 +4680,12 @@ const hazardViews = [];
 const bladeMat = toon({color:0xffffff, map:bladeTex});
 const hubMat = toon({color:0xffffff, map:bladeTex});
 const lavaMat = toon({color:0xff5a10, emissive:0xff3000});
-const spikeMat = toon({color:0xc8c8c8, emissive:0x202020});
+const spikeMat = toon({color:0xb8b2a6, map:rockTexes[2], emissive:0x1a1408});
 const woodMat = toon({color:0x6b4a2a});
 const boxMat = toon({color:0x5b4a3a});
+const blockMat = toon({color:0x8a7560, map:rockTexes[1]});
+const trimMat = toon({color:0x2a2018});
+const glowStripMat = toon({color:0x3a0a06, emissive:0xff2a1a, emissiveIntensity:0.6});
 const bronzeMat = toon({color:0xb98b4a});
 // world point at (u, v) of a hazard's room frame
 const fw = (h, u, v) => ({x: h.frame.O.x + h.frame.dir.x*u + h.frame.perp.x*v, z: h.frame.O.z + h.frame.dir.z*u + h.frame.perp.z*v});
@@ -4734,11 +4744,11 @@ level.hazards.forEach(h => {
     const spikes = [];
     const n = Math.max(3, Math.round((h.v1-h.v0)/0.5));
     for (let i=0; i<n; i++) for (let k=0; k<2; k++){
-      const s = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.6, 6), spikeMat);
+      const s = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.8, 12), spikeMat);
       const q = fw(h, h.u0 + (h.u1-h.u0)*(k+0.5)/2, h.v0 + (h.v1-h.v0)*(i+0.5)/n);
       s.position.set(q.x, h.y, q.z); scene.add(s); spikes.push(s);
     }
-    addView(h, null, () => { const up = OBSTACLES.spikes.active(h, t); spikes.forEach(s => { s.position.y = h.y + (up ? 0.3 : -0.25); }); });
+    addView(h, null, () => { const up = OBSTACLES.spikes.active(h, t); spikes.forEach(s => { s.position.y = h.y + (up ? 0.3 : -0.1); }); });
   } else if (h.kind === 'log') {
     const g = new THREE.Group(); g.rotation.y = frameYaw(h); scene.add(g);
     const log = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 2*h.v1, 14), woodMat);
@@ -4757,19 +4767,47 @@ level.hazards.forEach(h => {
       if (flying) { const tip = h.side*(h.w/2 - h.speed*m2), q = fw(h, h.lu, tip); bolt.position.set(q.x, h.hz, q.z); }
     });
   } else if (h.kind === 'blocks') {
-    const b = new THREE.Mesh(new THREE.BoxGeometry(h.u1-h.u0, 1.0, h.v1-h.v0), boxMat);
+    const b = new THREE.Mesh(new THREE.BoxGeometry(h.u1-h.u0, 1.0, h.v1-h.v0), blockMat);
     b.rotation.y = frameYaw(h); scene.add(b);
+    const plate = new THREE.Mesh(new THREE.BoxGeometry(h.u1-h.u0+0.1, 0.08, h.v1-h.v0+0.1), trimMat);
+    plate.rotation.y = frameYaw(h); scene.add(plate);
+    const shadow = new THREE.Mesh(new THREE.CircleGeometry(Math.max(h.u1-h.u0, h.v1-h.v0)*0.6, 24), new THREE.MeshBasicMaterial({color:0x000000, transparent:true, opacity:0.4, depthWrite:false}));
+    shadow.rotation.x = -Math.PI/2; scene.add(shadow);
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.6, 0.9, 32), new THREE.MeshBasicMaterial({color:0xd8b070, transparent:true, opacity:0, depthWrite:false}));
+    ring.rotation.x = -Math.PI/2; scene.add(ring);
     addView(h, b, () => {
       const m2 = OBSTACLES.blocks.stage(h, t);
       const up = h.y + 3.0, down = h.y + 0.5;
       const y = m2 < 0.7 ? up : m2 < 0.9 ? up + (down - up)*(m2-0.7)/0.2 : m2 < 1.7 ? down : down + (up - down)*Math.min(1, (m2-1.7)/1.0);
       const c = fw(h, (h.u0+h.u1)/2, (h.v0+h.v1)/2);
       b.position.set(c.x, y + 0.5, c.z);
+      plate.position.set(c.x, y + 0.04, c.z);
+      const height = Math.max(0, y - h.y);
+      shadow.position.set(c.x, h.y + 0.03, c.z);
+      shadow.material.opacity = 0.4 * (1 - Math.min(1, height/3));
+      ring.position.set(c.x, h.y + 0.05, c.z);
+      // dust ring telegraphs the drop for 0.3 s before the block falls
+      ring.material.opacity = (m2 >= 0.4 && m2 < 0.7) ? 0.35 + 0.3*Math.sin(t*14) : 0;
     });
   } else if (h.kind === 'sliding_wall') {
-    const b = new THREE.Mesh(new THREE.BoxGeometry(h.u1-h.u0, 2.2, h.wall), boxMat);
+    const L = h.u1-h.u0;
+    const b = new THREE.Mesh(new THREE.BoxGeometry(L, 2.2, h.wall), blockMat);
     b.rotation.y = frameYaw(h); scene.add(b);
-    addView(h, b, () => { const c = OBSTACLES.sliding_wall.centre(h, t), q = fw(h, (h.u0+h.u1)/2, c); b.position.set(q.x, h.y + 1.1, q.z); });
+    const strip = new THREE.Mesh(new THREE.BoxGeometry(L, 0.12, h.wall + 0.04), glowStripMat);
+    strip.rotation.y = frameYaw(h); scene.add(strip);
+    const studs = [];
+    for (let k = 0; k < 4; k++) { const st = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.1, 8), trimMat); scene.add(st); studs.push({st, u: h.u0 + L*(k+0.5)/4}); }
+    let lastC = null;
+    addView(h, b, () => {
+      const c = OBSTACLES.sliding_wall.centre(h, t), q = fw(h, (h.u0+h.u1)/2, c);
+      b.position.set(q.x, h.y + 1.1, q.z);
+      strip.position.set(q.x, h.y + 2.2, q.z);
+      // the strip glows brighter while the wall is moving
+      const moving = lastC !== null && Math.abs(c - lastC) > 1e-4;
+      strip.material.emissiveIntensity = moving ? 1.2 : 0.3;
+      lastC = c;
+      studs.forEach(o => { const sp = fw(h, o.u, c); o.st.position.set(sp.x, h.y + 2.25, sp.z); });
+    });
   } else if (h.kind === 'boulder') {
     const K = Math.ceil((h.uStart-h.uEnd)/(h.speed*h.period)) + 2, balls = [];
     for (let k=0; k<K; k++){
@@ -4915,7 +4953,7 @@ function segDist(px,py,ax,ay,bx,by){
 }
 
 let SIM = createSim(level, {respawn: true}), p = SIM.p;
-let won = false, theta = 0, pitch = 0.55, t = 0, last = performance.now();
+let won = false, theta = 0, pitch = 0.95, t = 0, last = performance.now();
 let FRAME_DT = 0.016;
 let boom = null, note = "", noteT = 0, shownLabel = "", FRAMES = 0;
 const raycaster = new THREE.Raycaster();
@@ -5089,7 +5127,7 @@ function frame(now){
   if (!won) {
   const cxIn = clamp(input.cx + (keys.ArrowRight?1:0) - (keys.ArrowLeft?1:0));
   theta -= cxIn * 1.2 * dt;
-  pitch = Math.max(0.1, Math.min(1.3, pitch - clamp(input.cy + (keys.ArrowUp?1:0) - (keys.ArrowDown?1:0)) * 0.7 * dt));
+  pitch = Math.max(0.1, Math.min(1.45, pitch - clamp(input.cy + (keys.ArrowUp?1:0) - (keys.ArrowDown?1:0)) * 0.7 * dt));
 
   const mx = clamp(input.mx + (keys.KeyD?1:0) - (keys.KeyA?1:0));
   const my = clamp(input.my + (keys.KeyW?1:0) - (keys.KeyS?1:0));
@@ -5114,7 +5152,7 @@ function frame(now){
     r.sp.position.set(level.ruby.x + Math.cos(a)*r.r, level.ruby.top + level.ruby.r*1.3 + r.y + Math.sin(t*1.3+r.ph)*0.1, level.ruby.z + Math.sin(a)*r.r);
     r.sp.material.opacity = Math.max(0, Math.sin(t*5 + r.ph))**3;
   });
-  lights.forEach((l,i)=>{ l.intensity = 1.2 + Math.sin(t*10+i*1.7)*0.15 + Math.sin(t*23+i)*0.05; });
+  lights.forEach((l,i)=>{ l.intensity = LIGHT.torch + Math.sin(t*10+i*1.7)*LIGHT.flicker + Math.sin(t*23+i)*LIGHT.flicker/3; });
   relicGem.rotation.y = t*1.2;
 
   hero.position.set(p.x,p.y,p.z);

@@ -57,10 +57,10 @@ function embedLoad(L, path, cb){ const buf = new TextEncoder().encode(JSON.strin
 <div id="intro" role="dialog" aria-labelledby="introTitle"><div class="card">
 <h2 id="introTitle">How to play</h2>
 <ul>
-<li>Left stick turns the camera. Push up to look up, down to look down.</li>
+<li>Left stick, or dragging the picture, turns the camera. Push or drag up to look up, down to look down. Pinch or scroll to zoom. The gear button has camera settings.</li>
 <li>Right stick moves the explorer.</li>
 <li>Jump button, or tap the right side to jump.</li>
-<li>Tap anywhere on the screen to throw the boomerang. It returns to you.</li>
+<li>Tap the screen to throw the boomerang. It returns to you.</li>
 <li>Reach the giant ruby to win.</li>
 </ul>
 <button id="introOk" type="button">Got it</button>
@@ -5568,6 +5568,51 @@ function groundAtSim(lv, sim, x, z){
   if (s.stair) { const k = Math.min(7, Math.floor(-z)); return -(k+1)*0.5; }
   return s.y;
 }
+// ---- stone look (J's UAT 2026-12-18: the hero floated beside the stepping stones). The drawn stone is derived from the slab the
+// sim uses: the same footprint rectangle, and a flat top at exactly the slab's y (where landing puts the hero's feet). Only the
+// underside is rounded, and only inwards, so nothing is drawn outside the collision rectangle or above its top.
+const STONE_LOOK = {thick: 0.4, taperBottom: 0.12, taperMid: 0.03, jitter: 0.03, crackFrac: 0.8};
+function stoneDims(s){
+  const h = STONE_LOOK.thick;
+  return {w: s.x1 - s.x0, d: s.z1 - s.z0, h, cx: (s.x0 + s.x1)/2, cz: (s.z0 + s.z1)/2, cy: s.y - h/2, top: s.y};
+}
+// one vertex of a drawn stone (local coordinates, centre at the origin): the top ring stays exactly on the footprint, the lower
+// rings move inwards only. The jitter is a hash of the vertex position, so vertices that share a corner move identically.
+function stoneGeoPoint(dm, seed, x, y, z){
+  const L = STONE_LOOK;
+  if (y > dm.h/2 - 1e-6) return {x, y, z};
+  const bottom = y < -dm.h/2 + 1e-6, inset = bottom ? L.taperBottom : L.taperMid;
+  const hsh = Math.sin(seed*7.1 + Math.round(x*1000)*0.0123 + Math.round(y*1000)*0.0371 + Math.round(z*1000)*0.0219);
+  const j = L.jitter*(0.5 + 0.5*hsh);
+  return {x: x*(1 - (inset + j)*2/dm.w), y, z: z*(1 - (inset + j)*2/dm.d)};
+}
+// ---- hero blob shadow: a soft dark disc on the ground under the hero, a landing cue. groundY is the sim's ground under him
+// (groundAtSim, null over a pit: no shadow), feetY his sim y. It fades and shrinks with height and is gone at fadeHeight.
+const SHADOW_CFG = {size: 0.5, minScale: 0.5, opacity: 0.45, fadeHeight: 3.0, lift: 0.02, texSize: 64, color: '0,0,0', minClamp: 0.08};
+const SHADOW_OUT = {visible: false, opacity: 0, scale: 0, y: 0};   // reused every frame: no per-frame allocation
+function shadowState(groundY, feetY){
+  const C = SHADOW_CFG, o = SHADOW_OUT;
+  if (groundY === null || groundY === undefined || feetY < groundY - 0.05){ o.visible = false; o.opacity = 0; o.scale = 0; o.y = 0; return o; }
+  const k = Math.min(1, Math.max(0, (feetY - groundY)/C.fadeHeight));
+  o.visible = k < 1; o.opacity = C.opacity*(1 - k); o.scale = C.size*(1 - (1 - C.minScale)*k); o.y = groundY + C.lift;
+  return o;
+}
+// the disc must not hang in the air past the edge of the slab under it: the largest diameter centred at (x, z) that fits the rect
+function shadowClamp(slab, x, z, diameter){
+  if (!slab || !(slab.stone || slab.timed || slab.crumble || slab.plank)) return diameter;   // plain floor slabs meet at seams: no clamp
+  const half = Math.min(x - slab.x0, slab.x1 - x, z - slab.z0, slab.z1 - z);
+  return Math.max(SHADOW_CFG.minClamp, Math.min(diameter, 2*Math.max(0, half)));
+}
+// ---- hero animation lock (J's UAT 2026-12-18, review): the hurdle clip lifts the Hips about 0.45 m and moves them 0.12 m forward over
+// 0.95 s, which is not the sim's 0.64 s hop, so at touchdown the drawn body hung above the stone. The sim owns the hero's y and
+// z, so at load the listed clips lose their Hips y/z motion: y becomes the rest height, z the first frame's. landFade is the short
+// cut back to the ground clip, so the feet visibly snap on touchdown.
+const HERO_ANIM = {fade: 0.2, landFade: 0.06, rootBone: 'Hips', lockClips: ['hurdle'], restClip: 'idle'};
+function lockRootValues(values, restY){   // values: flat [x,y,z, x,y,z, ...]; returns a copy with y = restY and z = the first z
+  const out = Array.from(values), z0 = values[2];
+  for (let i = 0; i + 2 < out.length; i += 3){ out[i + 1] = restY; out[i + 2] = z0; }
+  return out;
+}
 function inBoundsSim(lv, x, z){
   return lv.bounds.some(b => x >= b.x0 && x <= b.x1 && z >= b.z0 && z <= b.z1);
 }
@@ -6380,7 +6425,7 @@ const TOMB = {GHOST_CFG, fixedSteps, packInput, unpackInput, encodeGhost, decode
   LORE, LORE_CFG, loreSlot, loreComplete, placeTablet, tabletStepSim, SAVE_KEY_V1,
   CAMP, CAMP_CFG, MAP, mapState, ENDLESS, endlessLivesAt, endlessNext, WEEKLY, isoWeek, weeklySpec, weeklyScore, weeklyShare,
   DAILY, LEADERBOARD, dailySpec, dailyUpdate, dailyShare, prevDay, localYmd, dayOfYear, fmtClock, LIGHTING, PHYS, FAIR, RULES, OBSTACLES, HANDMADE, makeRng, generateLevel, buildTestLevel, routeOK, createSim, simStep, dieSim,
-  assemble, genLayout, slabIndexAt, groundAtSim, canMoveSim, RW, worldRect,
+  assemble, genLayout, slabIndexAt, groundAtSim, canMoveSim, STONE_LOOK, stoneDims, stoneGeoPoint, SHADOW_CFG, shadowState, shadowClamp, HERO_ANIM, lockRootValues, RW, worldRect,
   BIOMES, biomeOf, biomeWeight, biomeDecor, DECOR, BIOME_DECOR, MOVES, unlockedMoves,
   pickPuzzleRoom, buildPuzzleRoom, puzzleInitSim, puzzleFrameSim, puzzleCell, puzzleStepSim, puzzleBlockedSim,
   BEAM, beamReflect, beamTrace, beamMove, solveBeams, beamPath, makeBeams, pickBeamRoom, buildBeamRoom, beamInitSim, beamFrameSim, beamCellSim, beamBlockedSim, beamStepSim, resolveMode, modeCredits, dailyCredit, trialRecordAfter, creditSetFor, gemsToCredit, badgeHaves, endStarsFor, isRelicId, normalizeRelics, FINDABLE_GEM_KINDS, journalGemKinds, hzPhase};
@@ -6412,7 +6457,100 @@ document.body.prepend(renderer.domElement);
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x120e0b);
-const cam = new THREE.PerspectiveCamera(55, innerWidth/innerHeight, 0.1, 200);
+// ==== CAMERA CFG BEGIN ====
+// Camera (J's UAT 2026-12-18): ONE config object drives the defaults, slider ranges, presets, stick shaping, drag, pinch and wheel.
+// Everything between these markers is pure (no THREE, no DOM) so depth_tests/depth_31_camera.test.mjs loads it without a browser.
+const CAMERA_CFG = {
+  storageKey: 'tomb_run_camera_v1',
+  defaults: {distance: 10.5, height: 1.2, tilt: 0.95, fov: 55, sensitivity: 1.5, invertX: false, invertY: false},
+  ranges: {
+    distance:    {min: 3,   max: 18,   step: 0.1,  label: 'Distance'},
+    height:      {min: 0,   max: 4,    step: 0.1,  label: 'Height'},
+    tilt:        {min: 0.1, max: 1.45, step: 0.01, label: 'Tilt'},
+    fov:         {min: 40,  max: 80,   step: 1,    label: 'Field of view'},
+    sensitivity: {min: 0.4, max: 3,    step: 0.05, label: 'Sensitivity'},
+  },
+  // presets set distance, height, tilt and field of view; they never touch sensitivity or the invert flags
+  presets: [
+    {id: 'close',   label: 'Close follow', distance: 6,    height: 1.4, tilt: 0.45, fov: 60},
+    {id: 'classic', label: 'Classic',      distance: 10.5, height: 1.2, tilt: 0.95, fov: 55},
+    {id: 'high',    label: 'High',         distance: 13,   height: 1.2, tilt: 1.2,  fov: 55},
+    {id: 'top',     label: 'Top-down-ish', distance: 16,   height: 1,   tilt: 1.4,  fov: 50},
+  ],
+  // the look stick is a rate control. yawRate is pinned by depth_28 as the literal 1.2 in the frame loop; a test keeps the two equal.
+  stick: {yawRate: 1.2, pitchRate: 0.7, deadzone: 0.08, curve: 1.5},
+  // drag on the picture: radians per CSS pixel at sensitivity 1x (CSS pixels, so devicePixelRatio does not matter), and a tap/drag threshold
+  drag: {yawPerPx: 0.006, pitchPerPx: 0.004, thresholdPx: 8, tapMs: 400},
+  // a pinch needs both fingers down within pinchWindowMs of each other and neither already dragging; a pointer unheard of for staleMs is dropped
+  gesture: {pinchWindowMs: 150, staleMs: 4000, wheelSaveMs: 300},
+  // button spots (px from the top-right corner), in the top row beside the help button so they never cover either stick, portrait or landscape
+  ui: {gear: {top: 14, right: 56}, view: {top: 14, right: 98}},
+  wheel: {perUnit: 0.0015, maxUnit: 100},
+  lookAhead: 1.5,
+};
+const camNum = (v, lo, hi, d) => (typeof v === 'number' && Number.isFinite(v)) ? Math.min(hi, Math.max(lo, v)) : d;
+// any stored or typed value becomes a full, valid settings object: missing or bad fields take the default, numbers are clamped
+function cameraSanitize(raw, cfg = CAMERA_CFG){
+  const r = (raw && typeof raw === 'object') ? raw : {}, out = {};
+  for (const k of Object.keys(cfg.ranges)) out[k] = camNum(r[k], cfg.ranges[k].min, cfg.ranges[k].max, cfg.defaults[k]);
+  out.invertX = r.invertX === true; out.invertY = r.invertY === true;
+  return out;
+}
+// storage may be missing, throw, or hold junk: every path ends in a valid object
+function cameraLoad(storage, cfg = CAMERA_CFG){
+  try { const s = storage.getItem(cfg.storageKey); return cameraSanitize(s ? JSON.parse(s) : null, cfg); }
+  catch (e) { return cameraSanitize(null, cfg); }
+}
+function cameraSave(storage, settings, cfg = CAMERA_CFG){
+  try { storage.setItem(cfg.storageKey, JSON.stringify(cameraSanitize(settings, cfg))); return true; }
+  catch (e) { return false; }
+}
+// one stick or arrow-key axis (-1..1, positive = right or up) becomes a signed rate multiplier: deadzone, response curve, sensitivity, invert
+function cameraAxis(v, invert, s, cfg = CAMERA_CFG){
+  const a = Math.min(1, Math.abs(Number.isFinite(v) ? v : 0)), dz = cfg.stick.deadzone;
+  if (a <= dz) return 0;
+  return Math.sign(v) * Math.pow((a - dz) / (1 - dz), cfg.stick.curve) * s.sensitivity * (invert ? -1 : 1);
+}
+// a drag of (dx, dy) CSS pixels: drag right turns the view right (theta falls, as with the stick), drag up looks up (pitch falls)
+function cameraDragDelta(dx, dy, s, cfg = CAMERA_CFG){
+  const k = s.sensitivity / cfg.defaults.sensitivity;
+  return {dTheta: -dx * cfg.drag.yawPerPx * k * (s.invertX ? -1 : 1), dPitch: dy * cfg.drag.pitchPerPx * k * (s.invertY ? -1 : 1)};
+}
+const cameraPitchClamp = (v, cfg = CAMERA_CFG) => Math.min(cfg.ranges.tilt.max, Math.max(cfg.ranges.tilt.min, v));
+const cameraDistClamp = (v, cfg = CAMERA_CFG) => camNum(v, cfg.ranges.distance.min, cfg.ranges.distance.max, cfg.defaults.distance);
+// two fingers spreading (span grows) bring the camera closer; pinching in pulls it back
+function cameraPinchDistance(dist0, span0, span, cfg = CAMERA_CFG){
+  if (!(span0 > 0) || !(span > 0)) return cameraDistClamp(dist0, cfg);
+  return cameraDistClamp(dist0 * span0 / span, cfg);
+}
+// wheel down (positive deltaY) pulls back; the step is proportional so it feels the same near and far
+function cameraWheelDistance(dist, deltaY, cfg = CAMERA_CFG){
+  const u = Math.max(-cfg.wheel.maxUnit, Math.min(cfg.wheel.maxUnit, Number.isFinite(deltaY) ? deltaY : 0));
+  return cameraDistClamp(dist * Math.exp(u * cfg.wheel.perUnit), cfg);
+}
+function cameraApplyPreset(s, id, cfg = CAMERA_CFG){
+  const p = cfg.presets.find(q => q.id === id);
+  return p ? cameraSanitize({...s, distance: p.distance, height: p.height, tilt: p.tilt, fov: p.fov}, cfg) : cameraSanitize(s, cfg);
+}
+const cameraPresetOf = (s, cfg = CAMERA_CFG) => (cfg.presets.find(p => ['distance', 'height', 'tilt', 'fov'].every(k => Math.abs(p[k] - s[k]) < 1e-6)) || {}).id || null;
+// gesture decisions, pure so they are tested: q = {x, y, x0, y0, t0, drag, dead}
+const cameraIsDrag = (q, cfg = CAMERA_CFG) => Math.hypot(q.x - q.x0, q.y - q.y0) > cfg.drag.thresholdPx;
+// a release is a tap (throws the boomerang) only if it stayed put, was short, was never a drag, and was never cancelled or part of a pinch
+const cameraIsTap = (q, now, released = true, cfg = CAMERA_CFG) => released && !q.dead && !q.drag && !cameraIsDrag(q, cfg) && now - q.t0 < cfg.drag.tapMs;
+// the second finger starts a pinch only if it landed close in time to the first and the first is not mid-drag or cancelled
+const cameraCanPinch = (first, second, cfg = CAMERA_CFG) => !first.dead && !first.drag && !cameraIsDrag(first, cfg) && Math.abs(second.t0 - first.t0) <= cfg.gesture.pinchWindowMs;
+const cameraStale = (q, now, cfg = CAMERA_CFG) => now - q.t0 > cfg.gesture.staleMs;
+// STEP 1 of the camera update: where the camera wants to be and look. Pure, so a later "pull in before a wall" step can hook between this and cameraApply.
+// p: the player, (fx, fz): the view heading, R: distance, pitch: elevation angle, h: look height above the feet
+function cameraDesired(p, fx, fz, R, pitch, h, cfg = CAMERA_CFG){
+  const cp = Math.cos(pitch), sn = Math.sin(pitch);
+  return {pos: {x: p.x - fx*R*cp, y: p.y + h + R*sn, z: p.z - fz*R*cp}, look: {x: p.x + fx*cfg.lookAhead, y: p.y + h, z: p.z + fz*cfg.lookAhead}};
+}
+// ==== CAMERA CFG END ====
+let camSet = cameraLoad((() => { try { return localStorage; } catch (e) { return null; } })());   // the player's per-device settings, validated
+const cam = new THREE.PerspectiveCamera(camSet.fov, innerWidth/innerHeight, 0.1, 200);
+// STEP 2 of the camera update: put the camera there (a wall pull-in step goes between cameraDesired and this)
+function cameraApply(w){ cam.position.set(w.pos.x, w.pos.y, w.pos.z); cam.lookAt(w.look.x, w.look.y, w.look.z); }
 // every light and floor tone lives here so it can be tuned in one place
 const LIGHT = {ambient: 0.9, ambientColor: 0x4a3a2a, torch: 1.0, torchDist: 9, torchDecay: 1.6, torchColor: 0xff9a3c, flicker: 0.12, floorColor: 0x95795a, floorDark: 0.78};
 // level lighting: the band for this level scales the ambient light, adds fog, and sets the hero torch range
@@ -6433,6 +6571,112 @@ const occluders = [];
 const stoneMat = toon({color: BIOME ? BIOME.palette.wall : 0x7d6a53});
 const floorMat = toon({color: BIOME ? new THREE.Color(BIOME.palette.floor) : new THREE.Color(LIGHT.floorColor).multiplyScalar(LIGHT.floorDark)});
 const steelMat = toon({color:0x9aa3ad});
+// ==== LIQUID PURE BEGIN ====
+// reflective liquid adapted from leftbrain847/world_builder web/town.js (Boomtown water): one low-roughness standard
+// material, a tiled normal map at low normalScale, reflecting a small environment map. Render only: no sim data changes.
+// Per-liquid settings: color, roughness, metalness, opacity, emissive(+Intensity, pulse), normalScale, scroll (uv units/s),
+// envIntensity, repeat (texture tiles per world unit), lift (surface height above the floor level, render only).
+const LIQUID_CFG = {
+  // one tiny equirect per liquid (water gets a cool one so it reads as water, not a dark stain); built only when the level has that liquid
+  env:   {w: 128, h: 64,
+          lava:  {top: '#241810', mid: '#4a3018', low: '#0c0806', glows: [[0.12,0.28,0.10,'#ffb060'],[0.37,0.34,0.08,'#ff9a40'],[0.62,0.26,0.11,'#ffc078'],[0.86,0.32,0.09,'#ff8a38'],[0.5,0.12,0.14,'#8a6a48']]},
+          water: {top: '#123642', mid: '#3a8a9a', low: '#08202a', glows: [[0.12,0.28,0.10,'#c8f4ff'],[0.37,0.34,0.08,'#90dcec'],[0.62,0.26,0.11,'#d8f8ff'],[0.86,0.32,0.09,'#80d0e4'],[0.5,0.12,0.14,'#6ab8c8']]}},
+  decorMargin: 0.8,
+  tex:   {size: 128, octaves: 4, seed: 7},
+  rim:   {width: 0.09, color: 0xd9a060, opacity: 0.55, lift: 0.012},
+  water: {color: 0x3a7a88, roughness: 0.08, metalness: 0.1, opacity: 0.8, emissive: 0x000000, emissiveIntensity: 0, pulseAmp: 0, pulseSpeed: 0,
+          normalScale: 0.18, scroll: [0.012, 0.007], envIntensity: 1.1, repeat: 0.5, lift: 0.02},
+  lava:  {color: 0xffffff, roughness: 0.55, metalness: 0.0, opacity: 1, emissive: 0xff5a14, emissiveIntensity: 1.15, pulseAmp: 0.25, pulseSpeed: 1.3,
+          normalScale: 0.35, scroll: [0.018, 0.007], envIntensity: 0.45, repeat: 0.45, lift: 0.02}
+};
+// the drawn rectangle for a lava (or any strip) hazard, in world terms: centre, length (along the room's dir), width, yaw.
+// It is exactly the hazard footprint u0..u1 x v0..v1; the render builds its plane from this and nothing else.
+function liquidRect(h){
+  const u = (h.u0 + h.u1) / 2, v = (h.v0 + h.v1) / 2, f = h.frame;
+  return {cx: f.O.x + f.dir.x*u + f.perp.x*v, cz: f.O.z + f.dir.z*u + f.perp.z*v,
+          len: h.u1 - h.u0, wid: h.v1 - h.v0, yaw: Math.atan2(-f.dir.z, f.dir.x), y: h.y + LIQUID_CFG.lava.lift};
+}
+// decor (cracks, water squares) that sits on a lava strip would show through the lava plane: skip it (render only)
+function decorOnLava(d, hazards, margin){
+  for (const h of hazards){
+    if (h.kind !== 'lava') continue;
+    const f = h.frame, dx = d.x - f.O.x, dz = d.z - f.O.z, u = dx*f.dir.x + dz*f.dir.z, v = dx*f.perp.x + dz*f.perp.z;
+    if (u >= h.u0 - margin && u <= h.u1 + margin && v >= h.v0 - margin && v <= h.v1 + margin) return true;
+  }
+  return false;
+}
+// ==== LIQUID PURE END ====
+// ---- liquids: shared reflective materials for lava and water (config above). Textures <=128 px, generated once.
+function liquidNoise(size, seed, octaves){      // tileable value noise, 0..1
+  const out = new Float32Array(size*size);
+  let a = seed >>> 0; const rnd = () => (a = (a*1664525 + 1013904223) >>> 0) / 4294967296;
+  for (let o = 0; o < octaves; o++){
+    const g = 4 << o, grid = new Float32Array(g*g); for (let i = 0; i < grid.length; i++) grid[i] = rnd();
+    const amp = 1 / (1 << o);
+    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++){
+      const fx = x/size*g, fy = y/size*g, x0 = Math.floor(fx), y0 = Math.floor(fy), tx = fx-x0, ty = fy-y0;
+      const sx = tx*tx*(3-2*tx), sy = ty*ty*(3-2*ty), X0 = x0 % g, X1 = (x0+1) % g, Y0 = y0 % g, Y1 = (y0+1) % g;
+      const v = (grid[Y0*g+X0]*(1-sx) + grid[Y0*g+X1]*sx)*(1-sy) + (grid[Y1*g+X0]*(1-sx) + grid[Y1*g+X1]*sx)*sy;
+      out[y*size+x] += v*amp;
+    }
+  }
+  let mx = 0; for (const v of out) mx = Math.max(mx, v); for (let i = 0; i < out.length; i++) out[i] /= mx;
+  return out;
+}
+function liquidTextures(C){
+  const n = C.size, h = liquidNoise(n, C.seed, C.octaves);
+  const mk = fn => { const c = document.createElement('canvas'); c.width = c.height = n; const x = c.getContext('2d'), im = x.createImageData(n, n); fn(im.data); x.putImageData(im, 0, 0);
+    const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; return t; };
+  const normals = (src, k) => data => { for (let y = 0; y < n; y++) for (let x = 0; x < n; x++){
+    const dx = src[y*n+(x+1)%n] - src[y*n+(x+n-1)%n], dy = src[((y+1)%n)*n+x] - src[((y+n-1)%n)*n+x];
+    let nx = -dx*k, ny = -dy*k, nz = 1; const l = Math.hypot(nx, ny, nz); const i = (y*n+x)*4;
+    data[i] = (nx/l*0.5+0.5)*255; data[i+1] = (ny/l*0.5+0.5)*255; data[i+2] = (nz/l*0.5+0.5)*255; data[i+3] = 255; } };
+  const ripple = mk(normals(h, 6));
+  // lava: dark crust plates split by glowing orange cracks; the same height field gives the lava its own normal map
+  const crust = h.map(v => { const d = Math.abs(v - 0.5); return d < 0.07 ? 1 - d/0.07 : 0; });     // 1 on a crack, 0 on crust
+  const lavaMap = mk(data => { for (let i = 0; i < n*n; i++){ const k = crust[i], b = h[i];
+    data[i*4] = 40 + k*215 + b*20; data[i*4+1] = 14 + k*120; data[i*4+2] = 8 + k*18; data[i*4+3] = 255; } });
+  const lavaNormal = mk(normals(h.map((v, i) => v*0.6 + crust[i]*0.4), 5));
+  return {ripple, lavaMap, lavaNormal};
+}
+function liquidEnv(C, P){                           // a tiny equirect "tomb": dark vault, warm torch glows
+  const c = document.createElement('canvas'); c.width = C.w; c.height = C.h; const x = c.getContext('2d');
+  const g = x.createLinearGradient(0, 0, 0, C.h); g.addColorStop(0, P.top); g.addColorStop(0.5, P.mid); g.addColorStop(1, P.low);
+  x.fillStyle = g; x.fillRect(0, 0, C.w, C.h);
+  for (const [gx, gy, gr, col] of P.glows){
+    const r = gr*C.w, rg = x.createRadialGradient(gx*C.w, gy*C.h, 0, gx*C.w, gy*C.h, r);
+    rg.addColorStop(0, col); rg.addColorStop(1, 'rgba(0,0,0,0)'); x.fillStyle = rg; x.fillRect(gx*C.w - r, gy*C.h - r, 2*r, 2*r);
+  }
+  const t = new THREE.CanvasTexture(c); t.mapping = THREE.EquirectangularReflectionMapping; t.encoding = THREE.sRGBEncoding;
+  const pm = new THREE.PMREMGenerator(renderer), env = pm.fromEquirectangular(t).texture; pm.dispose(); t.dispose();
+  return env;
+}
+const LIQUID = (() => {
+  const hasLava = [...level.hazards, ...(level.boss ? level.boss.hazards : [])].some(h => h.kind === 'lava'), hasWater = level.biome === 'flooded';
+  const tx = liquidTextures(LIQUID_CFG.tex);
+  // the env map is a nicety: if PMREM fails on some device the liquids still read through color and emissive
+  const env = (P, used) => { if (!used) return null; try { return liquidEnv(LIQUID_CFG.env, P); } catch (e) { console.warn('liquid env map skipped:', e && e.message); return null; } };
+  const envWater = env(LIQUID_CFG.env.water, hasWater), envLava = env(LIQUID_CFG.env.lava, hasLava);
+  const mat = (K, map, normalMap, envMap) => { const m = new THREE.MeshStandardMaterial({color: K.color, roughness: K.roughness, metalness: K.metalness,
+    transparent: K.opacity < 1, opacity: K.opacity, depthWrite: K.opacity >= 1, emissive: K.emissive, emissiveIntensity: K.emissiveIntensity,
+    envMap, envMapIntensity: K.envIntensity, normalMap, normalScale: new THREE.Vector2(K.normalScale, K.normalScale)});
+    if (map){ m.map = map; m.emissiveMap = map; } return m; };
+  const water = mat(LIQUID_CFG.water, null, tx.ripple, envWater), lava = mat(LIQUID_CFG.lava, tx.lavaMap, tx.lavaNormal, envLava);
+  const rim = new THREE.MeshBasicMaterial({color: LIQUID_CFG.rim.color, transparent: true, opacity: LIQUID_CFG.rim.opacity, depthWrite: false});
+  return {water, lava, rim, tx, hasLava, hasWater,
+    // once per frame: scroll the shared textures and pulse the lava glow. A material takes its uv transform from its colour map,
+    // so the lava's crust and glow move together; only liquids present in the level are updated.
+    update(time){
+      const w = LIQUID_CFG.water, l = LIQUID_CFG.lava;
+      if (hasWater) tx.ripple.offset.set((time*w.scroll[0]) % 1, (time*w.scroll[1]) % 1);
+      if (hasLava){ tx.lavaMap.offset.set((time*l.scroll[0]) % 1, (time*l.scroll[1]) % 1);
+        lava.emissiveIntensity = l.emissiveIntensity * (1 + l.pulseAmp*Math.sin(time*l.pulseSpeed)); }
+    }};
+})();
+function liquidUV(geo, wsize, dsize, K){          // world-scale uvs so one shared tile size fits every mesh
+  const uv = geo.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i)*wsize*K.repeat, uv.getY(i)*dsize*K.repeat);
+  uv.needsUpdate = true; return geo;
+}
 // biome decor (item 6): geometry, material and height above the floor per kind; cosmetic, no collision
 const DECOR_LOOK = {
   urn:     {y: 0.3,  geo: () => new THREE.CylinderGeometry(0.22, 0.14, 0.6, 8), mat: toon({color:0xa86a3a})},
@@ -6440,12 +6684,13 @@ const DECOR_LOOK = {
   vine:    {y: 0.8,  geo: () => new THREE.BoxGeometry(0.08, 1.6, 0.08),         mat: toon({color:0x2f6a2a})},
   leaf:    {y: 0.1,  geo: () => new THREE.BoxGeometry(0.5, 0.04, 0.3),          mat: toon({color:0x4f9a3a})},
   crystal: {y: 0.45, geo: () => new THREE.OctahedronGeometry(0.3),              mat: new THREE.MeshStandardMaterial({color:0xcfefff, emissive:0x4aa8d8, emissiveIntensity:0.4, transparent:true, opacity:0.85})},
-  water:   {y: 0.02, geo: () => new THREE.BoxGeometry(2.4, 0.03, 2.4),          mat: new THREE.MeshStandardMaterial({color:0x2a7a9a, transparent:true, opacity:0.55})},
+  water:   {y: 0.02, geo: () => liquidUV(new THREE.BoxGeometry(2.4, 0.03, 2.4), 2.4, 2.4, LIQUID_CFG.water), mat: LIQUID.water},
   crack:   {y: 0.02, geo: () => new THREE.BoxGeometry(1.4, 0.03, 0.12),         mat: new THREE.MeshStandardMaterial({color:0x221000, emissive:0xff5a1a, emissiveIntensity:0.9})}
 };
 for (const d of biomeDecor(level, SEED)){
   const look = DECOR_LOOK[d.kind];
   if (!look) continue;
+  if (decorOnLava(d, [...level.hazards, ...(level.boss ? level.boss.hazards : [])], LIQUID_CFG.decorMargin)) continue;   // would show through the lava
   const m = new THREE.Mesh(look.geo(), look.mat);
   m.position.set(d.x, d.y + look.y, d.z);
   scene.add(m);
@@ -6533,7 +6778,7 @@ function steelTex(){
 const rockTexes = [rockTex(11,false), rockTex(29,false), rockTex(53,false)];
 const crackTex = rockTex(91, true);
 const bladeTex = steelTex();
-// rounded pebble: a squircle footprint with pillowed top and bottom, lumpy edge
+// lumpy rounded pebble (loose rubble on the pit floor only; stones use stoneGeo)
 function rockGeo(seed){
   // sphere with noise-driven bumps: a domed, lumpy pebble with no square corners
   const g = new THREE.SphereGeometry(0.5, 20, 14);
@@ -6550,11 +6795,21 @@ function rockGeo(seed){
   g.computeVertexNormals();
   return g;
 }
+// stone slab mesh: a box with the slab's exact footprint and a flat top at the slab's y (see stoneDims). The underside narrows
+// and is lumpy, always inwards, so the drawn rock never pokes outside the collision rectangle or rises above its top.
+function stoneGeo(dm, seed){
+  const g = new THREE.BoxGeometry(dm.w, dm.h, dm.d, 1, 2, 1), p = g.attributes.position;
+  for (let i=0; i<p.count; i++){
+    const q = stoneGeoPoint(dm, seed, p.getX(i), p.getY(i), p.getZ(i));
+    p.setXYZ(i, q.x, q.y, q.z);
+  }
+  g.computeVertexNormals();
+  return g;
+}
 function rockMesh(st, mat, seed){
-  // stone footprint, slightly oversized so the rounded edge covers the collision box
-  const m = new THREE.Mesh(rockGeo(seed), mat);
-  m.scale.set((st.x1-st.x0)*1.08, 0.4, (st.z1-st.z0)*1.08);
-  m.position.set((st.x0+st.x1)/2, st.y-0.2, (st.z0+st.z1)/2);
+  const dm = stoneDims(st);
+  const m = new THREE.Mesh(stoneGeo(dm, seed), mat);
+  m.position.set(dm.cx, dm.cy, dm.cz);
   scene.add(m); return m;
 }
 function pebble(x, z, r, seed, mat){
@@ -6580,7 +6835,7 @@ level.slabs.forEach((s, i) => {
   else m = rockMesh(s, s.crumble ? toon({color:0xffffff, map:crackTex, emissive:0x2a0c00}) : toon({color:0xffffff, map:rockTexes[i%3]}), seed);
   if (s.timed) { m.material = m.material.clone(); m.material.transparent = true; }
   s.mesh = m; s.baseX = m.position.x; s.idx = i;
-  if (s.crumble) { const cr = addBox(0.9, 0.05, 0.08, (s.x0+s.x1)/2, s.y+0.02, (s.z0+s.z1)/2, crackMat); cr.rotation.y = 0.6; }
+  if (s.crumble) { const dm = stoneDims(s), cr = addBox(Math.min(dm.w, dm.d)*STONE_LOOK.crackFrac, 0.05, 0.08, dm.cx, dm.top + 0.02, dm.cz, crackMat); cr.rotation.y = 0.6; }
 });
 const rubbleMat = toon({color:0xbfa088, map:rockTexes[1]});
 for (let i=0;i<7;i++){
@@ -6619,7 +6874,6 @@ for (const tc of level.torches) {
 const hazardViews = [];
 const bladeMat = toon({color:0xffffff, map:bladeTex});
 const hubMat = toon({color:0xffffff, map:bladeTex});
-const lavaMat = toon({color:0xff5a10, emissive:0xff3000});
 const spikeMat = toon({color:0xb8b2a6, map:rockTexes[2], emissive:0x1a1408});
 const woodMat = toon({color:0x6b4a2a});
 const boxMat = toon({color:0x5b4a3a});
@@ -6795,9 +7049,12 @@ buildBossView();
       });
     });
   } else if (h.kind === 'lava') {
-    const c = fw(h, (h.u0+h.u1)/2, 0), len = h.u1-h.u0;
-    const m = new THREE.Mesh(new THREE.BoxGeometry(len, 0.1, h.v1-h.v0), lavaMat);
-    m.rotation.y = frameYaw(h); m.position.set(c.x, h.y + 0.02, c.z); scene.add(m);
+    const r = liquidRect(h), K = LIQUID_CFG.lava, g = new THREE.Group(); scene.add(g);   // a group so boss lava shows only in its phase
+    const m = new THREE.Mesh(liquidUV(new THREE.PlaneGeometry(r.len, r.wid), r.len, r.wid, K), LIQUID.lava);
+    m.rotation.order = 'YXZ'; m.rotation.set(-Math.PI/2, r.yaw, 0); m.position.set(r.cx, r.y, r.cz); g.add(m);
+    const R = LIQUID_CFG.rim, rim = new THREE.Mesh(new THREE.PlaneGeometry(r.len + 2*R.width, r.wid + 2*R.width), LIQUID.rim);   // thin lighter lip, render only
+    rim.rotation.order = 'YXZ'; rim.rotation.set(-Math.PI/2, r.yaw, 0); rim.position.set(r.cx, h.y + R.lift, r.cz); g.add(rim);
+    addView(h, g, () => {});
   } else if (h.kind === 'spikes') {
     const spikes = [];
     const n = Math.max(3, Math.round((h.v1-h.v0)/0.5));
@@ -6958,6 +7215,17 @@ function playAtk(name){
 })();
 
 const hero = new THREE.Group(); scene.add(hero);
+// blob shadow: one shared canvas gradient texture and material, one disc, placed by shadowState each frame
+const heroShadowTex = (() => {
+  const c = document.createElement('canvas'); c.width = c.height = SHADOW_CFG.texSize;
+  const g = c.getContext('2d'), h = SHADOW_CFG.texSize/2, gr = g.createRadialGradient(h, h, 0, h, h, h);
+  gr.addColorStop(0, 'rgba(' + SHADOW_CFG.color + ',1)'); gr.addColorStop(0.5, 'rgba(' + SHADOW_CFG.color + ',0.55)'); gr.addColorStop(1, 'rgba(' + SHADOW_CFG.color + ',0)');
+  g.fillStyle = gr; g.fillRect(0, 0, c.width, c.height);
+  return new THREE.CanvasTexture(c);
+})();
+const heroShadowMat = new THREE.MeshBasicMaterial({map: heroShadowTex, transparent: true, depthWrite: false, opacity: SHADOW_CFG.opacity, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2});
+const heroShadow = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), heroShadowMat);
+heroShadow.rotation.x = -Math.PI/2; heroShadow.visible = false; heroShadow.renderOrder = 1; scene.add(heroShadow);
 // the hero carries a torch; its range comes from the level's lighting band (zero range = off)
 const heroTorch = new THREE.PointLight(0xffb060, 0, 1, 1.6);
 heroTorch.position.set(0.3, 1.6, 0.2); hero.add(heroTorch);
@@ -7168,10 +7436,11 @@ heroRig.head.add(hatGroup); hatGroup.position.set(0, HAT_FIT.box.y, 0); hatGroup
 let heroMixer = null, heroActs = {}, heroCur = null;
 function playHero(name){
   const a = heroActs[name]; if (!a || heroCur === a) return;
-  a.reset().play(); if (heroCur) heroCur.crossFadeTo(a, 0.2, false); heroCur = a;
+  const landing = heroCur === heroActs.hurdle && name !== 'hurdle';   // touchdown: cut to the ground clip fast
+  a.reset().play(); if (heroCur) heroCur.crossFadeTo(a, landing ? HERO_ANIM.landFade : HERO_ANIM.fade, false); heroCur = a;
 }
 function updateHero(m, dt){
-  if (heroMixer) { heroMixer.update(dt); playHero(!p.grounded ? 'hurdle' : (m > 0.1 ? 'jog' : 'idle')); }
+  if (heroMixer) { playHero(!p.grounded ? 'hurdle' : (m > 0.1 ? 'jog' : 'idle')); heroMixer.update(dt); }   // pick the clip first, so the first grounded frame is not the hurdle pose
   else animateBody(heroRig, m, !p.grounded, dt);
 }
 (function loadHero(){
@@ -7187,7 +7456,14 @@ function updateHero(m, dt){
     heroGltf = g.scene; refreshCosmetics();
     heroMixer = new THREE.AnimationMixer(g.scene);
     embedLoad(L, 'motions/motions.json', mg => {
-      for (const c of mg.animations) if (['idle','jog','hurdle'].includes(c.name)) heroActs[c.name] = heroMixer.clipAction(c);
+      const rest = mg.animations.find(c => c.name === HERO_ANIM.restClip);
+      const rootTrack = c => c.tracks.find(t => t.name === HERO_ANIM.rootBone + '.position');
+      const restY = rest && rootTrack(rest) ? rootTrack(rest).values[1] : null;
+      for (const c of mg.animations) if (['idle','jog','hurdle'].includes(c.name)){
+        const tr = rootTrack(c);
+        if (restY !== null && tr && HERO_ANIM.lockClips.includes(c.name)) tr.values = new Float32Array(lockRootValues(tr.values, restY));
+        heroActs[c.name] = heroMixer.clipAction(c);
+      }
       playHero('idle');
     }, undefined, e => console.warn('motions', e));
   }, undefined, e => console.warn('walter', e));
@@ -7306,7 +7582,7 @@ function updateWhip(){
   const a = SIM.swing.anchor, pos = whipLine.geometry.attributes.position;
   pos.setXYZ(0, SIM.p.x, SIM.p.y + 1.5, SIM.p.z); pos.setXYZ(1, a.x, a.y, a.z); pos.needsUpdate = true;
 }
-let won = false, theta = 0, pitch = 0.95, t = 0, last = performance.now();
+let won = false, theta = 0, pitch = camSet.tilt, t = 0, last = performance.now();
 let FRAME_DT = 0.016;
 let boom = null, note = "", noteT = 0, shownLabel = "", FRAMES = 0;
 // ghost racing (depth item 22), render side. runRec holds the packed inputs of this run, one per fixed step.
@@ -7545,7 +7821,115 @@ if (window.visualViewport) {
   visualViewport.addEventListener('scroll', fitCanvas);
 }
 fitCanvas();
-renderer.domElement.addEventListener('pointerdown', e => { if (!photo.on) throwBoomerang(e.clientX, e.clientY); });
+// ---- camera input and settings (CAMERA_CFG drives all of it)
+const camDrag = {dx: 0, dy: 0};
+let camWheelSaved = 0;
+function applyCamSet(opts = {}){
+  camSet = cameraSanitize(camSet);
+  PHOTO_CFG.gameDist = camSet.distance;   // the photo camera starts where the game camera is
+  if (opts.tilt !== false) pitch = camSet.tilt;
+  cam.fov = camSet.fov; cam.updateProjectionMatrix();
+  if (opts.save !== false) { try { cameraSave(localStorage, camSet); } catch (e) {} }
+  syncCamPanel();
+}
+const camPtrs = new Map();
+let camPinch = null;
+const camTouchSpan = () => { const a = [...camPtrs.values()]; return Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y); };
+const camEl = renderer.domElement;
+camEl.addEventListener('pointerdown', e => {
+  const now = performance.now();
+  for (const [id, q] of camPtrs) if (cameraStale(q, now)) camPtrs.delete(id);   // a missed pointerup must not block throws for good
+  const q = {x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t0: now, drag: false, dead: false};
+  const first = camPtrs.size === 1 ? [...camPtrs.values()][0] : null;
+  camPtrs.set(e.pointerId, q);
+  try { camEl.setPointerCapture(e.pointerId); } catch (err) {}
+  if (first && cameraCanPinch(first, q)) { camPinch = {span0: camTouchSpan(), dist0: photo.on ? photo.dist : camSet.distance}; first.dead = q.dead = true; }
+});
+camEl.addEventListener('pointermove', e => {
+  const q = camPtrs.get(e.pointerId); if (!q) return;
+  const dx = e.clientX - q.x, dy = e.clientY - q.y; q.x = e.clientX; q.y = e.clientY;
+  if (camPinch && camPtrs.size === 2) {
+    const d = cameraPinchDistance(camPinch.dist0, camPinch.span0, camTouchSpan());
+    if (photo.on) photo.dist = clamp(d, PHOTO_CFG.minDist, PHOTO_CFG.maxDist); else { camSet.distance = d; PHOTO_CFG.gameDist = d; syncCamPanel(); }
+    return;
+  }
+  if (q.dead) return;
+  if (!q.drag && cameraIsDrag(q)) q.drag = true;
+  if (q.drag) { camDrag.dx += dx; camDrag.dy += dy; }
+});
+const camUp = e => {
+  const q = camPtrs.get(e.pointerId); if (!q) return;
+  camPtrs.delete(e.pointerId);
+  const wasPinch = !!camPinch;
+  if (camPtrs.size < 2) camPinch = null;
+  if (wasPinch && !camPinch && !photo.on) applyCamSet({tilt: false});   // save the pinched distance once, on release
+  // a short, still touch is a tap: throw the boomerang (a drag turns the view and a pinch zooms, so neither throws)
+  if (cameraIsTap(q, performance.now(), e.type === 'pointerup')) { if (!photo.on) throwBoomerang(e.clientX, e.clientY); }
+};
+camEl.addEventListener('pointerup', camUp); camEl.addEventListener('pointercancel', camUp); camEl.addEventListener('lostpointercapture', camUp);
+// mouse wheel zooms on desktop
+camEl.addEventListener('wheel', e => {
+  e.preventDefault();
+  if (photo.on) photo.dist = clamp(cameraWheelDistance(photo.dist, e.deltaY), PHOTO_CFG.minDist, PHOTO_CFG.maxDist);
+  else { camSet.distance = cameraWheelDistance(camSet.distance, e.deltaY); const n = performance.now(), sv = n - camWheelSaved > CAMERA_CFG.gesture.wheelSaveMs; if (sv) camWheelSaved = n; applyCamSet({tilt: false, save: sv}); }
+}, {passive: false});
+
+// settings panel (gear) and preset button, built from CAMERA_CFG so a new slider or preset is one config line
+const camUI = {sliders: {}};
+(function buildCamPanel(){
+  const css = document.createElement('style');
+  css.textContent = '.camround{position:fixed;right:14px;z-index:4;width:34px;height:34px;border-radius:50%;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.12);color:#e8d9bf;font-size:16px;padding:0}'
+    + '#campanel{display:none;position:fixed;right:10px;top:50px;width:min(300px,calc(100vw - 20px));max-height:calc(100vh - 70px);overflow-y:auto;z-index:12;box-sizing:border-box;padding:12px 14px;border-radius:14px;background:rgba(18,14,11,.95);border:1px solid rgba(217,164,65,.6);color:#e8d9bf;font:14px system-ui,-apple-system,sans-serif}'
+    + '#campanel.open{display:block}#campanel h3{margin:0 0 8px;font-size:15px;color:#d9a441}'
+    + '#campanel .row{display:flex;align-items:center;gap:8px;margin:6px 0}#campanel .row label{width:96px;flex:none}#campanel .row input[type=range]{flex:1;min-width:0}#campanel .row output{width:40px;text-align:right;flex:none}'
+    + '#campanel button{margin:3px 4px 3px 0;padding:7px 10px;border-radius:14px;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.1);color:#e8d9bf;font:13px system-ui,-apple-system,sans-serif}'
+    + '#campanel button.on{border-color:#d9a441;color:#d9a441}';
+  document.head.appendChild(css);
+  const gear = document.createElement('button'); gear.id = 'cambtn'; gear.type = 'button'; gear.className = 'camround'; gear.style.top = CAMERA_CFG.ui.gear.top + 'px'; gear.style.right = CAMERA_CFG.ui.gear.right + 'px'; gear.setAttribute('aria-label', 'camera settings'); gear.textContent = '\u2699';
+  const view = document.createElement('button'); view.id = 'camview'; view.type = 'button'; view.className = 'camround'; view.style.top = CAMERA_CFG.ui.view.top + 'px'; view.style.right = CAMERA_CFG.ui.view.right + 'px'; view.setAttribute('aria-label', 'next camera angle'); view.textContent = '\uD83C\uDFA5';
+  const panel = document.createElement('div'); panel.id = 'campanel'; panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-label', 'Camera settings');
+  const h = document.createElement('h3'); h.textContent = 'Camera'; panel.appendChild(h);
+  const pr = document.createElement('div'); camUI.presets = {};
+  CAMERA_CFG.presets.forEach(p => { const b = document.createElement('button'); b.type = 'button'; b.textContent = p.label; b.addEventListener('click', () => { camSet = cameraApplyPreset(camSet, p.id); applyCamSet(); }); camUI.presets[p.id] = b; pr.appendChild(b); });
+  panel.appendChild(pr);
+  Object.keys(CAMERA_CFG.ranges).forEach(k => {
+    const r = CAMERA_CFG.ranges[k], row = document.createElement('div'); row.className = 'row';
+    const lab = document.createElement('label'); lab.textContent = r.label; lab.htmlFor = 'cam_' + k;
+    const inp = document.createElement('input'); inp.type = 'range'; inp.id = 'cam_' + k; inp.min = r.min; inp.max = r.max; inp.step = r.step;
+    const out = document.createElement('output');
+    inp.addEventListener('input', () => { camSet[k] = parseFloat(inp.value); applyCamSet({tilt: k === 'tilt'}); });
+    row.append(lab, inp, out); panel.appendChild(row); camUI.sliders[k] = {inp, out};
+  });
+  camUI.inv = {};
+  [['invertX', 'Invert X (left/right)'], ['invertY', 'Invert Y (up/down)']].forEach(([k, text]) => {
+    const row = document.createElement('div'); row.className = 'row';
+    const cb = document.createElement('input'); cb.type = 'checkbox'; cb.id = 'cam_' + k;
+    const lab = document.createElement('label'); lab.htmlFor = cb.id; lab.style.width = 'auto'; lab.textContent = text;
+    cb.addEventListener('change', () => { camSet[k] = cb.checked; applyCamSet({tilt: false}); });
+    row.append(cb, lab); panel.appendChild(row); camUI.inv[k] = cb;
+  });
+  const rs = document.createElement('button'); rs.type = 'button'; rs.textContent = 'Reset to default';
+  rs.addEventListener('click', () => { camSet = cameraSanitize(null); applyCamSet(); });
+  const cl = document.createElement('button'); cl.type = 'button'; cl.textContent = 'Close';
+  cl.addEventListener('click', () => panel.classList.remove('open'));
+  panel.append(rs, cl);
+  gear.addEventListener('click', e => { e.stopPropagation(); panel.classList.toggle('open'); });
+  view.addEventListener('click', e => {
+    e.stopPropagation();
+    const i = CAMERA_CFG.presets.findIndex(p => p.id === cameraPresetOf(camSet));
+    const nx = CAMERA_CFG.presets[(i + 1) % CAMERA_CFG.presets.length];
+    camSet = cameraApplyPreset(camSet, nx.id); applyCamSet(); showToast('Camera: ' + nx.label);
+  });
+  document.body.append(gear, view, panel);
+})();
+function syncCamPanel(){
+  if (!camUI.presets) return;
+  for (const k of Object.keys(camUI.sliders)) { const s = camUI.sliders[k], v = camSet[k]; s.inp.value = v; s.out.textContent = String(Math.round(v * 100) / 100); }
+  for (const k of Object.keys(camUI.inv)) camUI.inv[k].checked = camSet[k];
+  const cur = cameraPresetOf(camSet);
+  for (const id of Object.keys(camUI.presets)) camUI.presets[id].classList.toggle('on', id === cur);
+}
+applyCamSet({save: false});
 const overlay = document.getElementById('over');
 function restart(){
   won = false; SIM = createSim(level, {respawn: true, relics: startRelics(), mode: RUN_MODE}); p = SIM.p; SIM.rival = rivalInitSim(level, rivalTimeFor()); SIM.moves = new Set(startMoves());
@@ -8308,12 +8692,16 @@ const SHOT = QS.has('shot');
 function frame(now){
   const realDt = Math.min((now-last)/1000, 0.05); last = now;
   const dt = photo.on ? 0 : realDt; t += dt; FRAME_DT = dt;
+  LIQUID.update(t);
 
   const fx = -Math.sin(theta), fz = -Math.cos(theta), rx = -fz, rz = fx;
+  if (won) camDrag.dx = camDrag.dy = 0;   // no stale drag after a restart
   if (!won) {
-  const cxIn = clamp(input.cx + (keys.ArrowRight?1:0) - (keys.ArrowLeft?1:0));
+  const cxIn = cameraAxis(clamp(input.cx + (keys.ArrowRight?1:0) - (keys.ArrowLeft?1:0)), camSet.invertX, camSet);
   theta -= cxIn * 1.2 * realDt;
-  pitch = Math.max(0.1, Math.min(1.45, pitch - clamp(input.cy + (keys.ArrowUp?1:0) - (keys.ArrowDown?1:0)) * 0.7 * realDt));
+  const cyIn = cameraAxis(clamp(input.cy + (keys.ArrowUp?1:0) - (keys.ArrowDown?1:0)), camSet.invertY, camSet);
+  pitch = cameraPitchClamp(pitch - cyIn * CAMERA_CFG.stick.pitchRate * realDt);
+  if (camDrag.dx || camDrag.dy) { const d = cameraDragDelta(camDrag.dx, camDrag.dy, camSet); theta += d.dTheta; pitch = cameraPitchClamp(pitch + d.dPitch); camDrag.dx = camDrag.dy = 0; }
   if (photo.on) photoZoom(realDt);
 
   const mx = photo.on ? 0 : clamp(input.mx + (keys.KeyD?1:0) - (keys.KeyA?1:0));
@@ -8386,10 +8774,15 @@ function frame(now){
   relicGem.rotation.y = t*1.2;
 
   hero.position.set(p.x,p.y,p.z);
+  const shd = shadowState(groundAt(p.x, p.z), p.y);
+  heroShadow.visible = shd.visible;
+  if (shd.visible){
+    const si = slabIndexAt(level, SIM, p.x, p.z), dia = shadowClamp(si >= 0 ? level.slabs[si] : null, p.x, p.z, shd.scale);
+    heroShadow.position.set(p.x, shd.y, p.z); heroShadow.scale.set(dia, dia, 1); heroShadowMat.opacity = shd.opacity;
+  }
   updateGhost();
-  const R = photo.on ? photo.dist : PHOTO_CFG.gameDist, cp = Math.cos(pitch), sn = Math.sin(pitch);
-  cam.position.set(p.x - fx*R*cp, p.y + 1.2 + R*sn, p.z - fz*R*cp);
-  cam.lookAt(p.x + fx*1.5, p.y + 1.2, p.z + fz*1.5);
+  const R = photo.on ? photo.dist : PHOTO_CFG.gameDist;   // PHOTO_CFG.gameDist follows camSet.distance (applyCamSet)
+  cameraApply(cameraDesired(p, fx, fz, R, pitch, camSet.height));
   updateOcclusion(dt);
 
   if (noteT > 0) noteT -= dt;
@@ -8401,6 +8794,7 @@ function frame(now){
   requestAnimationFrame(frame);
 }
 refreshCosmetics();   // after SAVE_KEY exists: reads the saved wardrobe at page load
+renderer.compile(scene, cam);   // build every shader (lava's is large) now, not the first time it scrolls into view
 requestAnimationFrame(frame);
 
 // intro popup and first-open banner

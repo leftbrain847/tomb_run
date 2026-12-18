@@ -97,6 +97,6 @@ test('depth 13: the render side wires the slide button, Shift key and unlock che
   assert.match(HTML, /const slide = input\.slide; input\.slide = false;/);
   assert.match(HTML, /if \(slide && !photo\.on\) SIM\.slideReq = true;/);
   assert.match(HTML, /simStep\(level, SIM, unpackInput\(pk\), GHOST_CFG\.step\)/, 'the fixed-step simStep call (depth item 22)');
-  assert.equal((HTML.match(/SIM\.moves = new Set\(startMoves\(\)\)/g) || []).length, 2, 'both sims get the unlocked moves');
+  assert.equal((HTML.match(/SIM\.moves = new Set\(startMoves\(\)\)/g) || []).length, 3, 'both sims get the unlocked moves, and the unlock toggle re-reads them (depth 32)');
   assert.match(HTML, /document\.getElementById\('slide'\)\.hidden = !SIM\.moves\.has\('slide'\)/);
 });

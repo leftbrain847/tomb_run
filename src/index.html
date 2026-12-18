@@ -6856,10 +6856,10 @@ function lookWall(m, x1, z1, x2, z2, base, len, h, idx){
 // ---- props: real Poly Haven models from J's world_builder, as tomb decor (no collision). One InstancedMesh per model part.
 // The load calls are literal paths so scripts/build_live.mjs can inline them (its MODELS list holds the same paths).
 const PROP_LOADERS = {
-  wooden_barrels_01: (L, ok, bad) => L.load('props/wooden_barrels_01/wooden_barrels_01.gltf', ok, undefined, bad),
-  barrel_03:         (L, ok, bad) => L.load('props/barrel_03/barrel_03.gltf', ok, undefined, bad),
-  wooden_crate_01:   (L, ok, bad) => L.load('props/wooden_crate_01/wooden_crate_01.gltf', ok, undefined, bad),
-  wooden_crate_02:   (L, ok, bad) => L.load('props/wooden_crate_02/wooden_crate_02.gltf', ok, undefined, bad)
+  wooden_barrels_01: (L, ok, bad) => L.load('props/wooden_barrels_01/wooden_barrels_01.json', ok, undefined, bad),
+  barrel_03:         (L, ok, bad) => L.load('props/barrel_03/barrel_03.json', ok, undefined, bad),
+  wooden_crate_01:   (L, ok, bad) => L.load('props/wooden_crate_01/wooden_crate_01.json', ok, undefined, bad),
+  wooden_crate_02:   (L, ok, bad) => L.load('props/wooden_crate_02/wooden_crate_02.json', ok, undefined, bad)
 };
 const propToonCache = new Map();
 function propToon(src, kind){                          // glTF standard material -> the scene's toon style (diffuse map + modest normal map), config-driven

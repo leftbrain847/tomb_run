@@ -127,10 +127,12 @@ test('props: no texture under src/props is over 256 px, and every file reference
   for (const f of files) {
     bytes += statSync(f).size;
     if (/\.(png|jpe?g)$/i.test(f)) { const [w, h] = imageSize(readFileSync(f)); imgs++; assert.ok(w <= 256 && h <= 256, `${relative(ROOT, f)} is ${w}x${h}`); }
-    if (f.endsWith('.gltf')) {
+    if (f.endsWith('.json')) {
       const g = JSON.parse(readFileSync(f, 'utf8'));
-      for (const x of [...(g.buffers || []), ...(g.images || [])]) assert.ok(existsSync(join(f, '..', x.uri)), `${relative(ROOT, f)} references ${x.uri}`);
+      for (const x of g.buffers || []) assert.ok(x.uri.startsWith('data:application/octet-stream;base64,'), `${relative(ROOT, f)} embeds its buffer (the artifact host serves no .bin)`);
+      for (const x of g.images || []) assert.ok(existsSync(join(f, '..', x.uri)), `${relative(ROOT, f)} references ${x.uri}`);
     }
+    assert.ok(/\.(json|png|jpe?g)$/i.test(f), `${relative(ROOT, f)} is a type the UAT artifact host serves (.json, .png, .jpg)`);
   }
   assert.ok(imgs >= 12);
   assert.ok(bytes < 1.5e6, 'props add under 1.5 MB (got ' + bytes + ')');
@@ -148,10 +150,10 @@ test('build: build_live MODELS holds every prop and the page loads each by a lit
   const build = readFileSync(join(ROOT, 'scripts/build_live.mjs'), 'utf8');
   for (const d of readdirSync(join(ROOT, 'src/props'))) {
     assert.ok(build.includes(`'${d}'`), `build_live lists ${d}`);
-    assert.ok(HTML.includes(`L.load('props/${d}/${d}.gltf', `), `page loads props/${d}/${d}.gltf with a literal path`);
-    assert.ok(existsSync(join(ROOT, `src/props/${d}/${d}.gltf`)));
+    assert.ok(HTML.includes(`L.load('props/${d}/${d}.json', `), `page loads props/${d}/${d}.json with a literal path`);
+    assert.ok(existsSync(join(ROOT, `src/props/${d}/${d}.json`)));
   }
-  assert.match(build, /\.\.\.PROP_NAMES\.map\(n => `props\/\$\{n\}\/\$\{n\}\.gltf`\)/);
+  assert.match(build, /\.\.\.PROP_NAMES\.map\(n => `props\/\$\{n\}\/\$\{n\}\.json`\)/);
   assert.ok(Object.keys(P.PROPS_CFG.kinds).every(k => build.includes(`'${k}'`)), 'every configured kind is built in');
 });
 
@@ -166,7 +168,7 @@ test('look: base wall cracks are sparse and faint, so the secret-wall decal stan
 
 test('props: config footprint radius and triangle count match the glTF data', () => {
   for (const [k, K] of Object.entries(P.PROPS_CFG.kinds)) {
-    const d = join(ROOT, 'src/props', k), g = JSON.parse(readFileSync(join(d, k + '.gltf'), 'utf8')), bin = readFileSync(join(d, g.buffers[0].uri));
+    const d = join(ROOT, 'src/props', k), g = JSON.parse(readFileSync(join(d, k + '.json'), 'utf8')), bin = Buffer.from(g.buffers[0].uri.split(',')[1], 'base64');
     let tris = 0, rad = 0;
     for (const n of g.nodes) {
       const tr = n.translation || [0, 0, 0];
@@ -217,7 +219,7 @@ test('build: the single-file build leaves no L.load, embeds every prop, uses ima
   assert.equal(r.status, 0, r.stderr);
   const out = readFileSync(join(ROOT, 'build/tomb_run.html'), 'utf8');
   assert.ok(!/L\.load\(/.test(out), 'no L.load left');
-  for (const k of Object.keys(P.PROPS_CFG.kinds)) assert.ok(out.includes(`embedLoad(L, 'props/${k}/${k}.gltf', `), k + ' swapped');
+  for (const k of Object.keys(P.PROPS_CFG.kinds)) assert.ok(out.includes(`embedLoad(L, 'props/${k}/${k}.json', `), k + ' swapped');
   assert.ok(out.includes('data:image/jpeg;base64,'));
   assert.match(out, /function embedLoad\(L, path, ok, progress, bad\)/);
 });

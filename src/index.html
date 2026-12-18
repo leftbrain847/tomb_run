@@ -5879,6 +5879,7 @@ const WALL_CFG = {radius: PHYS.BODY_R,   // body circle radius (docs/obstacle_ru
   thick: 0.4,                             // m: drawn thickness of a one-sided wall, all of it beyond the line (away from the floor)
   thickMid: 0.16,                         // m: drawn thickness of a two-sided wall, centred on the line
   probe: 0.05,                            // m: how far either side of a piece its floor is looked for (in lv.bounds)
+  probeStep: 0.05,                        // m: spacing of those probes along the piece (the whole length is probed)
   cornerTol: 0.02};                       // m: two piece ends this close meet (a corner, when the pieces are not parallel)
 // distance from (x, z) to the wall piece w = [x1, z1, x2, z2, base, h]
 function wallDistSim(w, x, z){
@@ -5900,7 +5901,7 @@ function wallOpenSim(lv, sim, w){
   return lv.secrets.some(s => sim.opened.has(s.id) && segDistPt(mx, mz, s.a, s.b) < WALL_CFG.openSegHalf);
 }
 // Which side of each piece has floor: +1 the left side (normal (-dz, dx)), -1 the right side, 0 both (or neither: drawn
-// centred). Floor = inside some lv.bounds rect, probed WALL_CFG.probe off the line at three points along it. A cracked-wall
+// centred). Floor = inside some lv.bounds rect, probed WALL_CFG.probe off the line along its whole length. A cracked-wall
 // piece counts only non-secret floor (the hero is never behind it before it opens, and it is gone after). Cached per walls array.
 const WALL_SIDES = new WeakMap();
 function wallSidesSim(lv){
@@ -5910,12 +5911,33 @@ function wallSidesSim(lv){
   const floor = (x, z, noSecret) => bs.some(b => !(noSecret && b.name === 'secret') && x >= b.x0 && x <= b.x1 && z >= b.z0 && z <= b.z1);
   const v = walls.map(w => {
     const L = Math.hypot(w[2] - w[0], w[3] - w[1]) || 1, nx = -(w[3] - w[1])/L, nz = (w[2] - w[0])/L, sec = wallSecretPieceSim(lv, w);
+    // probe the whole length (every WALL_CFG.probeStep, first and last just inside the ends): a piece with floor on both sides
+    // anywhere along it is two-sided (review of #85: a piece next to a cracked wall that borders the hidden room for part of
+    // its length was drawn into that room)
     let l = false, r = false;
-    for (const f of [0.25, 0.5, 0.75]){
-      const mx = w[0] + (w[2] - w[0])*f, mz = w[1] + (w[3] - w[1])*f;
+    const n = Math.max(2, Math.ceil(L / WALL_CFG.probeStep));
+    for (let k = 0; k <= n; k++){
+      const f = Math.min(1 - 1e-3, Math.max(1e-3, k/n)), mx = w[0] + (w[2] - w[0])*f, mz = w[1] + (w[3] - w[1])*f;
       l = l || floor(mx + nx*P, mz + nz*P, sec); r = r || floor(mx - nx*P, mz - nz*P, sec);
     }
-    return l && !r ? 1 : r && !l ? -1 : 0;
+    if (l === r) return 0;
+    // one-sided: its box goes on the far side. If a hidden room (a cracked wall's alcove, walkable once opened) comes within
+    // the body radius of where the box would be, it is drawn thin and centred instead (review of #85: a box corner reached
+    // into a hidden room that starts just past the end of the piece). Other rooms are kept off the far side by their own walls.
+    const s = l ? 1 : -1, fx = -nx*s, fz = -nz*s, T = WALL_CFG.thick, Rb = WALL_CFG.radius;
+    const bx0 = Math.min(w[0], w[2], w[0] + fx*T, w[2] + fx*T), bx1 = Math.max(w[0], w[2], w[0] + fx*T, w[2] + fx*T);
+    const bz0 = Math.min(w[1], w[3], w[1] + fz*T, w[3] + fz*T), bz1 = Math.max(w[1], w[3], w[1] + fz*T, w[3] + fz*T);
+    const near = bs.some(b => {
+      if (b.name !== 'secret' || sec) return false;
+      // the part of b on the far side of the line (an axis-aligned clip; walls are axis-aligned, others get the whole rect)
+      let x0 = b.x0, x1 = b.x1, z0 = b.z0, z1 = b.z1;
+      if (Math.abs(fz) < 1e-9){ if (fx > 0) x0 = Math.max(x0, w[0] + 1e-6); else x1 = Math.min(x1, w[0] - 1e-6); }
+      else if (Math.abs(fx) < 1e-9){ if (fz > 0) z0 = Math.max(z0, w[1] + 1e-6); else z1 = Math.min(z1, w[1] - 1e-6); }
+      if (x0 > x1 || z0 > z1) return false;
+      const dx = Math.max(0, x0 - bx1, bx0 - x1), dz = Math.max(0, z0 - bz1, bz0 - z1);
+      return Math.hypot(dx, dz) < Rb;
+    });
+    return near ? 0 : s;
   });
   WALL_SIDES.set(walls, {n: walls.length, b: lv.bounds, v});
   return v;
@@ -5964,8 +5986,9 @@ function wallNearestSim(lv, sim, x, z, within){
   for (let i = 0; i < walls.length; i++){
     const w = walls[i];
     if (w[6] === 'alcove') continue;
-    if (x < Math.min(w[0], w[2]) - within || x > Math.max(w[0], w[2]) + within || z < Math.min(w[1], w[3]) - within || z > Math.max(w[1], w[3]) + within) continue;
-    const d = wallDistSim(w, x, z) - (side[i] === 0 ? pad : 0);
+    const pd = side[i] === 0 ? pad : 0, wi = within + pd;   // the quick box test widens by the pad too
+    if (x < Math.min(w[0], w[2]) - wi || x > Math.max(w[0], w[2]) + wi || z < Math.min(w[1], w[3]) - wi || z > Math.max(w[1], w[3]) + wi) continue;
+    const d = wallDistSim(w, x, z) - pd;
     if (d < best && !wallOpenSim(lv, sim, w)) best = d;
   }
   return best;
@@ -6652,7 +6675,7 @@ function challengeResult(mine, theirs, name){
 
 const TOMB = {GHOST_CFG, fixedSteps, packInput, unpackInput, encodeGhost, decodeGhost, ghostFromSave, ghostIsBetter, ghostTrim, CHALLENGE_CFG, challengeName, challengeQuery, challengeParse, challengeLink, challengeResult, MOMENTUM, ATTACKER_CFG, attackerInitSim, attackerStepSim, ATTACKERS, attackerKindOf, rivalFor, rivalInitSim, rivalStepSim, biomeOf, generateLevel, mummyStartLunge, BOSS, bossLevel, bossKey, placeBoss, bossStepSim, bossHitSim, bossInsideSim, OBSTACLES, FAIR, dieSim, PUZZLE, puzzleOpen, puzzleMove, solvePuzzle, makePuzzle, COSMETICS, COSMETIC_DEFAULTS, cosmeticOwned, wornCosmetic, buyCosmetic, wearCosmetic, MODES, nextMode, TRIAL_CFG, TRIALS, trialLevel, trialAfter, trialUnlocked, ESCAPE, makeEscape, escapeArc, escapeStep, GEMS, placeGems, CURSES, CURSE_RULES, placeCurses, applyCurse, bankGems, SETS, SET_CFG, creditSet, setDots, STARS, starsFor, BADGES, BADGE_CFG, runStats, newBadges,
   RELICS, SLOTS, RELIC_UNLOCK, RELIC_CFG, RELIC_DEFAULTS, relicMods, slotCount, unlockedRelics, equippedRelics, gemWorth,
-  WALL_CFG, wallDistSim, wallSecretPieceSim, wallSidesSim, wallPadSim, wallBoxesSim, wallNearestSim, wallPathNearestSim, wallClearSim, SECRETS, placeSecrets, secretStepSim, segDist: segDistPt, segDistPt, KEYS, placeDoors, routeOKKeys, keyStepSim,
+  WALL_CFG, wallDistSim, wallSecretPieceSim, wallOpenSim, wallSidesSim, wallPadSim, wallBoxesSim, wallNearestSim, wallPathNearestSim, wallClearSim, SECRETS, placeSecrets, secretStepSim, segDist: segDistPt, segDistPt, KEYS, placeDoors, routeOKKeys, keyStepSim,
   LORE, LORE_CFG, loreSlot, loreComplete, placeTablet, tabletStepSim, SAVE_KEY_V1,
   CAMP, CAMP_CFG, MAP, mapState, ENDLESS, endlessLivesAt, endlessNext, WEEKLY, isoWeek, weeklySpec, weeklyScore, weeklyShare,
   DAILY, LEADERBOARD, dailySpec, dailyUpdate, dailyShare, prevDay, localYmd, dayOfYear, fmtClock, LIGHTING, PHYS, FAIR, RULES, OBSTACLES, HANDMADE, makeRng, generateLevel, buildTestLevel, routeOK, createSim, simStep, dieSim,
@@ -6889,7 +6912,11 @@ const WALLCAM_CFG = {
                          // is not touched unless the camera is behind it
     cornerPad: 0.8,      // m: a cut line whose touch lies this close to an end where another line meets it (a corner) drops that line too
     lineTol: 0.02,       // m: pieces on one line within this of each other (across, and end to start) are one wall line
-    camPad: 0.15}        // m: a cut line whose box is this close to the camera itself drops at once (never eased), so the camera is never inside a raised wall
+    camPad: 0.15,        // m: a cut line whose box is this close to the camera itself drops at once (never eased), so the camera is never inside a raised wall
+    hold: 0.2},          // s: a cut line stays cut this long after the capsule last touched it (no flicker when the capsule grazes a line)
+  hero: {r: 0.3,         // m: the hero's body radius (PHYS.BODY_R; a test keeps them equal)
+    top: 1.8,            // m: the body's height (PHYS.BODY_H)
+    pad: 0.15}           // m: a pulled-in camera within r + pad of the body (x/z) and below top + pad is lifted to top + pad (over the hero's head)
 };
 // The wall lines of a level, built once: pieces grouped by direction and offset, sorted along the line, split where they do
 // not touch. walls: lv.walls entries [x1, z1, x2, z2, base, h]. Returns {lines: [{pieces, ax, az, bx, bz, dx, dz, len,
@@ -7042,22 +7069,56 @@ function wallCutEase(cur, target, dt, cfg = WALLCAM_CFG){
   const k = 1 - Math.exp(-cfg.cut.ease * Math.max(0, dt)), v = cur + (target - cur) * k;
   return Math.abs(v - target) < 0.005 ? target : v;
 }
+// one frame of a wall piece's height: eased toward its target, or straight to it when the camera is inside its line (snap)
+function wallHeightStep(cur, h, cut, snap, dt, cfg = WALLCAM_CFG){
+  const tgt = wallCutTarget(h, cut, cfg);
+  return cut && snap ? tgt : wallCutEase(cur, tgt, dt, cfg);
+}
+// hysteresis for the cut: hold = Map line id -> seconds left. Lines touched now get cut.hold; the others count down. Returns the
+// new map and the set of lines to keep down.
+function wallCutHold(hold, touched, dt, cfg = WALLCAM_CFG){
+  const out = new Map();
+  if (hold) for (const [id, t] of hold){ const left = t - Math.max(0, dt); if (left > 0) out.set(id, left); }
+  for (const id of touched) out.set(id, cfg.cut.hold);
+  return {hold: out, lines: new Set(out.keys())};
+}
+// the camera never ends inside the hero (review of #85: a pull-in at a cracked wall could put it within the body, below the
+// head). hero = the feet {x, y, z}. A camera within hero.r + pad of the body in x/z and below top + pad is lifted over the head.
+function cameraClearHero(pos, hero, cfg = WALLCAM_CFG){
+  const H = cfg.hero, top = hero.y + H.top + H.pad;
+  if (Math.hypot(pos.x - hero.x, pos.z - hero.z) >= H.r + H.pad || pos.y >= top) return pos;
+  return {x: pos.x, y: top, z: pos.z};
+}
+// One frame of walls and camera, as cameraApply runs it. st = {pull, hold} (null at first); head = the hero's head, hero = the
+// feet; want = the desired camera; skipOpen(i): piece i is opened (gone); skipCut(i): never lowered (opened or cracked).
+// 1. the cut against the desired camera; 2. the pull-in, skipping cut walls (so only cracked walls pull in); 3. when pulled in,
+// the cut again against the pulled-in camera (lines beyond a cracked wall stay up); 4. the hold; 5. the camera lifted off the hero.
+// Returns {pos, cut: {pieces, lines}, st}.
+function wallCameraStep(st, head, hero, want, boxes, L, dt, cfg = WALLCAM_CFG, skipOpen, skipCut){
+  const first = wallLinesCut(boxes, L, head, want, cfg, skipCut);
+  const r = cameraPullStep(st && st.pull, head, want, boxes, dt, cfg, i => (skipOpen && skipOpen(i)) || first.pieces.has(i));
+  const pulled = r.st.dist < Math.hypot(want.x - head.x, want.y - head.y, want.z - head.z) - 1e-6;
+  const now = pulled ? wallLinesCut(boxes, L, head, r.pos, cfg, skipCut) : first;
+  const held = wallCutHold(st && st.hold, now.lines, dt, cfg);
+  const pieces = new Set();
+  for (const id of held.lines) for (const i of L.lines[id].pieces) if (!(skipCut && skipCut(i))) pieces.add(i);
+  return {pos: cameraClearHero(r.pos, hero, cfg), cut: {pieces, lines: held.lines}, st: {pull: r.st, hold: held.hold}};
+}
 // ==== CAMERA CFG END ====
 let camSet = cameraLoad((() => { try { return localStorage; } catch (e) { return null; } })());   // the player's per-device settings, validated
 const cam = new THREE.PerspectiveCamera(camSet.fov, innerWidth/innerHeight, 0.1, 200);
 // STEP 2 of the camera update: put the camera there (a wall pull-in step goes between cameraDesired and this)
-let camPull = null;   // the pull-in's eased distance (cameraPullStep state)
 const camCtx = {dt: 0.016};   // the frame's dt for the pull-in's easing
 // the wall pull-in sits here: the desired place is moved in front of the first wall between the hero's head and it (UAT 2026-12-18)
 // The cutaway is decided here, against the DESIRED camera (J, 12:10: the view cuts through walls rather than zooming in to the
 // hero): every wall line the capsule from the head to the desired camera touches is cut, and the pull-in skips cut walls, so
 // it only acts on walls that are never cut (cracked walls). updateOcclusion lowers camCut's pieces.
-let camCut = {pieces: new Set(), lines: new Set()};
+// When a cracked wall pulls the camera in, the cut is taken again against the pulled-in camera, so lines beyond the cracked
+// wall (which the camera no longer looks through) stay up. A short hold (cut.hold) stops a grazed line from flickering.
+let camCut = {pieces: new Set(), lines: new Set()}, camWall = null;   // camWall: wallCameraStep's state (pull-in and hold)
 function cameraApply(w){
-  const head = {x: p.x, y: p.y + camSet.height, z: p.z};
-  camCut = wallLinesCut(wallBoxes, wallL, head, w.pos, WALLCAM_CFG, wallSkipCut);
-  const r = cameraPullStep(camPull, head, w.pos, wallBoxes, camCtx.dt, WALLCAM_CFG, i => wallSkipOpen(i) || camCut.pieces.has(i));
-  camPull = r.st;
+  const r = wallCameraStep(camWall, {x: p.x, y: p.y + camSet.height, z: p.z}, {x: p.x, y: p.y, z: p.z}, w.pos, wallBoxes, wallL, camCtx.dt, WALLCAM_CFG, wallSkipOpen, wallSkipCut);
+  camWall = r.st; camCut = r.cut;
   cam.position.set(r.pos.x, r.pos.y, r.pos.z); cam.lookAt(w.look.x, w.look.y, w.look.z);
 }
 // every light and floor tone lives here so it can be tuned in one place
@@ -8621,9 +8682,8 @@ function updateOcclusion(dt){
       w.m.material.opacity += (tgt - w.m.material.opacity) * Math.min(1, dt*10);
       continue;
     }
-    const tgt = wallCutTarget(w.h, cutNow);
-    if (w.cur === tgt) continue;
-    w.cur = cutNow && snap.has(wallL.lineOf[i]) ? tgt : wallCutEase(w.cur, tgt, dt);
+    if (w.cur === wallCutTarget(w.h, cutNow)) continue;
+    w.cur = wallHeightStep(w.cur, w.h, cutNow, snap.has(wallL.lineOf[i]), dt);
     w.m.scale.y = w.cur / w.h; w.m.position.y = w.base + w.cur/2;
   }
 }

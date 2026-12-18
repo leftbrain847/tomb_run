@@ -102,9 +102,9 @@ test('cutaway: target heights and the ease', () => {
   assert.ok(C.wallCutEase(4, 0.4, 0.016) < 4 && C.wallCutEase(4, 0.4, 0.016) > 0.4);
 });
 test('wiring: the page uses the pull-in between cameraDesired and cameraApply and the wall cutaway in updateOcclusion', () => {
-  assert.ok(/function cameraApply\(w\)\{[\s\S]{0,300}cameraPullStep\(camPull/.test(HTML));
+  assert.ok(/function cameraApply\(w\)\{[\s\S]{0,300}wallCameraStep\(camWall/.test(HTML) && /function wallCameraStep\([\s\S]{0,900}cameraPullStep\(/.test(HTML));
   assert.ok(HTML.includes('adapted from leftbrain847/3D_engine src/lot_cutaway.js'));
-  assert.ok(/wallLinesCut\(wallBoxes, wallL/.test(HTML));
+  assert.ok(/wallCameraStep\(camWall, [^\n]*wallBoxes, wallL/.test(HTML));
 });
 
 // ---- review fixes

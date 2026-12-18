@@ -10,7 +10,7 @@ import { loadTomb } from '../tests/helpers/tomb.mjs';
 const T = loadTomb();
 const HTML = readFileSync(new URL('../src/index.html', import.meta.url), 'utf8');
 const a = HTML.indexOf('// ==== CAMERA CFG BEGIN ===='), b = HTML.indexOf('// ==== CAMERA CFG END ====');
-const names = 'CAMERA_CFG WALLCAM_CFG wallLines wallLinesCut wallCamInside cameraPullIn cameraPullStep cameraDesired ptSegD'.split(' ');
+const names = 'CAMERA_CFG WALLCAM_CFG wallLines wallLinesCut wallCamInside cameraPullIn cameraPullStep cameraDesired ptSegD wallHeightStep wallCutHold cameraClearHero wallCameraStep wallCutTarget'.split(' ');
 const C = new Function('const document = undefined, window = undefined, localStorage = undefined, THREE = undefined;\n' + HTML.slice(a, b) + '\nreturn {' + names.join(',') + '};')();
 const W = C.WALLCAM_CFG, R = T.PHYS.BODY_R, DT = 0.05;
 assert.equal(R, 0.3, 'body radius is pinned by docs/obstacle_rules.md');
@@ -184,35 +184,94 @@ test('camera: wallCamInside names the cut lines whose box holds the camera (they
   // already lowered below the camera: not inside
   assert.equal(C.wallCamInside(Rm.boxes, Rm.L, r.lines, {x: 5, y: 2, z: 0.02}, () => 0.4).size, 0);
 });
-test('camera on real levels (2..20 x seeds 1..5, every preset, any yaw): never inside a raised wall, and no raised wall between it and the head', () => {
-  let n = 0, cutN = 0, pulled = 0;
+test('camera on real levels (2..20 x seeds 1..5, every preset, turning yaw, walking): never inside a raised wall or the hero, no raised wall between it and the head', () => {
+  let n = 0, cutN = 0, pulled = 0, lifted = 0;
+  const H = W.hero;
   for (let N = 2; N <= 20; N++) for (let seed = 1; seed <= 5; seed++){
-    const lv = T.generateLevel(N, seed), boxes = T.wallBoxesSim(lv), L = C.wallLines(lv.walls), sim = T.createSim(lv, {}), rnd = lcg(N*31 + seed);
-    const secret = lv.walls.map(w => T.wallSecretPieceSim(lv, w)), skip = i => secret[i];
+    const lv0 = T.generateLevel(N, seed), lv = {...lv0, hazards: [], attacker: {...lv0.attacker, alive: false}};
+    const boxes = T.wallBoxesSim(lv), L = C.wallLines(lv.walls), rnd = lcg(N*31 + seed);
+    const secret = lv.walls.map(w => T.wallSecretPieceSim(lv, w)), skipCut = i => secret[i];
     const inSecret = (x, z) => lv.bounds.some(bd => bd.name === 'secret' && x >= bd.x0 && x <= bd.x1 && z >= bd.z0 && z <= bd.z1);
-    for (let k = 0; k < 60; k++){
+    for (let k = 0; k < 12; k++){
       // a spot near a random wall (0.3 to 1.8 off it), standable and wall-clear, not behind an unopened cracked wall
       const w = lv.walls[Math.floor(rnd()*lv.walls.length)], Lw = Math.hypot(w[2] - w[0], w[3] - w[1]) || 1, off = (0.3 + rnd()*1.5) * (rnd() < 0.5 ? 1 : -1);
       const x = (w[0] + w[2])/2 - (w[3] - w[1])/Lw*off, z = (w[1] + w[3])/2 + (w[2] - w[0])/Lw*off;
-      const g = T.groundAtSim(lv, sim, x, z);
+      const sim = T.createSim(lv, {}), g = T.groundAtSim(lv, sim, x, z);
       if (g === null || inSecret(x, z) || !T.wallClearSim(lv, sim, x, z) || T.wallNearestSim(lv, sim, x, z, 5) < R) continue;
-      const pr = C.CAMERA_CFG.presets[k % C.CAMERA_CFG.presets.length], yaw = rnd()*Math.PI*2;
-      const d = C.cameraDesired({x, y: g, z}, Math.cos(yaw), Math.sin(yaw), pr.distance, pr.tilt, pr.height);
-      const head = {x, y: g + pr.height, z};
-      const c = C.wallLinesCut(boxes, L, head, d.pos, W, skip);
-      const cam = C.cameraPullIn(head, d.pos, boxes, W, i => c.pieces.has(i));
-      n++; cutN += c.lines.size; if (cam.hit >= 0) pulled++;
-      const raised = (q, i) => !c.pieces.has(i) && rectDist(boxes[i], q.x, q.z) === 0 && q.y >= boxes[i].base && q.y <= boxes[i].base + boxes[i].h;
-      for (let i = 0; i < boxes.length; i++) assert.ok(!raised(cam.pos, i), `N${N} s${seed} k${k}: the camera is inside raised wall ${i}`);
-      for (let t = 0.02; t <= 1; t += 0.02){
-        const q = {x: head.x + (cam.pos.x - head.x)*t, y: head.y + (cam.pos.y - head.y)*t, z: head.z + (cam.pos.z - head.z)*t};
-        for (let i = 0; i < boxes.length; i++) assert.ok(!raised(q, i), `N${N} s${seed} k${k}: raised wall ${i} between camera and head at ${t.toFixed(2)}`);
+      Object.assign(sim.p, {x, z, y: g, grounded: true, vy: 0});
+      const pr = C.CAMERA_CFG.presets[k % C.CAMERA_CFG.presets.length];
+      let yaw = rnd()*Math.PI*2, yawV = 0, ang = rnd()*Math.PI*2, st = null;
+      for (let f = 0; f < 40 && !sim.dead && !sim.won; f++){
+        if (f % 10 === 0) { ang = rnd()*Math.PI*2; yawV = (rnd() - 0.5)*4; }
+        yaw += yawV*DT;
+        T.simStep(lv, sim, {mx: Math.cos(ang), mz: Math.sin(ang)}, DT);
+        const p = sim.p, d = C.cameraDesired(p, Math.cos(yaw), Math.sin(yaw), pr.distance, pr.tilt, pr.height);
+        const head = {x: p.x, y: p.y + pr.height, z: p.z};
+        const r = C.wallCameraStep(st, head, {x: p.x, y: p.y, z: p.z}, d.pos, boxes, L, DT, W, null, skipCut);
+        st = r.st;
+        const c = r.cut, cam = r.pos;
+        n++; cutN += c.lines.size; if (r.st.pull.dist < Math.hypot(d.pos.x - head.x, d.pos.y - head.y, d.pos.z - head.z) - 1e-6) pulled++;
+        if (cam.y > p.y + W.hero.top && Math.hypot(cam.x - p.x, cam.z - p.z) < W.hero.r + W.hero.pad) lifted++;
+        const raised = (q, i) => !c.pieces.has(i) && rectDist(boxes[i], q.x, q.z) === 0 && q.y >= boxes[i].base && q.y <= boxes[i].base + boxes[i].h;
+        for (let i = 0; i < boxes.length; i++) assert.ok(!raised(cam, i), `N${N} s${seed} k${k} f${f}: the camera is inside raised wall ${i}`);
+        assert.ok(Math.hypot(cam.x - p.x, cam.z - p.z) >= H.r || cam.y > p.y + H.top, `N${N} s${seed} k${k} f${f}: the camera is inside the hero`);
+        for (let t = 0.02; t <= 1; t += 0.02){
+          const q = {x: head.x + (cam.x - head.x)*t, y: head.y + (cam.y - head.y)*t, z: head.z + (cam.z - head.z)*t};
+          for (let i = 0; i < boxes.length; i++) assert.ok(!raised(q, i), `N${N} s${seed} k${k} f${f}: raised wall ${i} between camera and head at ${t.toFixed(2)}`);
+        }
       }
     }
   }
-  assert.ok(n > 2000, 'camera samples: ' + n);
+  assert.ok(n > 15000, 'camera frames: ' + n);
   assert.ok(cutN > n * 0.2, 'lines cut: ' + cutN);
-  assert.ok(pulled < n * 0.02, 'pull-ins (cracked walls only): ' + pulled);
+  assert.ok(pulled < n * 0.03, 'pulled-in frames (cracked walls only): ' + pulled);
+  assert.ok(lifted <= pulled, `lifted over the hero ${lifted} (only after a pull-in)`);
+});
+test('camera: the hero clearance lifts a camera inside the body over the head, and leaves others alone', () => {
+  const H = W.hero, hero = {x: 0, y: 2, z: 0};
+  assert.equal(H.r, T.PHYS.BODY_R); assert.equal(H.top, T.PHYS.BODY_H);
+  assert.deepEqual(C.cameraClearHero({x: 0.1, y: 3.2, z: 0}, hero), {x: 0.1, y: 2 + H.top + H.pad, z: 0});
+  assert.deepEqual(C.cameraClearHero({x: 0.2, y: 2.5, z: 0.2}, hero), {x: 0.2, y: 2 + H.top + H.pad, z: 0.2});
+  const far = {x: H.r + H.pad + 0.01, y: 3, z: 0}; assert.deepEqual(C.cameraClearHero(far, hero), far);
+  const over = {x: 0, y: 2 + H.top + H.pad + 0.1, z: 0}; assert.deepEqual(C.cameraClearHero(over, hero), over);
+});
+test('camera: a pull-in at a cracked wall right behind the hero never leaves the camera in the hero (reviewer case: 0.22 m)', () => {
+  // cracked wall (skipped: never cut) 0.3 behind the body, camera desired far behind it at head height
+  const walls = [[-3, -0.38, 3, -0.38, 0, 4]], boxes = [{x1: -3, z1: -0.58, x2: 3, z2: -0.58, half: 0.2, base: 0, h: 4}], L = C.wallLines(walls);
+  const hero = {x: 0, y: 0, z: 0}, head = {x: 0, y: 1.2, z: 0};
+  for (const want of [{x: 0, y: 1.2, z: -6}, {x: 0.5, y: 1.0, z: -6}, {x: -1, y: 4, z: -6}]){
+    const r = C.wallCameraStep(null, head, hero, want, boxes, L, DT, W, null, () => true);
+    assert.ok(Math.hypot(r.pos.x, r.pos.z) >= W.hero.r || r.pos.y > W.hero.top, `camera at ${JSON.stringify(r.pos)}`);
+    assert.ok(rectDist(boxes[0], r.pos.x, r.pos.z) > 0, 'and not in the cracked wall');
+    assert.equal(r.cut.pieces.size, 0, 'a cracked wall is never lowered');
+  }
+});
+test('camera: lines beyond a cracked wall stay up once the camera is pulled in front of it', () => {
+  // the hero, then a cracked wall (z -1), then an ordinary wall line (z -3) the desired camera is behind
+  const walls = [[-3, -1, 3, -1, 0, 4], [-3, -3, 3, -3, 0, 4]], boxes = walls.map(w => box(w)), L = C.wallLines(walls);
+  const head = {x: 0, y: 1.2, z: 0}, want = {x: 0, y: 2, z: -6};
+  assert.ok(C.wallLinesCut(boxes, L, head, want, W, i => i === 0).pieces.has(1), 'the desired camera alone would cut the far line');
+  const r = C.wallCameraStep(null, head, {x: 0, y: 0, z: 0}, want, boxes, L, DT, W, null, i => i === 0);
+  assert.ok(r.pos.z > -1, 'pulled in front of the cracked wall');
+  assert.equal(r.cut.pieces.size, 0, 'the far line stays up');
+});
+test('cut hold: a line stays cut for cut.hold after its last touch, then rises; a fresh touch renews it', () => {
+  let h = C.wallCutHold(null, new Set([3]), DT);
+  assert.deepEqual([...h.lines], [3]);
+  let t = 0;
+  while (h.lines.has(3)) { h = C.wallCutHold(h.hold, new Set(), DT); t += DT; assert.ok(t < W.cut.hold + DT + 1e-9); }
+  assert.ok(t >= W.cut.hold - DT - 1e-9, 'held ' + t);
+  h = C.wallCutHold(C.wallCutHold(null, new Set([1]), DT).hold, new Set([1, 2]), DT);
+  assert.deepEqual([...h.lines].sort(), [1, 2]);
+  assert.ok(W.cut.hold > 0 && W.cut.hold < 0.5);
+});
+test('snap: a cut piece whose line holds the camera goes straight to the skirt; otherwise it eases; uncut pieces rise eased', () => {
+  const sk = W.cut.skirt;
+  assert.equal(C.wallHeightStep(4, 4, true, true, 0.016), sk);
+  const e = C.wallHeightStep(4, 4, true, false, 0.016); assert.ok(e < 4 && e > sk);
+  const up = C.wallHeightStep(sk, 4, false, true, 0.016); assert.ok(up > sk && up < 4, 'snap never raises at once');
+  assert.ok(/w\.cur = wallHeightStep\(w\.cur, w\.h, cutNow, snap\.has\(wallL\.lineOf\[i\]\), dt\)/.test(HTML), 'updateOcclusion uses the snap');
+  assert.ok(/const snap = wallCamInside\(wallBoxes, wallL, camCut\.lines, cam\.position/.test(HTML));
 });
 
 // ---- the drawn walls vs the hero's body
@@ -240,6 +299,93 @@ test('drawn walls: one-sided walls sit beyond the line (inner face on it); two-s
     if (lv.puzzle || lv.beams) assert.ok(sd.some(v => v === 0), `N${N} s${seed}: the puzzle or beam far face is two-sided`);
   }
   assert.ok(one > 30 * two, `one-sided ${one}, two-sided ${two}`);
+});
+test('drawn walls: a piece with floor on both sides along only part of its length is two-sided (the whole length is probed)', () => {
+  // a 2 m piece on z 0, room on z > 0; on z < 0 another floor under only its last 0.3 m (x 1.7..2)
+  const lv = {walls: [[0, 0, 2, 0, 0, 4]], bounds: [{name: 'room_1', x0: -1, x1: 3, z0: 0, z1: 3}, {name: 'room_2', x0: 1.7, x1: 3, z0: -2, z1: 0}]};
+  assert.deepEqual(T.wallSidesSim(lv), [0]);
+  const lv1 = {walls: [[0, 0, 2, 0, 0, 4]], bounds: [{name: 'room_1', x0: -1, x1: 3, z0: 0, z1: 3}]};
+  assert.deepEqual(T.wallSidesSim(lv1), [1], 'floor on one side only');
+  // a hidden room past the end of a piece, closer than the body radius to where its far-side box would be: two-sided
+  const lv2 = {walls: [[0, 0, 2, 0, 0, 4]], bounds: [{name: 'room_1', x0: -1, x1: 3, z0: 0, z1: 3}, {name: 'secret', x0: 2.15, x1: 4, z0: -3, z1: 0}]};
+  assert.deepEqual(T.wallSidesSim(lv2), [0]);
+  const lv3 = {walls: [[0, 0, 2, 0, 0, 4]], bounds: [{name: 'room_1', x0: -1, x1: 3, z0: 0, z1: 3}, {name: 'secret', x0: 2.4, x1: 4, z0: -3, z1: 0}]};
+  assert.deepEqual(T.wallSidesSim(lv3), [1], 'a hidden room further than the body radius from the box');
+});
+test('drawn walls: a convex outer corner is closed (one box is made longer over the corner square)', () => {
+  const t = T.WALL_CFG.thick;
+  const lv = {walls: [[0, 0, 4, 0, 0, 4], [4, 0, 4, 4, 0, 4], [4, 4, 0, 4, 0, 4], [0, 4, 0, 0, 0, 4]], bounds: [{name: 'room_1', x0: 0, x1: 4, z0: 0, z1: 4}]};
+  const bx = T.wallBoxesSim(lv);
+  for (const [cx, cz] of [[-t/2, -t/2], [4 + t/2, -t/2], [4 + t/2, 4 + t/2], [-t/2, 4 + t/2]])
+    assert.ok(bx.some(b => rectDist(b, cx, cz) === 0), `corner square at ${cx}, ${cz} is covered`);
+  // on real levels: every corner of two one-sided pieces whose far sides meet is covered
+  let corners = 0;
+  for (let N = 2; N <= 12; N++) for (let seed = 1; seed <= 3; seed++){
+    const L = T.generateLevel(N, seed), sd = T.wallSidesSim(L), B = T.wallBoxesSim(L);
+    L.walls.forEach((w, i) => L.walls.forEach((v, j) => {
+      if (j <= i || !sd[i] || !sd[j]) return;
+      const ui = [w[2] - w[0], w[3] - w[1]], uj = [v[2] - v[0], v[3] - v[1]];
+      if (Math.abs(ui[0]*uj[1] - ui[1]*uj[0]) < 1e-6) return;
+      for (const [ex, ez, ei] of [[w[0], w[1], 0], [w[2], w[3], 1]]) for (const [fx, fz, ej] of [[v[0], v[1], 0], [v[2], v[3], 1]]){
+        if (Math.abs(ex - fx) > 0.02 || Math.abs(ez - fz) > 0.02) continue;
+        const li = Math.hypot(...ui), lj = Math.hypot(...uj);
+        const di = [ui[0]/li*(ei ? 1 : -1), ui[1]/li*(ei ? 1 : -1)], dj = [uj[0]/lj*(ej ? 1 : -1), uj[1]/lj*(ej ? 1 : -1)];
+        const ni = [uj[1]/lj*sd[j], -uj[0]/lj*sd[j]];   // j's far side
+        if (di[0]*ni[0] + di[1]*ni[1] < 0.5) continue;    // not a convex outer corner
+        const nfi = [ui[1]/li*sd[i], -ui[0]/li*sd[i]], cx = ex + (nfi[0] + ni[0])*t/2, cz = ez + (nfi[1] + ni[1])*t/2;
+        assert.ok(B.some(b => rectDist(b, cx, cz) === 0), `N${N} s${seed}: corner of ${i} and ${j} open`);
+        corners++;
+      }
+    }));
+  }
+  assert.ok(corners > 50, 'convex corners checked: ' + corners);
+});
+test('drawn walls: inside every opened hidden room no legal body point overlaps a drawn wall box (grid scan, levels 2..40 x seeds 1..5)', () => {
+  let rooms = 0, pts = 0;
+  for (let N = 2; N <= 40; N++) for (let seed = 1; seed <= 5; seed++){
+    const lv = T.generateLevel(N, seed);
+    if (!lv.secrets || !lv.secrets.length) continue;
+    const sim = T.createSim(lv, {}); lv.secrets.forEach(sc => sim.opened.add(sc.id));
+    const boxes = T.wallBoxesSim(lv);
+    for (const bd of lv.bounds.filter(b => b.name === 'secret')){
+      rooms++;
+      for (let x = bd.x0; x <= bd.x1; x += 0.08) for (let z = bd.z0; z <= bd.z1; z += 0.08){
+        if (!T.wallClearSim(lv, sim, x, z) || T.groundAtSim(lv, sim, x, z) === null) continue;
+        pts++;
+        boxes.forEach((b, i) => {
+          const w = lv.walls[i];
+          if (w[6] === 'alcove' || T.wallOpenSim(lv, sim, w)) return;
+          assert.ok(rectDist(b, x, z) >= R - 1e-3, `N${N} s${seed}: legal point (${x.toFixed(2)}, ${z.toFixed(2)}) in the hidden room is ${rectDist(b, x, z).toFixed(3)} from box ${i}`);
+        });
+      }
+    }
+  }
+  assert.ok(rooms > 50 && pts > 50000, `hidden rooms ${rooms}, points ${pts}`);
+});
+test('drawn walls: a bot that opens the hidden room and walks around inside it never overlaps a drawn wall box', () => {
+  let frames = 0;
+  for (let N = 3; N <= 40; N++) for (let seed = 1; seed <= 5; seed++){
+    const lv0 = T.generateLevel(N, seed);
+    if (!lv0.secrets || !lv0.secrets.length) continue;
+    const lv = {...lv0, hazards: [], attacker: {...lv0.attacker, alive: false}}, boxes = T.wallBoxesSim(lv), rnd = lcg(N*13 + seed);
+    const sc = lv.secrets[0], sim = T.createSim(lv, {}); sim.opened.add(sc.id);
+    // start just inside the opened mouth, walk at random
+    const x = (sc.a.x + sc.b.x)/2 + sc.n.x*0.6, z = (sc.a.z + sc.b.z)/2 + sc.n.z*0.6, g = T.groundAtSim(lv, sim, x, z);
+    if (g === null || !T.wallClearSim(lv, sim, x, z)) continue;
+    Object.assign(sim.p, {x, z, y: g, grounded: true, vy: 0});
+    let ang = rnd()*Math.PI*2;
+    for (let i = 0; i < 200 && !sim.dead && !sim.won; i++){
+      if (i % 8 === 0) ang = rnd()*Math.PI*2;
+      T.simStep(lv, sim, {mx: Math.cos(ang), mz: Math.sin(ang), jump: rnd() < 0.05}, DT);
+      boxes.forEach((b, j) => {
+        const w = lv.walls[j];
+        if (w[6] === 'alcove' || T.wallOpenSim(lv, sim, w)) return;
+        assert.ok(rectDist(b, sim.p.x, sim.p.z) >= R - 1e-6, `N${N} s${seed} step ${i}: body ${rectDist(b, sim.p.x, sim.p.z).toFixed(3)} from box ${j}`);
+      });
+      frames++;
+    }
+  }
+  assert.ok(frames > 10000, 'frames: ' + frames);
 });
 // distance from the body centre to the nearest drawn box (its surface), over boxes that count
 // A body that the 'alcove' exemption lets sink into an alcove side wall (it is within the body radius of an 'alcove'-flagged
@@ -289,11 +435,14 @@ test('drawn walls: the hero\'s body never overlaps a drawn wall box while walkin
 });
 
 // ---- wiring (source checks)
-test('wiring: cameraApply cuts against the desired camera and the pull-in skips cut walls; updateOcclusion lowers camCut and snaps a line the camera is in', () => {
-  assert.ok(/camCut = wallLinesCut\(wallBoxes, wallL, head, w\.pos, WALLCAM_CFG, wallSkipCut\)/.test(HTML));
-  assert.ok(/cameraPullStep\(camPull, head, w\.pos, wallBoxes, camCtx\.dt, WALLCAM_CFG, i => wallSkipOpen\(i\) \|\| camCut\.pieces\.has\(i\)\)/.test(HTML));
+test('wiring: cameraApply runs wallCameraStep (cut against the desired camera, pull-in skipping cut walls, recut when pulled in, hold, hero lift); updateOcclusion lowers camCut and snaps', () => {
+  assert.ok(/function cameraApply\(w\)\{\n  const r = wallCameraStep\(camWall, \{x: p\.x, y: p\.y \+ camSet\.height, z: p\.z\}, \{x: p\.x, y: p\.y, z: p\.z\}, w\.pos, wallBoxes, wallL, camCtx\.dt, WALLCAM_CFG, wallSkipOpen, wallSkipCut\);\n  camWall = r\.st; camCut = r\.cut;\n  cam\.position\.set\(r\.pos\.x, r\.pos\.y, r\.pos\.z\)/.test(HTML));
+  const fn = HTML.slice(HTML.indexOf('function wallCameraStep('), HTML.indexOf('// ==== CAMERA CFG END ===='));
+  assert.ok(/const first = wallLinesCut\(boxes, L, head, want, cfg, skipCut\)/.test(fn));
+  assert.ok(/cameraPullStep\(st && st\.pull, head, want, boxes, dt, cfg, i => \(skipOpen && skipOpen\(i\)\) \|\| first\.pieces\.has\(i\)\)/.test(fn));
+  assert.ok(/cameraClearHero\(r\.pos, hero, cfg\)/.test(fn) && /wallCutHold\(/.test(fn));
   assert.ok(/const wallBoxes = wallBoxesSim\(level\), wallL = wallLines\(level\.walls\)/.test(HTML));
-  assert.ok(/chosen = camCut\.pieces/.test(HTML) && /wallCamInside\(wallBoxes, wallL, camCut\.lines, cam\.position/.test(HTML));
+  assert.ok(/chosen = camCut\.pieces/.test(HTML));
   assert.ok(!/function wallOccluders/.test(HTML), "#75's piece picking is gone");
   assert.ok(/addBox\(len, h, 2\*half,/.test(HTML), 'wall meshes are drawn from the boxes');
 });

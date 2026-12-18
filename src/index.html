@@ -4268,13 +4268,8 @@ OBSTACLES.boulder = {
     // one alcove to the next crosses the hall diagonally (a run along one wall would leave the hall). The period fits that
     // run (leg/S) plus the time the boulder's whole hit band (2*(radius + body radius)) and the gap d take to pass, plus 0.45.
     const span = endU - 0.25, n = Math.max(1, Math.ceil(span/(radius + 2.45 + 0.5)) - 1), d = span/(n + 1);
-    // the body keeps its radius from every wall piece (the alcove's side walls too), so a run leaves an alcove by the window
-    // between those walls (0.7 - BODY_R either side of the alcove's middle) and slides round a wall end a straight line clips:
-    // leg is the straight run, or the run bent at both window edges when the straight line does not fit the windows
-    const sv = R.w/2 + 0.5, win = 0.7 - PHYS.BODY_R, straight = Math.hypot(d, 2*sv), off = d*0.5/(2*sv);
-    const bent = 2*Math.hypot(win, 0.5) + Math.hypot(d - 2*win, R.w);
-    const leg = off <= win ? straight : Math.max(straight, bent), band = 2*(radius + PHYS.BODY_R);
-    const period = opts.boss ? d*(1/S + 1/vb) + 0.45 : leg/S + (d + band)/vb + 0.45 + BOULDER_CLEAR.slack;
+    const sv = R.w/2 + 0.5, leg = Math.hypot(d, 2*sv), band = 2*(radius + PHYS.BODY_R);
+    const period = opts.boss ? d*(1/S + 1/vb) + 0.45 : leg/S + (d + band)/vb + 0.45;
     const alcoves = [];
     for (let k=1; k<=n; k++) alcoves.push({u: 0.25 + k*d, side: opts.boss || k % 2 ? 1 : -1, depth: 1.0, width: 1.4});
     const hz = {kind:'boulder', group:'boulder', room:-1, zs: 0, u0: uEnd, u1: uStart, v0: -R.w/2, v1: R.w/2,
@@ -4303,9 +4298,6 @@ OBSTACLES.boulder = {
 };
 
 
-// boulder hall: seconds added to the period for the run's wall slides (the body keeps PHYS.BODY_R from every wall, so entering an alcove
-// costs a little more than the straight run the doc's formula counts). docs/obstacle_rules.md says +0.45; this is on top of it.
-const BOULDER_CLEAR = {slack: 0.3};
 const ZONE = FAIR.ZONE;
 const KIND_ORDER = ['stones','blades','lava','spikes','jets','log','bridge','timed_stones','arrows','blocks','sliding_wall','boulder'];
 const ATK_COLORS = [0xe2453c, 0x8a5cf0, 0x2bb8a8, 0x3f86e0, 0xd64fb0, 0xe0a020, 0x9be03a];
@@ -4449,7 +4441,11 @@ function assemble(N, rng, rooms, opts = {}){
         const back = [RW(R, a.u - a.width/2, v1), RW(R, a.u + a.width/2, v1)];
         const sideA = [RW(R, a.u - a.width/2, v0), RW(R, a.u - a.width/2, v1)];
         const sideB = [RW(R, a.u + a.width/2, v0), RW(R, a.u + a.width/2, v1)];
-        for (const [p, q] of [back, sideA, sideB]) walls.push([p.x, p.z, q.x, q.z, R.base, 4]);
+        // the two side walls carry a 7th entry 'alcove': the hero's wall clearance (WALL_CFG) skips them, because the doc's 1.4 wide
+        // niche and boulder period assume a straight run through the mouth, which a 0.3 clearance from the side-wall ends would slow
+        // (see the PR: needs J's call). The back wall keeps the clearance.
+        walls.push([back[0].x, back[0].z, back[1].x, back[1].z, R.base, 4]);
+        for (const [p, q] of [sideA, sideB]) walls.push([p.x, p.z, q.x, q.z, R.base, 4, 'alcove']);
       });
     });
   });
@@ -4490,8 +4486,9 @@ function assemble(N, rng, rooms, opts = {}){
       const span = alongX ? sd.b.x - sd.a.x : sd.b.z - sd.a.z, from = alongX ? sd.a.x : sd.a.z;
       const ts = [];
       for (let k=0; k<=PIECES; k++) ts.push(k/PIECES);
+      const mouthTs = [];   // where an alcove mouth edge falls on this side
       for (const r of [...rooms.filter(o => o !== R).map(footprint), ...alcoveRects]){
-        for (const e of (alongX ? [r.x0, r.x1] : [r.z0, r.z1])){ const t = (e - from)/span; if (t > 1e-6 && t < 1 - 1e-6) ts.push(t); }
+        for (const e of (alongX ? [r.x0, r.x1] : [r.z0, r.z1])){ const t = (e - from)/span; if (t > 1e-6 && t < 1 - 1e-6){ ts.push(t); if (alcoveRects.includes(r)) mouthTs.push(t); } }
       }
       ts.sort((u, v) => u - v);
       for (let k=0; k+1<ts.length; k++){
@@ -4503,7 +4500,9 @@ function assemble(N, rng, rooms, opts = {}){
         const probe = {x: m.x + sd.n.x*0.3, z: m.z + sd.n.z*0.3};
         if (rooms.some(o => o !== R && inside(footprint(o), probe.x, probe.z))) continue;
         if (alcoveRects.some(a => inside(a, m.x + sd.n.x*0.05, m.z + sd.n.z*0.05))) continue;   // the mouth lies on the alcove's edge: look just into it
-        walls.push([pa.x, pa.z, pb.x, pb.z, R.base, 4]);
+        // a piece ending at an alcove mouth is flagged like the alcove's side walls (see there)
+        const atMouth = mouthTs.some(t => Math.abs(t - t0) < 1e-9 || Math.abs(t - t1) < 1e-9);
+        walls.push(atMouth ? [pa.x, pa.z, pb.x, pb.z, R.base, 4, 'alcove'] : [pa.x, pa.z, pb.x, pb.z, R.base, 4]);
       }
     }
   });
@@ -5841,6 +5840,7 @@ function wallOpenSim(lv, sim, w){
 function wallNearestSim(lv, sim, x, z, within){
   let best = Infinity;
   for (const w of (lv.walls || [])){
+    if (w[6] === 'alcove') continue;
     if (x < Math.min(w[0], w[2]) - within || x > Math.max(w[0], w[2]) + within || z < Math.min(w[1], w[3]) - within || z > Math.max(w[1], w[3]) + within) continue;
     const d = wallDistSim(w, x, z);
     if (d < best && !wallOpenSim(lv, sim, w)) best = d;
@@ -5851,6 +5851,7 @@ function wallNearestSim(lv, sim, x, z, within){
 // away from a wall it is already that close to (a spawn or a push may leave it there), and never across a wall.
 function wallClearSim(lv, sim, x, z, ox, oz, radius = WALL_CFG.radius){
   for (const w of (lv.walls || [])){
+    if (w[6] === 'alcove') continue;
     const lo = Math.min(w[0], w[2]) - radius, hi = Math.max(w[0], w[2]) + radius, lz = Math.min(w[1], w[3]) - radius, hz = Math.max(w[1], w[3]) + radius;
     if (x < lo || x > hi || z < lz || z > hz) { if (ox === undefined || (Math.max(ox, x) < lo || Math.min(ox, x) > hi || Math.max(oz, z) < lz || Math.min(oz, z) > hz)) continue; }
     const d = wallDistSim(w, x, z);
@@ -5865,7 +5866,7 @@ function wallClearSim(lv, sim, x, z, ox, oz, radius = WALL_CFG.radius){
 function wallPathNearestSim(lv, sim, x0, z0, x1, z1){
   let best = Infinity;
   for (const w of (lv.walls || [])){
-    if (wallOpenSim(lv, sim, w)) continue;
+    if (w[6] === 'alcove' || wallOpenSim(lv, sim, w)) continue;
     const d = segCrossSim(x0, z0, x1, z1, w[0], w[1], w[2], w[3]) ? 0 : Math.min(wallDistSim(w, x0, z0), wallDistSim(w, x1, z1),
       segDistPt(w[0], w[1], {x: x0, z: z0}, {x: x1, z: z1}), segDistPt(w[2], w[3], {x: x0, z: z0}, {x: x1, z: z1}));
     if (d < best) best = d;

@@ -79,5 +79,5 @@ test('daily: the page has the daily button, the daily flag, the save record and 
   assert.match(HTML, /const DAILY_RUN = QS\.get\('daily'\) === '1';/);
   assert.match(HTML, /daily:\{last:'', streak:0, best:\{\}\}/);
   assert.match(HTML, /function showDaily\(d\)/);
-  assert.match(HTML, /if \(!DAILY_RUN\) \{ try \{ localStorage\.setItem\(PROGRESS_KEY/);
+  assert.match(HTML, /if \(!DAILY_RUN && realWritesAllowed\(\)\) \{ try \{ localStorage\.setItem\(PROGRESS_KEY/, 'the cleared level is written off the daily run, and not while the unlock testing toggle is on (depth 32)');
 });

@@ -25,7 +25,7 @@ test('sound: gems, death and the win each play a cue', () => {
 
 test('sound: the mute setting is saved and restored', () => {
   assert.match(HTML, /settings:\{muted:false\}/);
-  assert.match(HTML, /AUDIO\.muted = !!loadSave\(\)\.settings\?\.muted;/);
+  assert.match(HTML, /AUDIO\.muted = unlockMuted\(unlockState, loadSave\(\)\.settings\?\.muted\);/, 'the saved mute, or the testing toggle\'s own while it is on (depth 32)');
   assert.match(HTML, /sv\.settings = Object\.assign\(\{\}, sv\.settings, \{muted: m\}\); writeSave\(sv\);/);
 });
 

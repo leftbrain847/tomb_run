@@ -151,7 +151,7 @@ test('finding 1: SAVE_KEY is declared before RUN_MODE, and before the first top-
 });
 
 test('finding 1: RUN_MODE reads the mode through resolveMode, and the block exports it', () => {
-  assert.match(HTML, /const RUN_MODE = \(\(\) => \{ try \{ const m = loadSave\(\)\.mode; return resolveMode\(m\); \}/);
+  assert.match(HTML, /const RUN_MODE = \(\(\) => \{ try \{ return resolveMode\(unlockMode\(unlockState, loadSave\(\)\.mode\)\); \}/);
   assert.match(genBlock(HTML), /function resolveMode\(m\)/);
   assert.match(HTML, /createSim\(level, \{respawn: true, relics: startRelics\(\), mode: RUN_MODE\}\)/);
 });

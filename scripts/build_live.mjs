@@ -11,7 +11,8 @@ import { fileURLToPath } from 'node:url';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SRC = join(root, 'src');
 const OUT = join(root, 'build', 'tomb_run.html');
-const MODELS = ['walter/walter.json', 'amos/amos.json', 'motions/motions.json'];
+const PROP_NAMES = ['wooden_barrels_01', 'barrel_03', 'wooden_crate_01', 'wooden_crate_02'];   // tomb props (src/props/<name>/<name>.gltf)
+const MODELS = ['walter/walter.json', 'amos/amos.json', 'motions/motions.json', ...PROP_NAMES.map(n => `props/${n}/${n}.gltf`)];
 
 function embed(path) {
   const gltf = JSON.parse(readFileSync(join(SRC, path), 'utf8'));
@@ -20,7 +21,7 @@ function embed(path) {
     if (b.uri && !b.uri.startsWith('data:')) b.uri = 'data:application/octet-stream;base64,' + readFileSync(join(dir, b.uri)).toString('base64');
   }
   for (const im of gltf.images || []) {
-    if (im.uri && !im.uri.startsWith('data:')) im.uri = 'data:image/png;base64,' + readFileSync(join(dir, im.uri)).toString('base64');
+    if (im.uri && !im.uri.startsWith('data:')) im.uri = (/\.jpe?g$/i.test(im.uri) ? 'data:image/jpeg;base64,' : 'data:image/png;base64,') + readFileSync(join(dir, im.uri)).toString('base64');
   }
   return gltf;
 }
@@ -28,7 +29,7 @@ function embed(path) {
 let html = readFileSync(join(SRC, 'index.html'), 'utf8');
 const table = Object.fromEntries(MODELS.map(m => [m, embed(m)]));
 const block = '<script>\nconst EMBED_GLTF = ' + JSON.stringify(table) + ';\n' +
-  'function embedLoad(L, path, cb){ const buf = new TextEncoder().encode(JSON.stringify(EMBED_GLTF[path])).buffer; L.parse(buf, "", cb, e => console.error(e)); }\n</script>\n';
+  'function embedLoad(L, path, ok, progress, bad){ const fail = e => { console.error(e); if (bad) bad(e); }; if (!EMBED_GLTF[path]) return fail(new Error("no embedded model " + path)); const buf = new TextEncoder().encode(JSON.stringify(EMBED_GLTF[path])).buffer; L.parse(buf, "", ok, fail); }\n</script>\n';
 let swaps = 0;
 for (const m of MODELS) {
   const re = new RegExp("L\\.load\\('" + m.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&') + "', ", 'g');

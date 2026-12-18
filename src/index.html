@@ -6612,6 +6612,293 @@ const occluders = [];
 const stoneMat = toon({color: BIOME ? BIOME.palette.wall : 0x7d6a53});
 const floorMat = toon({color: BIOME ? new THREE.Color(BIOME.palette.floor) : new THREE.Color(LIGHT.floorColor).multiplyScalar(LIGHT.floorDark)});
 const steelMat = toon({color:0x9aa3ad});
+// ==== PROPS PURE BEGIN ====
+// Look upgrade, pure part (no THREE, no document): the tunables for the wall, floor and vine textures and for the tomb props,
+// and the placement of props. Render only: props have no collision and change no rules. The generator and sim never read this.
+// Textures are painted on a canvas (adapted from leftbrain847/3D_engine src/lot_materials.js), at most 256 px.
+const LOOK_CFG = {
+  stone: {size: 256, tile: 3, rows: 6, cols: 3, base: '#cbc2b0', mortar: '#4a4338', shade: [0.82, 1.06], crackCount: 2, crackLen: 55, crackAlpha: 0.32, crackWidth: 1,
+          grain: 0.07, bump: 1.6, seed: 0x57a1, anisotropy: 4},      // tile = world units one texture tile covers
+  cobble: {size: 256, tile: 2.5, rows: 6, cols: 6, base: '#c4b9a4', mortar: '#3a3228', shade: [0.8, 1.08], grain: 0.06, bump: 1.4, seed: 0xc0b1, floor: true},
+  vine: {w: 128, h: 256, worldH: 2.6, worldW: 1.3, share: 0.14, max: 16, strands: 4, leafChance: 0.5, color: ['#2f6a2a', '#3f7d33', '#527f2e', '#274f22'],
+         lift: 0.012, salt: 0x71e5}
+};
+const PROPS_CFG = {
+  enabled: true, salt: 0x70b5,
+  count: {plaza: [1, 2], room: [1, 3], hall: [0, 2]},   // [min, max] props per room type; other room types (stairs, puzzle, beams) get none
+  skipLastRoom: true,       // the ruby / boss arena stays clear
+  scale: [0.9, 1.15],
+  margin: 0.12,             // gap between a prop's edge and a wall
+  routeHalf: 0.9,           // the strip down the middle of a room (the hero's line) stays clear: |v| - r >= routeHalf
+  openClear: 1.0,           // clearance from any neighbouring room's footprint, which is where the openings are
+  pickupClear: 0.9,         // edge clearance from gems, keys, checkpoints, the ruby, lore, doors, secrets, anchors, pillars
+  hazardClear: 1.0,         // edge clearance from a hazard footprint
+  zone: 6, zoneGap: 1.0,    // a hazard's zone (FAIR.ZONE long, from its zs) plus this gap is kept clear of props along the whole room width
+  gap: 0.15, tries: 30,     // min gap between props; placement attempts per prop
+  maxTris: 20000,           // triangle budget for all props in a level (iPhone 14 Plus); a prop that would pass it is skipped
+  look: {style: 'toon', color: 0xffffff, bright: 1.5, normalScale: 0.6},   // props are re-skinned to the scene's toon style from their diffuse map (the glTF standard material rendered near black here)
+  kinds: {                  // r = footprint radius at scale 1 (circle that contains the model); weight = how often it is picked
+    wooden_barrels_01: {r: 0.40, weight: 1, tris: 11184},
+    barrel_03:         {r: 0.34, weight: 3, tris: 1473, bright: 2.4},   // bright: per-model override of look.bright (this one is a dark blue-grey drum)
+    wooden_crate_01:   {r: 0.45, weight: 2, tris: 6576},
+    wooden_crate_02:   {r: 0.62, weight: 2, tris: 5176}
+  }
+};
+function propRng(seed){
+  let a = seed >>> 0;
+  return function(){ a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+const propW = (R, u, v) => ({x: R.O.x + R.dir.x*u + R.perp.x*v, z: R.O.z + R.dir.z*u + R.perp.z*v});
+function propRect(R, u0, u1, v0, v1){
+  const p = [propW(R, u0, v0), propW(R, u1, v0), propW(R, u0, v1), propW(R, u1, v1)];
+  return {x0: Math.min(...p.map(q => q.x)), x1: Math.max(...p.map(q => q.x)), z0: Math.min(...p.map(q => q.z)), z1: Math.max(...p.map(q => q.z))};
+}
+function propSegDist(ax, az, bx, bz, px, pz){
+  const vx = bx - ax, vz = bz - az, wx = px - ax, wz = pz - az, L = vx*vx + vz*vz || 1, h = Math.max(0, Math.min(1, (wx*vx + wz*vz)/L));
+  return Math.hypot(wx - vx*h, wz - vz*h);
+}
+// the hero's line through room ri: entry opening -> room centre -> exit opening (an opening is the middle of the overlap with the neighbouring room)
+function propRoute(lv, ri, foot){
+  const R = lv.rooms[ri], c = propW(R, R.l/2, 0), g = 0.35, A = foot[ri];
+  const mid = j => {
+    const B = foot[j], x0 = Math.max(A.x0, B.x0 - g), x1 = Math.min(A.x1, B.x1 + g), z0 = Math.max(A.z0, B.z0 - g), z1 = Math.min(A.z1, B.z1 + g);
+    return x1 > x0 && z1 > z0 ? {x: (x0 + x1)/2, z: (z0 + z1)/2} : null;
+  };
+  const pts = [];
+  const e = ri > 0 ? mid(ri - 1) : lv.checkpoints && lv.checkpoints[0] ? {x: lv.checkpoints[0].x, z: lv.checkpoints[0].z} : null;
+  const x = ri < lv.rooms.length - 1 ? mid(ri + 1) : null;
+  if (e) pts.push(e); pts.push(c); if (x) pts.push(x);
+  const out = []; for (let i = 0; i + 1 < pts.length; i++) out.push({ax: pts[i].x, az: pts[i].z, bx: pts[i+1].x, bz: pts[i+1].z});
+  return out;
+}
+// which wall pieces carry a vine: a seeded pick over ALL eligible pieces, so the cap is spread across the level, not filled in wall order
+function vinePick(walls, seed, V = LOOK_CFG.vine){
+  const rnd = propRng((seed*31 + V.salt) >>> 0), el = [];
+  walls.forEach((w, i) => { if (w[5] >= 2) el.push(i); });
+  for (let i = el.length - 1; i > 0; i--){ const j = Math.floor(rnd()*(i + 1)); [el[i], el[j]] = [el[j], el[i]]; }
+  return new Set(el.slice(0, Math.min(V.max, Math.round(el.length*V.share))));
+}
+// everything a prop must keep away from, gathered once per level: points, segments and rects (world space)
+function propAvoid(lv){
+  const pts = [], segs = [], rects = [];
+  const pt = o => { if (o && Number.isFinite(o.x) && Number.isFinite(o.z)) pts.push({x: o.x, z: o.z}); };
+  [lv.checkpoints, lv.gems, lv.cursed, lv.keys, lv.pillars, lv.anchors].forEach(a => (a || []).forEach(o => { pt(o); (o.land || []).forEach(pt); }));
+  pt(lv.tablet); pt(lv.ruby); pt(lv.attacker);
+  const seg = (a, b) => { if (a && b) segs.push({ax: a.x, az: a.z, bx: b.x, bz: b.z}); };
+  if (lv.attacker && lv.attacker.patrol) seg({x: lv.attacker.patrol.ax, z: lv.attacker.patrol.az}, {x: lv.attacker.patrol.bx, z: lv.attacker.patrol.bz});
+  (lv.doors || []).forEach(d => seg(d.a, d.b));
+  (lv.secrets || []).forEach(s => { seg(s.a, s.b); if (s.bounds) rects.push(s.bounds); (s.gems || []).forEach(pt); });
+  for (const h of [...(lv.hazards || []), ...(lv.boss ? lv.boss.hazards || [] : [])]){
+    if (h.frame && Number.isFinite(h.u0)) rects.push(propRect(h.frame, h.u0, h.u1, h.v0, h.v1));
+    else pt(h);
+  }
+  return {pts, segs, rects};
+}
+// props for a level: [{kind, x, y, z, yaw, scale, room, r}], deterministic in (level, seed). Pure.
+function propsPlace(lv, seed, cfg = PROPS_CFG){
+  if (!cfg.enabled || !lv || !lv.rooms || !lv.slabs) return [];
+  const avoid = propAvoid(lv), out = [];
+  let tris = 0;
+  const foot = lv.rooms.map(R => propRect(R, 0, R.l, -R.w/2, R.w/2));
+  const special = lv.slabs.filter(s => s.stone || s.plank || s.crumble || s.timed || s.stair || s.moving);
+  const plain = lv.slabs.filter(s => !(s.stone || s.plank || s.crumble || s.timed || s.stair || s.moving));
+  const kinds = Object.keys(cfg.kinds), totalW = kinds.reduce((a, k) => a + cfg.kinds[k].weight, 0);
+  const special_rooms = new Set([lv.puzzle && lv.puzzle.room, lv.beams && lv.beams.room].filter(v => v !== undefined && v !== null));
+  lv.rooms.forEach((R, ri) => {
+    const range = cfg.count[R.type];
+    if (!range || special_rooms.has(ri) || (cfg.skipLastRoom && ri === lv.rooms.length - 1)) return;
+    const rng = propRng((seed * 7919 + ri * 104729 + cfg.salt + (lv.N || 0) * 31) >>> 0);
+    const want = range[0] + Math.floor(rng() * (range[1] - range[0] + 1));
+    const hz = (lv.hazards || []).filter(h => h.room === ri);
+    const route = propRoute(lv, ri, foot);
+    const placed = [];
+    for (let n = 0; n < want; n++){
+      let pick = rng() * totalW, kind = kinds[kinds.length - 1];
+      for (const k of kinds){ pick -= cfg.kinds[k].weight; if (pick < 0){ kind = k; break; } }
+      if (tris + cfg.kinds[kind].tris > cfg.maxTris) continue;
+      const sc = cfg.scale[0] + rng() * (cfg.scale[1] - cfg.scale[0]), r = cfg.kinds[kind].r * sc;
+      for (let t = 0; t < cfg.tries; t++){
+        const edge = Math.floor(rng() * 4), e = r + cfg.margin;
+        let u, v;
+        if (edge < 2){ v = (edge ? 1 : -1) * (R.w/2 - e); u = e + rng() * Math.max(0, R.l - 2*e); }
+        else { u = edge === 2 ? e : R.l - e; v = -R.w/2 + e + rng() * Math.max(0, R.w - 2*e); }
+        const p = propW(R, u, v), yaw = rng() * Math.PI * 2;
+        if (Math.abs(v) - r < cfg.routeHalf) continue;
+        if (route.some(g => propSegDist(g.ax, g.az, g.bx, g.bz, p.x, p.z) < cfg.routeHalf + r)) continue;   // the walking line entry -> centre -> exit, which turns in a turn room
+        if (foot.some((f, j) => j !== ri && p.x > f.x0 - cfg.openClear - r && p.x < f.x1 + cfg.openClear + r && p.z > f.z0 - cfg.openClear - r && p.z < f.z1 + cfg.openClear + r)) continue;
+        if (avoid.pts.some(q => Math.hypot(q.x - p.x, q.z - p.z) < cfg.pickupClear + r)) continue;
+        if (avoid.segs.some(s => propSegDist(s.ax, s.az, s.bx, s.bz, p.x, p.z) < cfg.pickupClear + r)) continue;
+        const m = cfg.hazardClear + r;
+        if (avoid.rects.some(q => p.x > q.x0 - m && p.x < q.x1 + m && p.z > q.z0 - m && p.z < q.z1 + m)) continue;
+        if (hz.some(h => h.zs === 0 || (u > h.zs - cfg.zoneGap - r && u < h.zs + cfg.zone + cfg.zoneGap + r))) continue;
+        if (special.some(s => p.x > s.x0 - r - cfg.gap && p.x < s.x1 + r + cfg.gap && p.z > s.z0 - r - cfg.gap && p.z < s.z1 + r + cfg.gap)) continue;
+        if (!plain.some(s => Math.abs(s.y - R.base) < 1e-6 && p.x - r >= s.x0 && p.x + r <= s.x1 && p.z - r >= s.z0 && p.z + r <= s.z1)) continue;
+        if (placed.some(o => Math.hypot(o.x - p.x, o.z - p.z) < o.r + r + cfg.gap)) continue;
+        const o = {kind, x: p.x, y: R.base, z: p.z, yaw, scale: sc, room: ri, r};
+        placed.push(o); out.push(o); tris += cfg.kinds[kind].tris; break;
+      }
+    }
+  });
+  return out;
+}
+// ==== PROPS PURE END ====
+// ---- look upgrade (render): canvas-painted stone, cobble and vine textures, <= 256 px, adapted from leftbrain847/3D_engine
+// src/lot_materials.js (seeded canvas recipes: courses of blocks with recessed joints, grain, a height canvas used as the bump map).
+// They multiply into the biome colours already on stoneMat and floorMat; they do not replace them.
+function lookCanvas(w, h){ const c = document.createElement('canvas'); c.width = w; c.height = h || w; return c; }
+function lookShade(hex, k){ const c = new THREE.Color(hex); c.multiplyScalar(k); return '#' + c.getHexString(); }
+function lookTex(c, repeat){
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = repeat ? THREE.RepeatWrapping : THREE.ClampToEdgeWrapping;
+  t.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy()); return t;
+}
+function lookGrain(ctx, n, rnd, amt){            // fine speckle that brightens or darkens each pixel a little
+  const im = ctx.getImageData(0, 0, n, n), d = im.data;
+  for (let i = 0; i < d.length; i += 4){ const k = 1 + (rnd()*2 - 1)*amt; d[i] *= k; d[i+1] *= k; d[i+2] *= k; }
+  ctx.putImageData(im, 0, 0);
+}
+function lookRRect(ctx, x, y, w, h, r){
+  ctx.beginPath(); ctx.moveTo(x + r, y); ctx.lineTo(x + w - r, y); ctx.quadraticCurveTo(x + w, y, x + w, y + r); ctx.lineTo(x + w, y + h - r);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h); ctx.lineTo(x + r, y + h); ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+  ctx.lineTo(x, y + r); ctx.quadraticCurveTo(x, y, x + r, y); ctx.closePath();
+}
+// courses of blocks in running bond; round = rounded cobbles. Returns {map, bump}: the colour texture and its height map.
+function lookCourses(C, round, cracks){
+  const n = C.size, rnd = propRng(C.seed), cv = lookCanvas(n), hv = lookCanvas(n), ctx = cv.getContext('2d'), hctx = hv.getContext('2d');
+  const bw = n / C.cols, bh = n / C.rows, m = Math.max(2, n / 90);
+  ctx.fillStyle = C.mortar; ctx.fillRect(0, 0, n, n); hctx.fillStyle = '#181818'; hctx.fillRect(0, 0, n, n);
+  for (let j = 0; j < C.rows; j++){
+    const off = (j % 2) * bw / 2 + (round ? (rnd() - 0.5) * bw * 0.2 : 0);
+    for (let i = -1; i < C.cols; i++){
+      const jw = bw * (0.9 + rnd()*0.2), x = off + i * bw, y = j * bh, k = C.shade[0] + rnd()*(C.shade[1] - C.shade[0]);
+      for (const ox of [0, n]){
+        ctx.fillStyle = lookShade(C.base, k); hctx.fillStyle = '#' + (((0.7 + rnd()*0.25)*255 | 0).toString(16).padStart(2, '0')).repeat(3);
+        if (round){ lookRRect(ctx, x + ox + m/2, y + m/2, jw - m, bh - m, bh*0.3); ctx.fill(); lookRRect(hctx, x + ox + m/2, y + m/2, jw - m, bh - m, bh*0.3); hctx.fill(); }
+        else { ctx.fillRect(x + ox + m/2, y + m/2, jw - m, bh - m); hctx.fillRect(x + ox + m/2, y + m/2, jw - m, bh - m); }
+      }
+    }
+  }
+  lookGrain(ctx, n, rnd, C.grain);
+  if (cracks){                                    // dark hairline cracks, wrapped so the tile stays seamless; also cut into the height map
+    for (let c = 0; c < C.crackCount; c++){
+      let x = rnd()*n, y = rnd()*n, a = rnd()*Math.PI*2, len = C.crackLen*(0.5 + rnd());
+      const segs = [[x, y, a, len]];
+      while (segs.length){
+        let [px, py, pa, pl] = segs.pop();
+        for (let s = 0; s < pl; s += 4){
+          pa += (rnd() - 0.5) * 0.7; const nx = px + Math.cos(pa)*4, ny = py + Math.sin(pa)*4;
+          for (const [dx, dy] of [[0, 0], [n, 0], [-n, 0], [0, n], [0, -n]]){
+            ctx.strokeStyle = 'rgba(20,16,12,' + C.crackAlpha + ')'; ctx.lineWidth = C.crackWidth; ctx.beginPath(); ctx.moveTo(px + dx, py + dy); ctx.lineTo(nx + dx, ny + dy); ctx.stroke();
+            hctx.strokeStyle = '#555'; hctx.lineWidth = C.crackWidth; hctx.beginPath(); hctx.moveTo(px + dx, py + dy); hctx.lineTo(nx + dx, ny + dy); hctx.stroke();
+          }
+          px = (nx + n) % n; py = (ny + n) % n;
+          if (rnd() < 0.05 && segs.length < 3) segs.push([px, py, pa + (rnd() < 0.5 ? 0.9 : -0.9), pl * 0.4]);
+        }
+      }
+    }
+  }
+  return {map: lookTex(cv, true), bump: lookTex(hv, true)};
+}
+function lookVineTexture(V){                      // a sparse hanging-vine sprite on a transparent canvas (alpha-tested decal)
+  const rnd = propRng(V.salt), cv = lookCanvas(V.w, V.h), x = cv.getContext('2d');
+  x.lineCap = 'round';
+  for (let s = 0; s < V.strands; s++){
+    let px = V.w * (0.12 + 0.76 * (s + rnd()*0.6) / V.strands), py = 0;
+    const len = V.h * (0.35 + rnd()*0.6), col = V.color[Math.floor(rnd()*V.color.length)], ph = rnd()*6;
+    x.strokeStyle = col; x.fillStyle = col;
+    for (let y = 0; y < len; y += 5){
+      const nx = px + Math.sin(y*0.07 + ph)*1.6, ny = py + 5;
+      x.lineWidth = 3.2 - 1.6*(y/len); x.beginPath(); x.moveTo(px, py); x.lineTo(nx, ny); x.stroke(); px = nx; py = ny;
+      if (rnd() < V.leafChance){
+        const side = rnd() < 0.5 ? -1 : 1, ls = 4 + rnd()*4; x.fillStyle = V.color[Math.floor(rnd()*V.color.length)];
+        x.beginPath(); x.ellipse(px + side*ls*0.9, py, ls, ls*0.55, side*0.6, 0, Math.PI*2); x.fill();
+      }
+    }
+  }
+  return lookTex(cv, false);
+}
+const LOOK = (() => {
+  try {
+    const st = lookCourses(LOOK_CFG.stone, false, true), cb = lookCourses(LOOK_CFG.cobble, true, false);
+    stoneMat.map = st.map; stoneMat.bumpMap = st.bump; stoneMat.bumpScale = LOOK_CFG.stone.bump; stoneMat.needsUpdate = true;
+    floorMat.map = cb.map; floorMat.bumpMap = cb.bump; floorMat.bumpScale = LOOK_CFG.cobble.bump; floorMat.needsUpdate = true;
+    const vm = toon({map: lookVineTexture(LOOK_CFG.vine), alphaTest: 0.5, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2});
+    return {ok: true, vineMat: vm, vines: 0};
+  } catch (e) { console.warn('look textures skipped:', e && e.message); return {ok: false, vines: 0}; }
+})();
+// world-scale uvs on a box so one texture tile always covers K.tile world units, whatever the box size; off = [u, v] start in tiles
+// offBack: the start for the -z face, whose u runs backwards (so courses still line up with the next piece)
+function lookBoxUV(geo, w, h, d, tile, off, offBack){
+  const uv = geo.attributes.uv, dims = [[d, h], [d, h], [w, d], [w, d], [w, h], [w, h]], o = off || [0, 0];
+  for (let f = 0; f < 6; f++){ const fo = f === 5 && offBack ? offBack : o;
+    for (let i = 0; i < 4; i++){ const k = f*4 + i; uv.setXY(k, uv.getX(k)*dims[f][0]/tile + fo[0], uv.getY(k)*dims[f][1]/tile + fo[1]); } }
+  uv.needsUpdate = true; return geo;
+}
+// one wall piece: world-scale uvs (continuous along a run of pieces) and, on a seeded share of pieces, a vine decal that hangs on one face
+function lookWall(m, x1, z1, x2, z2, base, len, h, idx){
+  const C = LOOK_CFG.stone, dx = (x2 - x1)/(len || 1), dz = (z2 - z1)/(len || 1);
+  const s0 = x1*dx + z1*dz;
+  lookBoxUV(m.geometry, len, h, 0.4, C.tile, [s0/C.tile, base/C.tile], [-(s0 + len)/C.tile, base/C.tile]);
+  const V = LOOK_CFG.vine, seed = Number.isFinite(level.seed) ? level.seed : SEED;
+  if (!LOOK.ok || h < 2) return;
+  if (!LOOK.pick) LOOK.pick = vinePick(level.walls, seed);
+  if (!LOOK.pick.has(idx)) return;
+  const rnd = propRng((seed*31 + idx*7919 + V.salt) >>> 0);
+  const wv = Math.min(len, V.worldW), hv = Math.min(V.worldH, h), span = wv / V.worldW, u0 = rnd()*(1 - span), side = rnd() < 0.5 ? -1 : 1;
+  const g = new THREE.PlaneGeometry(wv, hv), uv = g.attributes.uv;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, u0 + uv.getX(i)*span, uv.getY(i)*(hv/V.worldH) + (1 - hv/V.worldH));
+  const mat = LOOK.vineMat.clone(), v = new THREE.Mesh(g, mat), yaw = -Math.atan2(z2 - z1, x2 - x1), off = side*(0.2 + V.lift);
+  // a sibling of the wall (not a child), placed from the wall's data, so a wall that is lowered or faded does not squash it
+  v.position.set((x1 + x2)/2 + Math.sin(yaw)*off, base + h - hv/2, (z1 + z2)/2 + Math.cos(yaw)*off);
+  v.rotation.y = yaw + (side < 0 ? Math.PI : 0);
+  v.onBeforeRender = () => { mat.opacity = (m.visible && m.scale.y > 0.999 && m.material.opacity > 0.98) ? 1 : 0; };   // alpha-tested: opacity 0 hides it
+  scene.add(v); LOOK.vines++;
+}
+// ---- props: real Poly Haven models from J's world_builder, as tomb decor (no collision). One InstancedMesh per model part.
+// The load calls are literal paths so scripts/build_live.mjs can inline them (its MODELS list holds the same paths).
+const PROP_LOADERS = {
+  wooden_barrels_01: (L, ok, bad) => L.load('props/wooden_barrels_01/wooden_barrels_01.gltf', ok, undefined, bad),
+  barrel_03:         (L, ok, bad) => L.load('props/barrel_03/barrel_03.gltf', ok, undefined, bad),
+  wooden_crate_01:   (L, ok, bad) => L.load('props/wooden_crate_01/wooden_crate_01.gltf', ok, undefined, bad),
+  wooden_crate_02:   (L, ok, bad) => L.load('props/wooden_crate_02/wooden_crate_02.gltf', ok, undefined, bad)
+};
+const propToonCache = new Map();
+function propToon(src, kind){                          // glTF standard material -> the scene's toon style (diffuse map + modest normal map), config-driven
+  const K = PROPS_CFG.look;
+  if (K.style !== 'toon' || !src.map) return src;
+  if (!propToonCache.has(src)){
+    const col = new THREE.Color(K.color).multiplyScalar(PROPS_CFG.kinds[kind].bright || K.bright);
+    const m = toon({map: src.map, color: col, side: src.side});
+    if (src.normalMap){ m.normalMap = src.normalMap; m.normalScale = new THREE.Vector2(K.normalScale, K.normalScale); }
+    propToonCache.set(src, m);
+  }
+  return propToonCache.get(src);
+}
+function propInstances(root, list){
+  root.updateMatrixWorld(true);
+  const T = new THREE.Matrix4(), Ry = new THREE.Matrix4(), S = new THREE.Matrix4(), M = new THREE.Matrix4();
+  root.traverse(o => {
+    if (!o.isMesh) return;
+    const im = new THREE.InstancedMesh(o.geometry, propToon(o.material, list[0].kind), list.length);
+    list.forEach((p, i) => {
+      T.makeTranslation(p.x, p.y, p.z); Ry.makeRotationY(p.yaw); S.makeScale(p.scale, p.scale, p.scale);
+      M.copy(T).multiply(Ry).multiply(S).multiply(o.matrixWorld); im.setMatrixAt(i, M);
+    });
+    im.instanceMatrix.needsUpdate = true; im.frustumCulled = false; scene.add(im);
+  });
+}
+const PROPS = {list: [], loaded: 0, failed: 0};
+(function placeProps(){
+  try { PROPS.list = propsPlace(level, Number.isFinite(level.seed) ? level.seed : SEED); } catch (e) { console.warn('props skipped:', e && e.message); return; }
+  const byKind = {}; PROPS.list.forEach(p => (byKind[p.kind] = byKind[p.kind] || []).push(p));
+  let L = null; try { L = new THREE.GLTFLoader(); } catch (e) { return; }
+  for (const kind of Object.keys(byKind)){
+    const load = PROP_LOADERS[kind]; if (!load) continue;
+    try {
+      load(L, g => { try { propInstances(g.scene, byKind[kind]); PROPS.loaded++; } catch (e) { PROPS.failed++; console.warn('prop', kind, e && e.message); } },
+           e => { PROPS.failed++; console.warn('prop failed to load', kind, e && e.message); });
+    } catch (e) { PROPS.failed++; console.warn('prop', kind, e && e.message); }
+  }
+})();
 // ==== LIQUID PURE BEGIN ====
 // reflective liquid adapted from leftbrain847/world_builder web/town.js (Boomtown water): one low-roughness standard
 // material, a tiled normal map at low normalScale, reflecting a small environment map. Render only: no sim data changes.
@@ -6745,10 +7032,10 @@ for (const s of level.slabs) {
   if (s.stair) {
     for (let i=0;i<8;i++){
       const top = -(i+1)*0.5;
-      addBox(s.x1-s.x0, top+5, 1, (s.x0+s.x1)/2, (top-5)/2, -(i+0.5), floorMat);
+      lookBoxUV(addBox(s.x1-s.x0, top+5, 1, (s.x0+s.x1)/2, (top-5)/2, -(i+0.5), floorMat).geometry, s.x1-s.x0, top+5, 1, LOOK_CFG.cobble.tile, [s.x0/LOOK_CFG.cobble.tile, 0]);
     }
   } else if (!s.stone && !s.plank && !s.crumble) {   // moving and crumbling slabs get their own mesh below
-    addBox(s.x1-s.x0, 0.4, s.z1-s.z0, (s.x0+s.x1)/2, s.y-0.2, (s.z0+s.z1)/2, floorMat);
+    lookBoxUV(addBox(s.x1-s.x0, 0.4, s.z1-s.z0, (s.x0+s.x1)/2, s.y-0.2, (s.z0+s.z1)/2, floorMat).geometry, s.x1-s.x0, 0.4, s.z1-s.z0, LOOK_CFG.cobble.tile, [s.x0/LOOK_CFG.cobble.tile, -s.z1/LOOK_CFG.cobble.tile]);   // top face: u grows with x, v shrinks with z
   }
 }
 
@@ -6763,6 +7050,8 @@ for (const [x1,z1,x2,z2,base,h] of level.walls) {
   m.rotation.y = -Math.atan2(z2-z1, x2-x1);
   wallMeshes.push({x1, z1, x2, z2, m});
 }
+// look upgrade: world-scale uvs and vine decals per wall piece (materials only; the loop above is the walls code)
+wallMeshes.forEach((w, i) => { const [x1, z1, x2, z2, base, h] = level.walls[i]; lookWall(w.m, x1, z1, x2, z2, base, Math.hypot(x2 - x1, z2 - z1), h, i); });
 
 for (const c of level.pillars) {
   const m = new THREE.Mesh(new THREE.CylinderGeometry(c.r,c.r,c.h,12), stoneMat.clone());
@@ -6770,7 +7059,7 @@ for (const c of level.pillars) {
   m.material.transparent = true; occluders.push(m); scene.add(m);
 }
 
-addBox(10, 0.4, 7.5, 5, -4.2, 9.75, stoneMat);
+lookBoxUV(addBox(10, 0.4, 7.5, 5, -4.2, 9.75, stoneMat).geometry, 10, 0.4, 7.5, LOOK_CFG.stone.tile);
 // procedural canvas textures (rock, cracked rock, steel)
 function canvasTex(w, h, draw){
   const c = document.createElement('canvas'); c.width = w; c.height = h;
@@ -8351,10 +8640,10 @@ const doorViews = (level.doors || []).map(d => {
 
 // ---- hidden rooms (depth item 15): each cracked wall gets a crack decal and a periodic glint. Once opened, its wall
 // pieces hide, stone chunks fly out, and the alcove gems show until the hero picks them up (sim.secretGot).
-const SECRET_LOOK = {crackH: 2.6, lift: 0.25, glintEvery: 3, glintOn: 0.4, chunks: 6, chunkLife: 1.4, chunkG: 9, gemY: 0.9};
+const SECRET_LOOK = {alpha: 0.9, lineWidth: 3, crackH: 2.6, lift: 0.25, glintEvery: 3, glintOn: 0.4, chunks: 6, chunkLife: 1.4, chunkG: 9, gemY: 0.9};
 function secretCrackTex(){
   const c = document.createElement('canvas'); c.width = 256; c.height = 256;
-  const g = c.getContext('2d'); g.strokeStyle = 'rgba(30,20,12,0.9)'; g.lineWidth = 3;
+  const g = c.getContext('2d'); g.strokeStyle = 'rgba(30,20,12,' + SECRET_LOOK.alpha + ')'; g.lineWidth = SECRET_LOOK.lineWidth;
   g.beginPath(); g.moveTo(128,0); g.lineTo(118,70); g.lineTo(140,120); g.lineTo(104,190); g.lineTo(122,256);
   g.moveTo(118,70); g.lineTo(70,100); g.moveTo(140,120); g.lineTo(190,96); g.moveTo(104,190); g.lineTo(60,220); g.stroke();
   return new THREE.CanvasTexture(c);

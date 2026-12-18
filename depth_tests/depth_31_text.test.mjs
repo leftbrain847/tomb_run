@@ -1,0 +1,160 @@
+// depth 31: text. The TYPE CFG block is loaded without a browser; the styling and debug wiring are checked on the page source.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+const HTML = readFileSync(new URL('../src/index.html', import.meta.url), 'utf8');
+const a = HTML.indexOf('// ==== TYPE CFG BEGIN ===='), b = HTML.indexOf('// ==== TYPE CFG END ====');
+assert.ok(a > 0 && b > a, 'type block markers found');
+const names = 'TYPE_CFG DEBUG_CFG typeCssVars typeApply debugLabelsOn checkpointLabel'.split(' ');
+const T = new Function('const document = undefined, location = undefined, THREE = undefined;\n' + HTML.slice(a, b) + '\nreturn {' + names.join(',') + '};')();
+const C = T.TYPE_CFG;
+const STACK = '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, Roboto, "Helvetica Neue", Arial, sans-serif';
+// the game script starts at the generator block; the vendored three.js above it is not ours to style
+// net count of ( minus ) in a string, ignoring nothing: 0 means balanced
+const balance = (t) => [...t].reduce((d, c) => d + (c === '(' ? 1 : c === ')' ? -1 : 0), 0);
+// the page's CSS: every <style> block, and the camera panel css string built in the script
+const STYLES = [...HTML.matchAll(/<style>([\s\S]*?)<\/style>/g)].map(m => m[1]);
+const CAM_START = HTML.indexOf("css.textContent = '.camround");
+const CAM_CSS = CAM_START > 0 ? (new Function('return (' + HTML.slice(CAM_START + 'css.textContent = '.length, HTML.indexOf("#campanel button.on", CAM_START) + HTML.slice(HTML.indexOf("#campanel button.on", CAM_START)).indexOf("';") + 1) + ');'))() : '';
+const GAME = HTML.slice(HTML.indexOf('// ==== LEVEL GEN BEGIN ===='));
+const HEAD = HTML.slice(0, HTML.indexOf('<script>'));
+
+test('no external font, stylesheet or script loads in src/index.html', () => {
+  assert.ok(!/fonts\.googleapis|fonts\.gstatic/i.test(HTML), 'no Google Fonts');
+  assert.ok(!/@import\s+url\(\s*['"]?https?:/i.test(HTML), 'no @import of an http stylesheet');
+  assert.ok(!/<link[^>]*rel=["']?stylesheet[^>]*href=["']?https?:/i.test(HTML), 'no linked http stylesheet');
+  assert.ok(!/@font-face/.test(HTML), 'no web font files');
+});
+
+test('every font-family and font shorthand in the page uses the one system stack', () => {
+  const uses = [...(HEAD + GAME).matchAll(/font-family\s*:\s*([^;'"\n}]+)/g)].map(m => m[1]);
+  assert.ok(uses.length > 0, 'the page declares font-family somewhere');
+  for (const u of uses) {
+    assert.match(u, /^var\(--font-ui,[^{}]*\)$/, 'font-family must be one var() that closes before any brace: ' + u);
+    assert.equal(balance(u.replace(/var\(--font-ui,|\)$/g, '')), 0, 'font-family parens balance: ' + u);
+  }
+  const shorthand = [...(HEAD + GAME).matchAll(/(?<![\w-])font\s*:\s*([^;'"]+)/g)].map(m => m[1]);
+  for (const u of shorthand) assert.match(u, /var\(--font-ui,[^{}]*\)/, 'font: ' + u);
+  assert.ok(!/system-ui,\s*(-apple-system,\s*)?sans-serif/.test(GAME.replace(/var\(--font-ui,[^)]*\)/g, '')), 'no bare system-ui stack left in the game script');
+});
+
+test('the TYPE_CFG family is the one system stack, and the CSS var is set from it', () => {
+  assert.equal(C.family, STACK);
+  assert.ok(!/fonts?\.|https?:/.test(C.family), 'no external font name in the stack');
+  const v = Object.fromEntries(T.typeCssVars(C));
+  assert.equal(v['--font-ui'], STACK);
+  assert.equal(v['--num-variant'], 'tabular-nums');
+  assert.match(HTML, /typeApply\(document\.documentElement, TYPE_CFG\);/);
+});
+
+test('type scale is increasing, weights and tracking come from the config', () => {
+  const s = Object.values(C.size);
+  assert.deepEqual(s, [...s].sort((x, y) => x - y));
+  assert.equal(new Set(s).size, s.length, 'no two steps share a size');
+  assert.deepEqual(C.weight, { regular: 400, medium: 500, semibold: 600 });
+  assert.equal(C.track.title, '-0.01em');
+  assert.equal(C.track.caps, '0.04em');
+  assert.ok(C.color.primary && C.color.secondary && C.shadow, 'colours and shadow are set');
+});
+
+test('no hard-coded font sizes or weights are left in the game script or the page head', () => {
+  assert.ok(!/font-size\s*:\s*\d/.test(GAME + HEAD), 'font-size literals all go through the scale');
+  assert.ok(!/font-weight\s*:\s*700/.test(GAME + HEAD));
+  assert.ok(!/font\s*:\s*\d{3} \d/.test(GAME + HEAD), 'font shorthand literals all go through the scale');
+});
+
+test('debug labels are off by default and on only with the debug flag (pure function)', () => {
+  assert.equal(T.DEBUG_CFG.labels, false, 'off by default');
+  assert.equal(T.debugLabelsOn(''), false);
+  assert.equal(T.debugLabelsOn('?level=3&seed=7'), false);
+  assert.equal(T.debugLabelsOn('?debug=1'), true);
+  assert.equal(T.debugLabelsOn('?seed=7&debug=1'), true);
+  assert.equal(T.debugLabelsOn('?debug=0'), false);
+  assert.equal(T.debugLabelsOn('?debug=true'), false, 'only the exact on value');
+  assert.equal(T.debugLabelsOn('?debug='), false);
+  assert.equal(T.debugLabelsOn('?debug=1', { labels: false, param: 'debug', on: '1' }), true);
+  assert.equal(T.debugLabelsOn('', { labels: true, param: 'debug', on: '1' }), true, 'the config can force them on');
+});
+
+test('the room HUD shows a name only behind the flag; the placeholder text is gone', () => {
+  assert.match(HTML, /const DEBUG_LABELS = debugLabelsOn\(location\.search\);/);
+  assert.match(HTML, /\(noteT > 0 \|\| won\) \? note : \(DEBUG_LABELS \? roomName\(p\.x,p\.z\) : ''\)/);
+  assert.match(HTML, /<div id="room"><\/div>/);
+  assert.ok(!/id="room">room_/.test(HTML), 'no room_1 placeholder in the markup');
+});
+
+test('checkpoint names read as words in the death message; the names themselves are unchanged', () => {
+  for (const n of ['start', 'room_1_back', 'room_3_entry', 'room_3_door', 'the arena']) {
+    const out = T.checkpointLabel(n);
+    assert.ok(!/_/.test(out) && out.length > 0, n + ' -> ' + out);
+  }
+  assert.equal(T.checkpointLabel('start'), 'the start');
+  assert.match(HTML, /"back to " \+ checkpointLabel\(cp\.name\)/);
+  assert.match(HTML, /\{name:"start", x:5, z:14, y:0\}/, 'sim checkpoint name kept');
+  assert.match(HTML, /\{name:"room_1", x0:0, x1:10, z0:0, z1:16\}/, 'sim bounds name kept');
+});
+
+test('the browser check hooks stay as they are', () => {
+  assert.match(HTML, /document\.documentElement\.dataset\.kinds = /);
+  assert.match(HTML, /document\.documentElement\.dataset\.frames = String\(\+\+FRAMES\)/);
+});
+
+test('the score and timer HUD uses tabular numerals; titles use tight tracking', () => {
+  assert.match(HTML, /#gems,#keys,#challenge,#endless,\.num\{font-variant-numeric:var\(--num-variant,tabular-nums\)\}/);
+  assert.match(HTML, /\.t-title,#intro h2,#campanel h3\{letter-spacing:var\(--ls-title/);
+});
+
+// a CSS block is balanced when braces and parens close, never go negative, and no var( runs past its ) into a brace or semicolon
+function cssProblem(css) {
+  let brace = 0, paren = 0;
+  for (let i = 0; i < css.length; i++) {
+    const c = css[i];
+    if (c === '{') brace++;
+    else if (c === '}') { brace--; if (brace < 0) return 'extra } at ' + i; }
+    else if (c === '(') paren++;
+    else if (c === ')') { paren--; if (paren < 0) return 'extra ) at ' + i; }
+    if (css.startsWith('var(', i)) {
+      let d = 0;
+      for (let j = i + 3; j < css.length; j++) {
+        if (css[j] === '(') d++;
+        else if (css[j] === ')') { d--; if (d === 0) break; }
+        else if (css[j] === '{' || css[j] === '}' || css[j] === ';') return 'brace or semicolon inside var( at ' + i + ': ' + css.slice(i, j + 1);
+      }
+    }
+  }
+  return brace === 0 && paren === 0 ? null : 'unbalanced: braces ' + brace + ', parens ' + paren;
+}
+
+test('every <style> block and the camera panel css string are balanced, and no var( runs past its rule', () => {
+  assert.ok(STYLES.length >= 2, 'found the style blocks');
+  assert.ok(CAM_CSS.includes('#campanel{') && CAM_CSS.includes('#campanel button{'), 'read the camera css string');
+  STYLES.forEach((css, i) => assert.equal(cssProblem(css), null, 'style block ' + i));
+  assert.equal(cssProblem(CAM_CSS), null, 'camera css string');
+  assert.equal(CAM_CSS.split('#campanel{')[1].split('}')[0].includes('font:var(--fs-body,14px)'), true, 'panel font is read from the scale');
+});
+
+test('every var() in the page closes before a brace or semicolon (catches a stray } inside a value)', () => {
+  const bad = [];
+  for (const m of (HEAD + GAME).matchAll(/var\(/g)) {
+    const t = (HEAD + GAME).slice(m.index, m.index + 200);
+    let d = 0, end = -1;
+    for (let j = 0; j < t.length; j++) { if (t[j] === '(') d++; else if (t[j] === ')' && --d === 0) { end = j; break; } }
+    if (end < 0 || /[{};'"\n]/.test(t.slice(0, end))) bad.push(t.slice(0, Math.max(end, 40)));
+  }
+  assert.deepEqual(bad, [], 'var( values with a brace, semicolon or quote inside');
+  assert.ok(!/sans-serif\}\)/.test(HTML), 'no stray brace after a stack');
+});
+
+test('var() size and weight fallbacks match TYPE_CFG', () => {
+  const sizeRe = /var\(--fs-(\w+),(\d+)px\)/g, weightRe = /var\(--fw-(\w+),(\d+)\)/g;
+  let n = 0;
+  for (const m of (HEAD + GAME).matchAll(sizeRe)) { n++; assert.equal(Number(m[2]), C.size[m[1]], 'fallback for ' + m[0]); }
+  for (const m of (HEAD + GAME).matchAll(weightRe)) { n++; assert.equal(Number(m[2]), C.weight[m[1]], 'fallback for ' + m[0]); }
+  assert.ok(n > 40, 'checked the fallbacks: ' + n);
+});
+
+test('the camera panel keeps the button weight (no shorthand reset to 400) and its title uses the title size', () => {
+  assert.ok(!/#campanel button\{[^}]*font:/.test(CAM_CSS), 'panel button has no font shorthand');
+  assert.match(CAM_CSS, /#campanel h3\{margin:0 0 8px;font-size:var\(--fs-title,17px\)/);
+});

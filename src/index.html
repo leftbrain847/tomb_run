@@ -6639,7 +6639,6 @@ const PROPS_CFG = {
   look: {style: 'toon', color: 0xffffff, bright: 1.5, normalScale: 0.6},   // props are re-skinned to the scene's toon style from their diffuse map (the glTF standard material rendered near black here)
   kinds: {                  // r = footprint radius at scale 1 (circle that contains the model); weight = how often it is picked
     wooden_barrels_01: {r: 0.40, weight: 1, tris: 11184},
-    barrel_03:         {r: 0.34, weight: 3, tris: 1473, bright: 2.4},   // bright: per-model override of look.bright (this one is a dark blue-grey drum)
     wooden_crate_01:   {r: 0.45, weight: 2, tris: 6576},
     wooden_crate_02:   {r: 0.62, weight: 2, tris: 5176}
   }
@@ -6857,7 +6856,6 @@ function lookWall(m, x1, z1, x2, z2, base, len, h, idx){
 // The load calls are literal paths so scripts/build_live.mjs can inline them (its MODELS list holds the same paths).
 const PROP_LOADERS = {
   wooden_barrels_01: (L, ok, bad) => L.load('props/wooden_barrels_01/wooden_barrels_01.json', ok, undefined, bad),
-  barrel_03:         (L, ok, bad) => L.load('props/barrel_03/barrel_03.json', ok, undefined, bad),
   wooden_crate_01:   (L, ok, bad) => L.load('props/wooden_crate_01/wooden_crate_01.json', ok, undefined, bad),
   wooden_crate_02:   (L, ok, bad) => L.load('props/wooden_crate_02/wooden_crate_02.json', ok, undefined, bad)
 };

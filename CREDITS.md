@@ -4,7 +4,7 @@ Third-party assets and adapted code in tomb_run. Everything here is free to ship
 
 ## Poly Haven (CC0), https://polyhaven.com
 Models copied from leftbrain847/world_builder `public/street/models/<name>/` (world_builder's `public/street/CREDITS.md` lists them under "Poly Haven (CC0), https://polyhaven.com"). Edits made to the copies (nothing else was changed; geometry and textures are untouched):
-- All four: the glTF is the `*_1k.s.gltf` (small, 256 px textures) variant, renamed to `<name>.json` with its `.bin` buffer embedded as a base64 data URI (the UAT artifact host serves no `.gltf` or `.bin`); texture uris are flattened from `textures/s/<file>` to `textures/<file>`; the `.bin` was re-packed by a one-off script (accessors copied into a fresh 4-byte-aligned buffer, `byteLength` and bufferView offsets rewritten), which is why `barrel_03.bin` is 44870 bytes (source 44872: trailing padding trimmed) and `byteLength` was edited to match.
+- All three: the glTF is the `*_1k.s.gltf` (small, 256 px textures) variant, renamed to `<name>.json` with its `.bin` buffer embedded as a base64 data URI (the UAT artifact host serves no `.gltf` or `.bin`); texture uris are flattened from `textures/s/<file>` to `textures/<file>`; the `.bin` was re-packed by a one-off script (accessors copied into a fresh 4-byte-aligned buffer, `byteLength` and bufferView offsets rewritten).
 - `wooden_barrels_01`: trimmed to the `wooden_barrels_01_barrel01` mesh and its three textures (the second barrel and the loose-piece meshes are dropped), and that node's translation was zeroed so the barrel sits at the origin.
 - At runtime the game swaps each prop's glTF material for its own toon material that uses the same diffuse and normal maps (src/index.html `propToon`).
 
@@ -12,10 +12,6 @@ Models copied from leftbrain847/world_builder `public/street/models/<name>/` (wo
 - `src/props/wooden_barrels_01/textures/wooden_barrels_01_barrel01_arm_1k.jpg` (source: `public/street/models/wooden_barrels_01/textures/s/`)
 - `src/props/wooden_barrels_01/textures/wooden_barrels_01_barrel01_diff_1k.jpg` (source: `public/street/models/wooden_barrels_01/textures/s/`)
 - `src/props/wooden_barrels_01/textures/wooden_barrels_01_barrel01_nor_gl_1k.jpg` (source: `public/street/models/wooden_barrels_01/textures/s/`)
-- `src/props/barrel_03/barrel_03.json` (glTF with the binary buffer `barrel_03.bin` embedded as base64; source: `public/street/models/barrel_03/barrel_03_1k.s.gltf`)
-- `src/props/barrel_03/textures/barrel_03_arm_1k.jpg` (source: `public/street/models/barrel_03/textures/s/`)
-- `src/props/barrel_03/textures/barrel_03_diff_1k.jpg` (source: `public/street/models/barrel_03/textures/s/`)
-- `src/props/barrel_03/textures/barrel_03_nor_gl_1k.jpg` (source: `public/street/models/barrel_03/textures/s/`)
 - `src/props/wooden_crate_01/wooden_crate_01.json` (glTF with the binary buffer `wooden_crate_01.bin` embedded as base64; source: `public/street/models/wooden_crate_01/wooden_crate_01_1k.s.gltf`)
 - `src/props/wooden_crate_01/textures/wooden_crate_01_arm_1k.jpg` (source: `public/street/models/wooden_crate_01/textures/s/`)
 - `src/props/wooden_crate_01/textures/wooden_crate_01_diff_1k.jpg` (source: `public/street/models/wooden_crate_01/textures/s/`)

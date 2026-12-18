@@ -9,16 +9,17 @@ assert.ok(a > 0 && b > a, 'type block markers found');
 const names = 'TYPE_CFG DEBUG_CFG typeCssVars typeApply debugLabelsOn checkpointLabel'.split(' ');
 const T = new Function('const document = undefined, location = undefined, THREE = undefined;\n' + HTML.slice(a, b) + '\nreturn {' + names.join(',') + '};')();
 const C = T.TYPE_CFG;
-const STACK = '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, Roboto, "Helvetica Neue", Arial, sans-serif';
+// two system stacks since the 0.0.04 font change: New York for titles, SF for body and UI (depth_32_fonts pins the rest)
+const TITLE_STACK = 'ui-serif, "New York", Georgia, "Times New Roman", serif';
+const UI_STACK = 'system-ui, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
 // the game script starts at the generator block; the vendored three.js above it is not ours to style
-// net count of ( minus ) in a string, ignoring nothing: 0 means balanced
-const balance = (t) => [...t].reduce((d, c) => d + (c === '(' ? 1 : c === ')' ? -1 : 0), 0);
 // the page's CSS: every <style> block, and the camera panel css string built in the script
 const STYLES = [...HTML.matchAll(/<style>([\s\S]*?)<\/style>/g)].map(m => m[1]);
 const CAM_START = HTML.indexOf("css.textContent = '.camround");
 const CAM_CSS = CAM_START > 0 ? (new Function('return (' + HTML.slice(CAM_START + 'css.textContent = '.length, HTML.indexOf("#campanel button.on", CAM_START) + HTML.slice(HTML.indexOf("#campanel button.on", CAM_START)).indexOf("';") + 1) + ');'))() : '';
 const GAME = HTML.slice(HTML.indexOf('// ==== LEVEL GEN BEGIN ===='));
-const HEAD = HTML.slice(0, HTML.indexOf('<script>'));
+// the page head: everything before the first script after <body>, minus the type script that now sits at the top of <head> (depth_32 checks it)
+const HEAD = HTML.slice(0, HTML.indexOf('<script>', HTML.indexOf('<body'))).replace(/<script>[\s\S]*?<\/script>/, '');
 
 test('no external font, stylesheet or script loads in src/index.html', () => {
   assert.ok(!/fonts\.googleapis|fonts\.gstatic/i.test(HTML), 'no Google Fonts');
@@ -27,23 +28,24 @@ test('no external font, stylesheet or script loads in src/index.html', () => {
   assert.ok(!/@font-face/.test(HTML), 'no web font files');
 });
 
-test('every font-family and font shorthand in the page uses the one system stack', () => {
+test('every font-family and font shorthand in the page is a var() of one of the two TYPE_CFG stacks', () => {
   const uses = [...(HEAD + GAME).matchAll(/font-family\s*:\s*([^;'"\n}]+)/g)].map(m => m[1]);
   assert.ok(uses.length > 0, 'the page declares font-family somewhere');
   for (const u of uses) {
-    assert.match(u, /^var\(--font-ui,[^{}]*\)$/, 'font-family must be one var() that closes before any brace: ' + u);
-    assert.equal(balance(u.replace(/var\(--font-ui,|\)$/g, '')), 0, 'font-family parens balance: ' + u);
+    assert.match(u, /^var\(--font-(ui|title)\)$/, 'font-family must be one var() that closes before any brace: ' + u);
   }
   const shorthand = [...(HEAD + GAME).matchAll(/(?<![\w-])font\s*:\s*([^;'"]+)/g)].map(m => m[1]);
-  for (const u of shorthand) assert.match(u, /var\(--font-ui,[^{}]*\)/, 'font: ' + u);
-  assert.ok(!/system-ui,\s*(-apple-system,\s*)?sans-serif/.test(GAME.replace(/var\(--font-ui,[^)]*\)/g, '')), 'no bare system-ui stack left in the game script');
+  for (const u of shorthand) assert.match(u, /var\(--font-(ui|title)\)/, 'font: ' + u);
+  assert.ok(!/system-ui,\s*(-apple-system,\s*)?sans-serif/.test(GAME.replace(/var\(--font-(ui|title)\)/g, '')), 'no bare system-ui stack left in the game script');
 });
 
-test('the TYPE_CFG family is the one system stack, and the CSS var is set from it', () => {
-  assert.equal(C.family, STACK);
-  assert.ok(!/fonts?\.|https?:/.test(C.family), 'no external font name in the stack');
+test('the TYPE_CFG families are the two system stacks, and the CSS vars are set from them', () => {
+  assert.equal(C.family.title, TITLE_STACK);
+  assert.equal(C.family.ui, UI_STACK);
+  assert.ok(!/fonts?\.|https?:/.test(C.family.title + C.family.ui), 'no external font name in either stack');
   const v = Object.fromEntries(T.typeCssVars(C));
-  assert.equal(v['--font-ui'], STACK);
+  assert.equal(v['--font-title'], TITLE_STACK);
+  assert.equal(v['--font-ui'], UI_STACK);
   assert.equal(v['--num-variant'], 'tabular-nums');
   assert.match(HTML, /typeApply\(document\.documentElement, TYPE_CFG\);/);
 });

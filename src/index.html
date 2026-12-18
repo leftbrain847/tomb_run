@@ -1,13 +1,58 @@
 <!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><title>tomb_run</title>
+<html lang="en"><head><script>
+// Type (J's UAT 2026-12-18): this runs before any body markup or game script, so every font var is set even if WebGL or level generation throws later.
+// ==== TYPE CFG BEGIN ====
+// Text (J's UAT 2026-12-18): ONE config object for the type scale, weights, tracking, colours, shadow and the debug flag.
+// Everything between these markers is pure (no THREE, no DOM) so depth_tests/depth_31_text.test.mjs loads it without a browser.
+// System fonts only: no web font and no external stylesheet. The page styles text through the CSS custom properties typeCssVars() returns.
+const TYPE_CFG = {
+  family: {                                                                // system fonts only: New York for titles, SF for body and UI
+    title: 'ui-serif, "New York", Georgia, "Times New Roman", serif',
+    ui: 'system-ui, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif'
+  },
+  numeric: 'tabular-nums',                                                  // scores, timers, gem counts
+  size: {caption: 11, small: 12, body: 14, title: 17, display: 22},        // px, increasing
+  weight: {regular: 400, medium: 500, semibold: 600},
+  track: {title: '-0.01em', caps: '0.04em'},                               // letter-spacing
+  leading: {tight: 1.2, body: 1.45},
+  color: {primary: '#e8d9bf', secondary: 'rgba(232,217,191,.72)', accent: '#d9a441'},
+  shadow: '0 1px 2px rgba(0,0,0,.55)'                                      // legibility over the 3D view
+};
+// dev-only labels (room and checkpoint names) are hidden unless labels is true or the page is opened with ?debug=1
+const DEBUG_CFG = {labels: false, param: 'debug', on: '1'};
+
+// the CSS custom properties, as [name, value] pairs
+function typeCssVars(c){
+  const v = [['--font-title', c.family.title], ['--font-ui', c.family.ui], ['--num-variant', c.numeric], ['--text-shadow', c.shadow],
+    ['--lh-tight', String(c.leading.tight)], ['--lh-body', String(c.leading.body)],
+    ['--ls-title', c.track.title], ['--ls-caps', c.track.caps],
+    ['--ink', c.color.primary], ['--ink-2', c.color.secondary], ['--accent', c.color.accent]];
+  for (const k of Object.keys(c.size)) v.push(['--fs-' + k, c.size[k] + 'px']);
+  for (const k of Object.keys(c.weight)) v.push(['--fw-' + k, String(c.weight[k])]);
+  return v;
+}
+function typeApply(el, c){ for (const [k, v] of typeCssVars(c)) el.style.setProperty(k, v); return el; }
+// debug labels are on only for labels: true or for the debug parameter set to its on value
+function debugLabelsOn(search, c = DEBUG_CFG){ return c.labels === true || new URLSearchParams(search || '').get(c.param) === c.on; }
+// player-facing names for checkpoints, so a death message never shows a dev name
+function checkpointLabel(name){
+  if (name === 'start') return 'the start';
+  if (/_entry$/.test(name)) return 'the room entrance';
+  if (/_door$/.test(name)) return 'the room door';
+  if (/_back$/.test(name)) return 'the way back';
+  return String(name).replace(/_/g, ' ');
+}
+// ==== TYPE CFG END ====
+typeApply(document.documentElement, TYPE_CFG);
+</script><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><title>tomb_run</title>
 <style>
-html,body{margin:0;height:100%;overflow:hidden;background:#120e0b;touch-action:none;user-select:none;-webkit-user-select:none;font-family:var(--font-ui,system-ui,-apple-system,sans-serif)}
+html,body{margin:0;height:100%;overflow:hidden;background:#120e0b;touch-action:none;user-select:none;-webkit-user-select:none;font-family:var(--font-ui)}
 canvas{display:block}
-button,input,select{font-family:var(--font-ui,system-ui,-apple-system,sans-serif);font-weight:var(--fw-medium,500)}
+button,input,select{font-family:var(--font-ui);font-weight:var(--fw-medium,500)}
 #room,#gems,#keys,#challenge,#endless{text-shadow:var(--text-shadow,0 1px 2px rgba(0,0,0,.55))}
 #gems,#keys,#challenge,#endless,.num{font-variant-numeric:var(--num-variant,tabular-nums)}
-.t-display{margin:0;font-size:var(--fs-display,22px);font-weight:var(--fw-semibold,600);letter-spacing:var(--ls-title,-0.01em);line-height:var(--lh-tight,1.2)}
-.t-title,#intro h2,#campanel h3{letter-spacing:var(--ls-title,-0.01em);font-weight:var(--fw-semibold,600)}
+.t-display{margin:0;font-size:var(--fs-display,22px);font-weight:var(--fw-semibold,600);letter-spacing:var(--ls-title,-0.01em);line-height:var(--lh-tight,1.2);font-family:var(--font-title)}
+.t-title,#intro h2,#campanel h3{letter-spacing:var(--ls-title,-0.01em);font-weight:var(--fw-semibold,600);font-family:var(--font-title)}
 .t-caps{font-size:var(--fs-caption,11px);text-transform:uppercase;letter-spacing:var(--ls-caps,0.04em)}
 #room{position:fixed;top:14px;left:14px;color:var(--ink,#e8d9bf);font-size:var(--fs-body,14px);pointer-events:none}
 #gems{position:fixed;top:56px;right:14px;color:var(--ink,#e8d9bf);font-size:var(--fs-body,14px);pointer-events:none}
@@ -16,7 +61,7 @@ button,input,select{font-family:var(--font-ui,system-ui,-apple-system,sans-serif
 #challenge{position:fixed;top:104px;right:14px;color:#9fd3ff;font-size:var(--fs-small,12px);pointer-events:none}
 #challenge[hidden]{display:none}
 #journalbtn{position:fixed;top:130px;right:14px;z-index:4;width:34px;height:34px;border-radius:50%;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.12);font-size:var(--fs-body,14px);padding:0}
-#journal{display:none;position:fixed;inset:0;z-index:11;background:rgba(18,14,11,.94);color:var(--ink,#e8d9bf);font-family:var(--font-ui,system-ui,-apple-system,sans-serif);padding:18px;box-sizing:border-box;overflow-y:auto}
+#journal{display:none;position:fixed;inset:0;z-index:11;background:rgba(18,14,11,.94);color:var(--ink,#e8d9bf);font-family:var(--font-ui);padding:18px;box-sizing:border-box;overflow-y:auto}
 #journal .tabs button{margin-right:6px;padding:8px 12px;border-radius:18px;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.1);color:var(--ink,#e8d9bf);font-size:var(--fs-body,14px)}
 #journal table{border-collapse:collapse;width:100%;font-size:var(--fs-body,14px);margin-top:12px}
 #journal td,#journal th{border-bottom:1px solid rgba(255,255,255,.12);padding:6px 4px;text-align:left}
@@ -46,9 +91,9 @@ body.photo > *:not(canvas):not(#photobar):not(#camstick):not(#movestick){visibil
 <div id="gems">💎 0</div>
 <div id="keys" hidden>🗝 key</div>
 <div id="challenge" hidden></div>
-<div id="endless" hidden style="position:fixed;top:44px;left:12px;z-index:3;font-size:var(--fs-body,14px);color:#ffd98a;font-family:var(--font-ui,system-ui,-apple-system,sans-serif)"></div>
+<div id="endless" hidden style="position:fixed;top:44px;left:12px;z-index:3;font-size:var(--fs-body,14px);color:#ffd98a;font-family:var(--font-ui)"></div>
 <button id="campbtn" type="button" hidden style="position:fixed;left:50%;bottom:150px;transform:translateX(-50%);z-index:8;padding:10px 16px;border-radius:14px;border:1px solid rgba(255,255,255,.4);background:rgba(18,14,11,.9);color:#ffd98a;font-size:var(--fs-body,14px)"></button>
-<div id="lore" hidden style="position:fixed;left:12px;right:12px;bottom:70px;z-index:9;padding:12px 14px;border-radius:14px;background:rgba(18,14,11,.92);color:#f1e3c6;font-family:var(--font-ui,system-ui,-apple-system,sans-serif);font-size:var(--fs-body,14px);line-height:1.4"></div>
+<div id="lore" hidden style="position:fixed;left:12px;right:12px;bottom:70px;z-index:9;padding:12px 14px;border-radius:14px;background:rgba(18,14,11,.92);color:#f1e3c6;font-family:var(--font-ui);font-size:var(--fs-body,14px);line-height:1.4"></div>
 <button id="mute" type="button" aria-label="sound on or off">🔊</button>
 <button id="journalbtn" type="button" aria-label="explorer journal">📖</button>
 <button id="photobtn" type="button" aria-label="photo mode">📷</button>
@@ -67,7 +112,7 @@ body.photo > *:not(canvas):not(#photobar):not(#camstick):not(#movestick){visibil
 <button id="introOk" type="button">Got it</button>
 </div></div>
 
-<div id="levels" style="position:fixed;inset:0;background:#120e0b;color:var(--ink,#e8d9bf);z-index:10;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;font-family:var(--font-ui,system-ui,sans-serif);text-align:center"><div class="t-display">Next level</div><div id="lvlinfo" style="font-size:var(--fs-body,14px);opacity:.85;max-width:320px;min-height:60px"></div><button id="lvlplay" type="button" class="lvlbtn">Play</button><button id="lvlreplay" type="button" class="lvlbtn" style="display:none">Replay</button><button id="lvldaily" type="button" class="lvlbtn">Daily tomb</button><button id="lvlrelics" type="button" class="lvlbtn">Relics</button>
+<div id="levels" style="position:fixed;inset:0;background:#120e0b;color:var(--ink,#e8d9bf);z-index:10;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;font-family:var(--font-ui);text-align:center"><div class="t-display">Next level</div><div id="lvlinfo" style="font-size:var(--fs-body,14px);opacity:.85;max-width:320px;min-height:60px"></div><button id="lvlplay" type="button" class="lvlbtn">Play</button><button id="lvlreplay" type="button" class="lvlbtn" style="display:none">Replay</button><button id="lvldaily" type="button" class="lvlbtn">Daily tomb</button><button id="lvlrelics" type="button" class="lvlbtn">Relics</button>
 <button id="lvlwardrobe" type="button" class="lvlbtn">Wardrobe</button><button id="lvlcamp" type="button" class="lvlbtn">Camp</button><button id="lvlmap" type="button" class="lvlbtn">World map</button><button id="lvlendless" type="button" class="lvlbtn">Endless</button><button id="lvlweekly" type="button" class="lvlbtn">Weekly expedition</button><button id="lvlmode" type="button" class="lvlbtn">Mode</button><button id="lvltrials" type="button" class="lvlbtn">Trials</button><div id="trialbox" style="display:none;flex-direction:column;gap:6px;max-height:50vh;overflow:auto;width:min(92vw,360px)"></div><button id="lvljournal" type="button" class="lvlbtn">Journal</button></div>
 <div id="over" style="display:none;position:fixed;inset:0;background:rgba(18,14,11,.85);color:var(--ink,#e8d9bf);flex-direction:column;align-items:center;justify-content:center;gap:16px;z-index:5"><div class="t-display">Game over</div><div style="font-size:var(--fs-body,14px);opacity:.7">You reached the ruby</div><button id="restart" style="padding:12px 28px;border-radius:24px;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.12);color:var(--ink,#e8d9bf);font-size:var(--fs-body,14px)">Restart</button><div id="lvlbtns" style="display:none;gap:10px;flex-wrap:wrap;justify-content:center"><button id="nextlvl" type="button" class="lvlbtn">Next level</button><button id="replay" type="button" class="lvlbtn">Replay</button><button id="levelsback" type="button" class="lvlbtn">Level select</button></div></div><style>.lvlbtn{padding:10px 18px;border-radius:24px;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.12);color:var(--ink,#e8d9bf);font-size:var(--fs-body,14px)}</style>
 <div id="camstick" class="stick"><div class="knob"></div></div>
@@ -6458,46 +6503,6 @@ document.body.prepend(renderer.domElement);
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x120e0b);
-// ==== TYPE CFG BEGIN ====
-// Text (J's UAT 2026-12-18): ONE config object for the type scale, weights, tracking, colours, shadow and the debug flag.
-// Everything between these markers is pure (no THREE, no DOM) so depth_tests/depth_31_text.test.mjs loads it without a browser.
-// System fonts only: no web font and no external stylesheet. The page styles text through the CSS custom properties typeCssVars() returns.
-const TYPE_CFG = {
-  family: '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, Roboto, "Helvetica Neue", Arial, sans-serif',
-  numeric: 'tabular-nums',                                                  // scores, timers, gem counts
-  size: {caption: 11, small: 12, body: 14, title: 17, display: 22},        // px, increasing
-  weight: {regular: 400, medium: 500, semibold: 600},
-  track: {title: '-0.01em', caps: '0.04em'},                               // letter-spacing
-  leading: {tight: 1.2, body: 1.45},
-  color: {primary: '#e8d9bf', secondary: 'rgba(232,217,191,.72)', accent: '#d9a441'},
-  shadow: '0 1px 2px rgba(0,0,0,.55)'                                      // legibility over the 3D view
-};
-// dev-only labels (room and checkpoint names) are hidden unless labels is true or the page is opened with ?debug=1
-const DEBUG_CFG = {labels: false, param: 'debug', on: '1'};
-
-// the CSS custom properties, as [name, value] pairs
-function typeCssVars(c){
-  const v = [['--font-ui', c.family], ['--num-variant', c.numeric], ['--text-shadow', c.shadow],
-    ['--lh-tight', String(c.leading.tight)], ['--lh-body', String(c.leading.body)],
-    ['--ls-title', c.track.title], ['--ls-caps', c.track.caps],
-    ['--ink', c.color.primary], ['--ink-2', c.color.secondary], ['--accent', c.color.accent]];
-  for (const k of Object.keys(c.size)) v.push(['--fs-' + k, c.size[k] + 'px']);
-  for (const k of Object.keys(c.weight)) v.push(['--fw-' + k, String(c.weight[k])]);
-  return v;
-}
-function typeApply(el, c){ for (const [k, v] of typeCssVars(c)) el.style.setProperty(k, v); return el; }
-// debug labels are on only for labels: true or for the debug parameter set to its on value
-function debugLabelsOn(search, c = DEBUG_CFG){ return c.labels === true || new URLSearchParams(search || '').get(c.param) === c.on; }
-// player-facing names for checkpoints, so a death message never shows a dev name
-function checkpointLabel(name){
-  if (name === 'start') return 'the start';
-  if (/_entry$/.test(name)) return 'the room entrance';
-  if (/_door$/.test(name)) return 'the room door';
-  if (/_back$/.test(name)) return 'the way back';
-  return String(name).replace(/_/g, ' ');
-}
-// ==== TYPE CFG END ====
-typeApply(document.documentElement, TYPE_CFG);
 // ==== CAMERA CFG BEGIN ====
 // Camera (J's UAT 2026-12-18): ONE config object drives the defaults, slider ranges, presets, stick shaping, drag, pinch and wheel.
 // Everything between these markers is pure (no THREE, no DOM) so depth_tests/depth_31_camera.test.mjs loads it without a browser.
@@ -7663,7 +7668,7 @@ function openWardrobe(){
   let w = document.getElementById('wardrobe');
   if (!w){
     w = document.createElement('div'); w.id = 'wardrobe';
-    w.style.cssText = 'display:none;position:fixed;inset:0;z-index:12;background:rgba(18,14,11,.94);color:var(--ink,#e8d9bf);font-family:var(--font-ui,system-ui,sans-serif);padding:18px;box-sizing:border-box;overflow-y:auto';
+    w.style.cssText = 'display:none;position:fixed;inset:0;z-index:12;background:rgba(18,14,11,.94);color:var(--ink,#e8d9bf);font-family:var(--font-ui);padding:18px;box-sizing:border-box;overflow-y:auto';
     const close = document.createElement('button'); close.type = 'button'; close.textContent = 'Close';
     close.addEventListener('click', e => { e.stopPropagation(); w.style.display = 'none'; });
     const box = document.createElement('div'); box.id = 'wardrobe-body';
@@ -7711,7 +7716,7 @@ function openWorldMap(){
   let box = document.getElementById('worldmap');
   if (!box){
     box = document.createElement('div'); box.id = 'worldmap';
-    box.style.cssText = 'position:fixed;inset:0;z-index:12;background:#120e0b;color:var(--ink,#e8d9bf);font-family:var(--font-ui,system-ui,-apple-system,sans-serif);padding:14px;box-sizing:border-box;overflow-y:auto;display:none';
+    box.style.cssText = 'position:fixed;inset:0;z-index:12;background:#120e0b;color:var(--ink,#e8d9bf);font-family:var(--font-ui);padding:14px;box-sizing:border-box;overflow-y:auto;display:none';
     document.body.appendChild(box);
   }
   box.textContent = '';
@@ -7746,7 +7751,7 @@ function openWorldMap(){
     c.addEventListener('click', e => { e.stopPropagation(); showNode(n); });
     svg.appendChild(c);
     const t = document.createElementNS(NS, 'text');
-    t.setAttribute('x', n.x); t.setAttribute('y', n.y + 7); t.setAttribute('text-anchor', 'middle'); t.setAttribute('font-size', '2.6'); t.setAttribute('fill', '#e8d9bf');
+    t.setAttribute('x', n.x); t.setAttribute('y', n.y + 7); t.setAttribute('text-anchor', 'middle'); t.setAttribute('font-size', '2.6'); t.setAttribute('fill', '#e8d9bf'); t.style.fontFamily = 'var(--font-ui)';
     t.textContent = on ? '★ ' + nodeStars(sv, n) + ' of ' + (n.levels[1] - n.levels[0] + 1) * STARS.list.length : '?';
     svg.appendChild(t);
   }
@@ -8208,10 +8213,10 @@ const camUI = {sliders: {}};
 (function buildCamPanel(){
   const css = document.createElement('style');
   css.textContent = '.camround{position:fixed;right:14px;z-index:4;width:34px;height:34px;border-radius:50%;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.12);color:var(--ink,#e8d9bf);font-size:var(--fs-body,14px);padding:0}'
-    + '#campanel{display:none;position:fixed;right:10px;top:50px;width:min(300px,calc(100vw - 20px));max-height:calc(100vh - 70px);overflow-y:auto;z-index:12;box-sizing:border-box;padding:12px 14px;border-radius:14px;background:rgba(18,14,11,.95);border:1px solid rgba(217,164,65,.6);color:var(--ink,#e8d9bf);font:var(--fs-body,14px) var(--font-ui,system-ui,-apple-system,sans-serif)}'
+    + '#campanel{display:none;position:fixed;right:10px;top:50px;width:min(300px,calc(100vw - 20px));max-height:calc(100vh - 70px);overflow-y:auto;z-index:12;box-sizing:border-box;padding:12px 14px;border-radius:14px;background:rgba(18,14,11,.95);border:1px solid rgba(217,164,65,.6);color:var(--ink,#e8d9bf);font:var(--fs-body,14px) var(--font-ui)}'
     + '#campanel.open{display:block}#campanel h3{margin:0 0 8px;font-size:var(--fs-title,17px);color:#d9a441}'
     + '#campanel .row{display:flex;align-items:center;gap:8px;margin:6px 0}#campanel .row label{width:96px;flex:none}#campanel .row input[type=range]{flex:1;min-width:0}#campanel .row output{width:40px;text-align:right;flex:none}'
-    + '#campanel button{margin:3px 4px 3px 0;padding:7px 10px;border-radius:14px;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.1);color:var(--ink,#e8d9bf);font-size:var(--fs-small,12px);font-family:var(--font-ui,system-ui,-apple-system,sans-serif)}'
+    + '#campanel button{margin:3px 4px 3px 0;padding:7px 10px;border-radius:14px;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.1);color:var(--ink,#e8d9bf);font-size:var(--fs-small,12px);font-family:var(--font-ui)}'
     + '#campanel button.on{border-color:#d9a441;color:#d9a441}';
   document.head.appendChild(css);
   const gear = document.createElement('button'); gear.id = 'cambtn'; gear.type = 'button'; gear.className = 'camround'; gear.style.top = CAMERA_CFG.ui.gear.top + 'px'; gear.style.right = CAMERA_CFG.ui.gear.right + 'px'; gear.setAttribute('aria-label', 'camera settings'); gear.textContent = '\u2699';
@@ -8410,7 +8415,7 @@ function showToast(text){
   let el = document.getElementById('badge-toast');
   if (!el){
     el = document.createElement('div'); el.id = 'badge-toast';
-    el.style.cssText = 'position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:9;padding:10px 16px;border-radius:14px;background:rgba(18,14,11,.9);color:#ffd98a;font-family:var(--font-ui,system-ui,-apple-system,sans-serif);font-size:var(--fs-body,14px);pointer-events:none;display:none';
+    el.style.cssText = 'position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:9;padding:10px 16px;border-radius:14px;background:rgba(18,14,11,.9);color:#ffd98a;font-family:var(--font-ui);font-size:var(--fs-body,14px);pointer-events:none;display:none';
     document.body.appendChild(el);
   }
   el.textContent = text;
@@ -8477,7 +8482,7 @@ let lostShown = false;
 // boss bar (depth item 21): the guardian's name, the phase and how far through it the hero is; the beaten note once
 const bossBar = document.createElement('div');
 bossBar.id = 'bossbar';
-bossBar.style.cssText = 'position:fixed;top:44px;left:50%;transform:translateX(-50%);z-index:20;min-width:220px;padding:6px 12px;border-radius:8px;background:rgba(40,8,8,0.78);color:#ffe9d6;font:var(--fw-semibold,600) var(--fs-small,12px) var(--font-ui,system-ui,sans-serif);text-align:center;display:none';
+bossBar.style.cssText = 'position:fixed;top:44px;left:50%;transform:translateX(-50%);z-index:20;min-width:220px;padding:6px 12px;border-radius:8px;background:rgba(40,8,8,0.78);color:#ffe9d6;font:var(--fw-semibold,600) var(--fs-small,12px) var(--font-ui);text-align:center;display:none';
 bossBar.innerHTML = '<div id="bossname"></div><div style="height:6px;margin-top:5px;border-radius:3px;background:#5a2a2a"><div id="bossfill" style="height:6px;width:0;border-radius:3px;background:#e0703a"></div></div>';
 document.body.appendChild(bossBar);
 let bossBeatenShown = false;
@@ -8931,7 +8936,7 @@ function openRelics(){
   let r = document.getElementById('relics');
   if (!r){
     r = document.createElement('div'); r.id = 'relics';
-    r.style.cssText = 'display:none;position:fixed;inset:0;z-index:12;background:rgba(18,14,11,.94);color:var(--ink,#e8d9bf);font-family:var(--font-ui,system-ui,sans-serif);padding:18px;box-sizing:border-box;overflow-y:auto';
+    r.style.cssText = 'display:none;position:fixed;inset:0;z-index:12;background:rgba(18,14,11,.94);color:var(--ink,#e8d9bf);font-family:var(--font-ui);padding:18px;box-sizing:border-box;overflow-y:auto';
     const close = document.createElement('button'); close.type = 'button'; close.textContent = 'Close';
     close.addEventListener('click', e => { e.stopPropagation(); r.style.display = 'none'; });
     const box = document.createElement('div'); box.id = 'relics-body';
@@ -8993,7 +8998,7 @@ const cursedMeshes = (level.cursed || []).map(c => {
 // the curse list in the HUD, top left
 const cursesEl = document.createElement('div');
 cursesEl.id = 'curses';
-cursesEl.style.cssText = 'position:fixed;top:8px;left:8px;font:var(--fw-semibold,600) var(--fs-small,12px) var(--font-ui,system-ui,sans-serif);color:#d9b3ff;text-shadow:0 1px 2px #000;pointer-events:none';
+cursesEl.style.cssText = 'position:fixed;top:8px;left:8px;font:var(--fw-semibold,600) var(--fs-small,12px) var(--font-ui);color:#d9b3ff;text-shadow:0 1px 2px #000;pointer-events:none';
 document.body.appendChild(cursesEl);
 function cursePickup(id){
   const c = ownCurse(id);

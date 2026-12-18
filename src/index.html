@@ -4487,8 +4487,12 @@ function assemble(N, rng, rooms, opts = {}){
       const ts = [];
       for (let k=0; k<=PIECES; k++) ts.push(k/PIECES);
       const mouthTs = [];   // where an alcove mouth edge falls on this side
+      const line = alongX ? sd.a.z : sd.a.x;   // the side's own coordinate across its run
       for (const r of [...rooms.filter(o => o !== R).map(footprint), ...alcoveRects]){
-        for (const e of (alongX ? [r.x0, r.x1] : [r.z0, r.z1])){ const t = (e - from)/span; if (t > 1e-6 && t < 1 - 1e-6){ ts.push(t); if (alcoveRects.includes(r)) mouthTs.push(t); } }
+        const isAlc = alcoveRects.includes(r), lo = alongX ? r.z0 : r.x0, hi = alongX ? r.z1 : r.x1;
+        // only a rect that reaches this side matters (a room across the side, within the 0.3 probe; an alcove opening onto it)
+        if (isAlc ? !(Math.abs(lo - line) < 1e-6 || Math.abs(hi - line) < 1e-6) : !(line >= lo - 0.31 && line <= hi + 0.01)) continue;
+        for (const e of (alongX ? [r.x0, r.x1] : [r.z0, r.z1])){ const t = (e - from)/span; if (t > 1e-6 && t < 1 - 1e-6){ ts.push(t); if (isAlc) mouthTs.push(t); } }
       }
       ts.sort((u, v) => u - v);
       for (let k=0; k+1<ts.length; k++){
@@ -5830,6 +5834,12 @@ function wallDistSim(w, x, z){
   t = t < 0 ? 0 : t > 1 ? 1 : t;
   return Math.hypot(x - (w[0] + dx*t), z - (w[1] + dz*t));
 }
+// is wall piece w part of a cracked (secret) wall, opened or not? The render never lowers these (it would show the hidden room)
+function wallSecretPieceSim(lv, w){
+  if (!lv.secrets || !lv.secrets.length) return false;
+  const mx = (w[0] + w[2])/2, mz = (w[1] + w[3])/2;
+  return lv.secrets.some(s => segDistPt(mx, mz, s.a, s.b) < WALL_CFG.openSegHalf);
+}
 // is wall piece w opened (part of a cracked wall the hero has opened)?
 function wallOpenSim(lv, sim, w){
   if (!lv.secrets || !lv.secrets.length || !sim || !sim.opened) return false;
@@ -6524,7 +6534,7 @@ function challengeResult(mine, theirs, name){
 
 const TOMB = {GHOST_CFG, fixedSteps, packInput, unpackInput, encodeGhost, decodeGhost, ghostFromSave, ghostIsBetter, ghostTrim, CHALLENGE_CFG, challengeName, challengeQuery, challengeParse, challengeLink, challengeResult, MOMENTUM, ATTACKER_CFG, attackerInitSim, attackerStepSim, ATTACKERS, attackerKindOf, rivalFor, rivalInitSim, rivalStepSim, biomeOf, generateLevel, mummyStartLunge, BOSS, bossLevel, bossKey, placeBoss, bossStepSim, bossHitSim, bossInsideSim, OBSTACLES, FAIR, dieSim, PUZZLE, puzzleOpen, puzzleMove, solvePuzzle, makePuzzle, COSMETICS, COSMETIC_DEFAULTS, cosmeticOwned, wornCosmetic, buyCosmetic, wearCosmetic, MODES, nextMode, TRIAL_CFG, TRIALS, trialLevel, trialAfter, trialUnlocked, ESCAPE, makeEscape, escapeArc, escapeStep, GEMS, placeGems, CURSES, CURSE_RULES, placeCurses, applyCurse, bankGems, SETS, SET_CFG, creditSet, setDots, STARS, starsFor, BADGES, BADGE_CFG, runStats, newBadges,
   RELICS, SLOTS, RELIC_UNLOCK, RELIC_CFG, RELIC_DEFAULTS, relicMods, slotCount, unlockedRelics, equippedRelics, gemWorth,
-  WALL_CFG, wallDistSim, wallNearestSim, wallPathNearestSim, wallClearSim, SECRETS, placeSecrets, secretStepSim, segDist: segDistPt, segDistPt, KEYS, placeDoors, routeOKKeys, keyStepSim,
+  WALL_CFG, wallDistSim, wallSecretPieceSim, wallNearestSim, wallPathNearestSim, wallClearSim, SECRETS, placeSecrets, secretStepSim, segDist: segDistPt, segDistPt, KEYS, placeDoors, routeOKKeys, keyStepSim,
   LORE, LORE_CFG, loreSlot, loreComplete, placeTablet, tabletStepSim, SAVE_KEY_V1,
   CAMP, CAMP_CFG, MAP, mapState, ENDLESS, endlessLivesAt, endlessNext, WEEKLY, isoWeek, weeklySpec, weeklyScore, weeklyShare,
   DAILY, LEADERBOARD, dailySpec, dailyUpdate, dailyShare, prevDay, localYmd, dayOfYear, fmtClock, LIGHTING, PHYS, FAIR, RULES, OBSTACLES, HANDMADE, makeRng, generateLevel, buildTestLevel, routeOK, createSim, simStep, dieSim,
@@ -6706,7 +6716,7 @@ const WALLCAM_CFG = {
     fadeOpacity: 0.15,   // 'fade' mode, and the pillars' fade
     pad: 0.9,            // m: a wall within this of the hero->camera line also counts (the lens sees more than the centre ray)
     face: 0.25,          // a padded (not crossing) wall counts only when the line meets its face this squarely (cos); as 3D_engine WALLS.face
-    heroPad: 0.0}        // m: ignore walls closer than this to the hero's own spot (0: none)
+    heroPad: 0.5}        // m: a padded wall counts only when its middle is more than this along the line from the hero toward the camera (never a wall ahead of or beside the hero)
 };
 // 2D: where does segment p0->p1 cross segment q0->q1? returns the fraction t along p0->p1, or -1 when it does not.
 function wallRayT(p0x, p0z, p1x, p1z, q0x, q0z, q1x, q1z){
@@ -6768,6 +6778,7 @@ function wallOccluders(walls, from, to, cfg = WALLCAM_CFG, skip){
       continue;
     }
     if (L < 1e-9 || Math.abs(ux*(-wz/wl) + uz*(wx/wl)) <= C.face) continue;   // the line meets it edge-on
+    if (((w[0] + w[2])/2 - from.x)*ux + ((w[1] + w[3])/2 - from.z)*uz <= C.heroPad) continue;   // on the far side of the hero, or beside them
     // distance from the line (segment from->to) to the wall piece: the nearer of its ends, as it does not cross
     const d = Math.min(ptSegD(w[0], w[1], from.x, from.z, to.x, to.z), ptSegD(w[2], w[3], from.x, from.z, to.x, to.z),
       ptSegD(from.x, from.z, w[0], w[1], w[2], w[3]), ptSegD(to.x, to.z, w[0], w[1], w[2], w[3]));
@@ -7253,7 +7264,7 @@ const wallMeshes = [];   // every wall piece's mesh, so a cracked section can be
 for (const [x1,z1,x2,z2,base,h] of level.walls) {
   const len = Math.hypot(x2-x1, z2-z1);
   const m = addBox(len, h, 0.4, (x1+x2)/2, base+h/2, (z1+z2)/2, stoneMat.clone());
-  m.material.transparent = WALLCAM_CFG.cut.mode === 'fade';   // lowering needs no blending (cheaper); fading does
+  m.material.transparent = WALLCAM_CFG.cut.mode === 'fade';   // lowering needs no blending (cheaper); fading does. Read at load: a mode switch at runtime needs a reload
   m.rotation.y = -Math.atan2(z2-z1, x2-x1);
   wallMeshes.push({x1, z1, x2, z2, m, base, h, cur: h});   // cur: the height now (the cutaway eases it down and back up)
 }
@@ -8333,6 +8344,8 @@ function updateBoomerang(dt){
 // band between camera and hero, and the walls drop to a skirt (adapted from leftbrain847/3D_engine src/lot_cutaway.js).
 // The pillars keep the ray fade (they are single meshes).
 const wallSkipOpen = i => wallMeshes[i] && wallMeshes[i].m.visible === false;
+const wallSecret = level.walls.map(w => wallSecretPieceSim(level, w));   // cracked-wall pieces: never lowered before they open
+const wallSkipCut = i => wallSkipOpen(i) || wallSecret[i];
 function updateOcclusion(dt){
   const target = new THREE.Vector3(p.x, p.y+1.2, p.z);
   const dir = target.clone().sub(cam.position);
@@ -8344,7 +8357,7 @@ function updateOcclusion(dt){
     const tgt = hidden.has(o) ? WALLCAM_CFG.cut.fadeOpacity : 1;
     o.material.opacity += (tgt - o.material.opacity) * Math.min(1, dt*10);
   }
-  const C = WALLCAM_CFG.cut, chosen = new Set(wallOccluders(level.walls, {x: p.x, y: p.y + 1.2, z: p.z}, {x: cam.position.x, y: cam.position.y, z: cam.position.z}, WALLCAM_CFG, wallSkipOpen));
+  const C = WALLCAM_CFG.cut, chosen = new Set(wallOccluders(level.walls, {x: p.x, y: p.y + 1.2, z: p.z}, {x: cam.position.x, y: cam.position.y, z: cam.position.z}, WALLCAM_CFG, wallSkipCut));
   for (let i = 0; i < wallMeshes.length; i++){
     const w = wallMeshes[i], cutNow = chosen.has(i);
     if (C.mode === 'fade'){

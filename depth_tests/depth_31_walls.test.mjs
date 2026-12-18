@@ -25,12 +25,17 @@ function runFrom(lv, x, z, rnd, steps, moves, mode, tag){
   sim.p.x = x; sim.p.z = z; sim.p.y = g; sim.p.grounded = true; sim.p.vy = 0;
   const ang = rnd() * Math.PI * 2;
   let mx = Math.cos(ang), mz = Math.sin(ang), n = 0;
+  const hasAlc = true;
   for (let i = 0; i < steps && !sim.dead && !sim.won; i++){
     if (i % 12 === 0 && rnd() < 0.5){ const t = rnd() * Math.PI * 2; mx = Math.cos(t); mz = Math.sin(t); }
     const input = {mx, mz, jump: mode !== 'walk' && rnd() < 0.12, slide: mode !== 'walk' && rnd() < 0.1, whip: mode === 'all' && rnd() < 0.05};
     if (mode === 'all' && rnd() < 0.04) sim.kick = {x: (rnd() - 0.5) * 12, z: (rnd() - 0.5) * 12, t: 0.3};   // a knockback push
     T.simStep(lv, sim, input, DT);
     const d = nearest(lv, sim, sim.p.x, sim.p.z);
+    if (hasAlc){
+      let dAll = Infinity; for (const w of lv.walls) if (!(sim.opened.size && T.wallSecretPieceSim(lv, w))) dAll = Math.min(dAll, T.wallDistSim(w, sim.p.x, sim.p.z));   // an opened cracked wall is a way through
+      if (dAll < R - 1e-6) assert.ok(lv.bounds.some(b => b.name === 'alcove' && sim.p.x > b.x0 - 1.5 && sim.p.x < b.x1 + 1.5 && sim.p.z > b.z0 - 1.5 && sim.p.z < b.z1 + 1.5), `${tag}: on a wall away from every alcove`);
+    }
     assert.ok(d >= R - 1e-6, `${tag}: body ${d.toFixed(3)} from a wall at step ${i} (x ${sim.p.x.toFixed(2)}, z ${sim.p.z.toFixed(2)})`);
     n++;
   }
@@ -56,9 +61,10 @@ test('hero vs wall: walk, slide, jump, wall-jump, whip and knockback never put t
 });
 
 test('hero vs wall: a hero pressing straight into a wall of every generated room stops at the body radius, not on the line', () => {
+  let reached = 0, stuck = 0;
   for (let N = 2; N <= 20; N += 3){
     const lv = T.generateLevel(N, 1), sim0 = T.createSim(lv, {});
-    for (const w of lv.walls.slice(0, 80)){
+    for (const w of lv.walls){
       const L = Math.hypot(w[2] - w[0], w[3] - w[1]);
       if (L < 0.5) continue;
       const tx = (w[2] - w[0])/L, tz = (w[3] - w[1])/L, mx = (w[0] + w[2])/2, mz = (w[1] + w[3])/2;
@@ -68,10 +74,13 @@ test('hero vs wall: a hero pressing straight into a wall of every generated room
         const sim = T.createSim({...lv, hazards: []}, {});
         sim.p.x = sx; sim.p.z = sz; sim.p.y = T.groundAtSim(lv, sim, sx, sz); sim.p.grounded = true;
         for (let i = 0; i < 30 && !sim.dead; i++) T.simStep({...lv, hazards: []}, sim, {mx: tz*s, mz: -tx*s}, DT);
-        assert.ok(nearest(lv, sim, sim.p.x, sim.p.z) >= R - 1e-6);
+        const dEnd = nearest(lv, sim, sim.p.x, sim.p.z), dW = T.wallDistSim(w, sim.p.x, sim.p.z);
+        assert.ok(dEnd >= R - 1e-6);
+        if (!sim.dead && dW < 0.95) { reached++; assert.ok(dEnd < R + 0.08 || dW > dEnd + 0.01 && dEnd < 0.7, `stopped ${dW.toFixed(3)} from the wall (nearest ${dEnd.toFixed(3)}), not at ${R}`); } else stuck++;   // stuck: something else (a block, a ledge) stopped it first
       }
     }
   }
+  assert.ok(reached > 200 && reached > 3*stuck, `walls pressed into: ${reached} reached, ${stuck} stopped elsewhere`);
 });
 
 test('hero vs wall: wallClearSim lets the body move away from a wall it starts too close to, and never across one', () => {
@@ -176,4 +185,45 @@ test('wiring: the page uses the pull-in between cameraDesired and cameraApply an
   assert.ok(/function cameraApply\(w\)\{[\s\S]{0,300}cameraPullStep\(camPull/.test(HTML));
   assert.ok(HTML.includes('adapted from leftbrain847/3D_engine src/lot_cutaway.js'));
   assert.ok(/wallOccluders\(level\.walls/.test(HTML));
+});
+
+// ---- review fixes
+test('occluders: a wall ahead of or beside the hero is never chosen; one on the camera side is', () => {
+  const from = {x: 0, y: 1.2, z: 0}, to = {x: 0, y: 9, z: -5};
+  for (const z of [0.3, 0.5, 0.85, 1.2, 2]) assert.deepEqual(C.wallOccluders([[-2, z, 2, z, 0, 4]], from, to), [], 'wall ahead at z ' + z);
+  for (const z of [0.3, 0.85, 2]) assert.deepEqual(C.wallOccluders([[0.3, z, 3, z, 0, 4]], from, to), [], 'padded wall ahead at z ' + z);
+  assert.deepEqual(C.wallOccluders([[-2, 0.1, 2, 0.1, 0, 4]], from, to), [], 'a wall at the hero is not behind them');
+  assert.deepEqual(C.wallOccluders([[0.3, -2, 3, -2, 0, 4]], from, to), [0], 'a padded wall on the camera side');
+  assert.deepEqual(C.wallOccluders([[-2, -2, 2, -2, 0, 4]], from, {x: 0, y: 3, z: -5}), [0], 'a wall the line crosses');
+  assert.ok(C.WALLCAM_CFG.cut.heroPad > 0);
+  assert.ok(/C\.heroPad/.test(HTML));
+});
+test('cracked-wall pieces are identified (the page never lowers them before they open)', () => {
+  let found = 0;
+  for (let N = 3; N <= 40; N++) for (let seed = 1; seed <= 10; seed++){
+    const lv = T.generateLevel(N, seed);
+    if (!lv.secrets || !lv.secrets.length) continue;
+    const idx = lv.walls.map((w, i) => T.wallSecretPieceSim(lv, w) ? i : -1).filter(i => i >= 0);
+    assert.ok(idx.length >= 1, `N${N} s${seed}: the cracked wall has pieces`);
+    found += idx.length;
+    const s = lv.secrets[0];
+    const from = {x: s.a.x - s.n.x*2, y: 1.2, z: s.a.z - s.n.z*2}, to = {x: s.a.x + s.n.x*0.01 + (s.b.x - s.a.x)/2, y: 3, z: s.a.z + (s.b.z - s.a.z)/2 + s.n.z*3};
+    const skip = i => idx.includes(i);
+    assert.ok(!C.wallOccluders(lv.walls, from, to, undefined, skip).some(i => idx.includes(i)));
+  }
+  assert.ok(found > 0);
+  assert.ok(/wallSkipCut = i => wallSkipOpen\(i\) \|\| wallSecret\[i\]/.test(HTML));
+});
+test("every 'alcove'-flagged wall piece touches an alcove (levels 2..40 x seeds 1..10)", () => {
+  let flagged = 0;
+  for (let N = 2; N <= 40; N++) for (let seed = 1; seed <= 10; seed++){
+    const lv = T.generateLevel(N, seed), alc = lv.bounds.filter(b => b.name === 'alcove');
+    for (const w of lv.walls){
+      if (w[6] !== 'alcove') continue;
+      flagged++;
+      const near = (x, z) => alc.some(b => x >= b.x0 - 1e-6 && x <= b.x1 + 1e-6 && z >= b.z0 - 1e-6 && z <= b.z1 + 1e-6);
+      assert.ok(near(w[0], w[1]) || near(w[2], w[3]), `N${N} s${seed}: flagged piece touches no alcove`);
+    }
+  }
+  assert.ok(flagged > 0);
 });

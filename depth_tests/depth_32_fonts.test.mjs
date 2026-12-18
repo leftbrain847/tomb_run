@@ -1,4 +1,5 @@
-// depth 32: fonts. System fonts only. Both stacks live in TYPE_CFG; every other rule, inline style and script string reaches them through a CSS variable.
+// depth 32: fonts. System fonts only. Both stacks live in TYPE_CFG, which sits in a script at the top of <head>;
+// every other rule, inline style and script string reaches them through a CSS variable.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -7,15 +8,29 @@ const HTML = readFileSync(new URL('../src/index.html', import.meta.url), 'utf8')
 const A = HTML.indexOf('// ==== TYPE CFG BEGIN ===='), B = HTML.indexOf('// ==== TYPE CFG END ====');
 assert.ok(A > 0 && B > A, 'type block markers found');
 const TYPE_BLOCK = HTML.slice(A, B);
-// everything outside the TYPE_CFG block; the vendored three.js lib is above the game script and holds no page text, but it is out of scope too
+// the type script: the one <script> at the top of <head> that holds the TYPE CFG block and the typeApply call
+const HEAD_OPEN = HTML.indexOf('<head>');
+const TYPE_SCRIPT_START = HTML.lastIndexOf('<script>', A);
+const TYPE_SCRIPT_END = HTML.indexOf('</script>', B) + '</script>'.length;
+const TYPE_SCRIPT = HTML.slice(TYPE_SCRIPT_START, TYPE_SCRIPT_END);
+// everything that is not the type script: the head CSS, the body markup, the vendored three.js and the game script
+const OUTSIDE = HTML.slice(0, TYPE_SCRIPT_START) + HTML.slice(TYPE_SCRIPT_END);
 const GAME = HTML.slice(HTML.indexOf('// ==== LEVEL GEN BEGIN ===='));
-const HEAD = HTML.slice(0, HTML.indexOf('<script>'));
-const OUTSIDE = (HEAD + HTML.slice(HTML.indexOf('// ==== LEVEL GEN BEGIN ====')).replace(TYPE_BLOCK, ''));
 
-const names = 'TYPE_CFG typeCssVars'.split(' ');
-const T = new Function('const document = undefined, location = undefined, THREE = undefined;\n' + TYPE_BLOCK + '\nreturn {' + names.join(',') + '};')();
+const T = new Function('const document = undefined, location = undefined, THREE = undefined;\n' + TYPE_BLOCK + '\nreturn {TYPE_CFG, typeCssVars};')();
 const C = T.TYPE_CFG;
 const TITLE = C.family.title, UI = C.family.ui;
+
+test('the type script sits at the top of <head>, so the font vars are set before any body markup or script', () => {
+  assert.ok(HEAD_OPEN > 0 && TYPE_SCRIPT_START > HEAD_OPEN, 'type script is inside <head>');
+  assert.ok(TYPE_SCRIPT.includes('typeApply(document.documentElement, TYPE_CFG);'), 'the vars are applied in the type script');
+  const bodyAt = HTML.indexOf('<body');
+  assert.ok(bodyAt > TYPE_SCRIPT_END, 'the type script ends before <body>');
+  assert.equal(HTML.slice(HEAD_OPEN + '<head>'.length, TYPE_SCRIPT_START), '', 'the type script is the first thing in <head>');
+  assert.equal(HTML.indexOf('<script>', HEAD_OPEN), TYPE_SCRIPT_START, 'no earlier script in <head>');
+  assert.equal(HTML.split('typeApply(document.documentElement, TYPE_CFG);').length - 1, 1, 'applied exactly once, in the head');
+  assert.ok(!/typeApply\(document\.documentElement, TYPE_CFG\)/.test(GAME), 'the game script does not apply the vars again');
+});
 
 test('no web font file, font-face, font host or font url anywhere in the page', () => {
   assert.ok(!/@font-face/i.test(HTML), 'no @font-face');
@@ -24,31 +39,38 @@ test('no web font file, font-face, font host or font url anywhere in the page', 
   assert.ok(!/data:font\//i.test(HTML), 'no embedded font data uri');
 });
 
-test('no font-family literal outside TYPE_CFG: every font-family is a var() of a TYPE_CFG stack', () => {
+test('no font-family literal outside TYPE_CFG: every font-family and style.fontFamily is a var() of a TYPE_CFG stack', () => {
   const uses = [...OUTSIDE.matchAll(/font-family\s*:\s*([^;'"\n}]+)/g)].map(m => m[1].trim());
   assert.ok(uses.length >= 10, 'the page declares font-family in its rules: ' + uses.length);
   for (const u of uses) assert.match(u, /^var\(--font-(ui|title)\)$/, 'font-family literal: ' + u);
   const setStyle = [...OUTSIDE.matchAll(/fontFamily\s*=\s*([^;\n]+)/g)].map(m => m[1].trim());
   for (const u of setStyle) assert.match(u, /^'var\(--font-(ui|title)\)'$/, 'style.fontFamily literal: ' + u);
+  const setAttr = [...OUTSIDE.matchAll(/setAttribute\(\s*['"]font-family['"]\s*,\s*([^)]+)\)/g)].map(m => m[1].trim());
+  for (const u of setAttr) assert.match(u, /^'var\(--font-(ui|title)\)'$/, "setAttribute('font-family') literal: " + u);
 });
 
-test('no font shorthand outside TYPE_CFG carries a family name (only the size, weight and var())', () => {
+test('no font shorthand outside TYPE_CFG carries a family name: each value is only size, weight, var() or inherit', () => {
   const shorthand = [...OUTSIDE.matchAll(/(?<![\w-])font\s*:\s*([^;'"{}]+)/g)].map(m => m[1].trim());
-  for (const u of shorthand) assert.match(u, /^(var\(--fs-\w+,\d+px\)|var\(--fw-\w+,\d+\)|var\(--font-(ui|title)\)|inherit|\s)+/, 'font shorthand: ' + u);
-  for (const u of shorthand) assert.ok(!/\b(Arial|sans-serif|serif|system-ui|Georgia|Helvetica|Roboto|Segoe)\b/.test(u), 'family name in shorthand: ' + u);
+  const PART = /^(var\(--fs-\w+,\d+px\)|var\(--fw-\w+,\d+\)|var\(--font-(ui|title)\)|inherit)$/;
+  for (const u of shorthand) {
+    const parts = u.split(/\s+/).filter(Boolean);
+    assert.ok(parts.length > 0 && parts.every(p => PART.test(p)), 'font shorthand has a non-stack part: ' + u);
+  }
 });
 
-test('no system font name is typed outside TYPE_CFG (the stacks are written once)', () => {
-  const bad = OUTSIDE.match(/\b(system-ui|-apple-system|BlinkMacSystemFont|ui-serif|Georgia|Arial|Helvetica|Roboto|sans-serif)\b/g);
+test('no system or serif font name is typed outside TYPE_CFG (the stacks are written once)', () => {
+  const NAMES = /\b(system-ui|-apple-system|BlinkMacSystemFont|ui-serif|ui-monospace|ui-sans-serif|ui-rounded|sans-serif|serif|monospace|cursive|fantasy|Georgia|Times|Times New Roman|Courier|Arial|Helvetica|Roboto|Verdana|Impact|Segoe UI|SF Pro|New York)\b/;
+  const bad = OUTSIDE.match(new RegExp(NAMES.source, 'g'));
   assert.equal(bad, null, 'family name found outside TYPE_CFG: ' + (bad || []).join(', '));
+  assert.ok(!/["']New York["']|["']SF Pro/.test(OUTSIDE), 'quoted family name outside TYPE_CFG');
 });
 
-test('every ctx.font or .font assignment in the script takes its string from TYPE_CFG (none is hard-coded)', () => {
+test('every canvas font assignment takes its string from TYPE_CFG, and every fillText or strokeText has one', () => {
   const assigns = [...GAME.matchAll(/\.font\s*=\s*([^;\n]+)/g)].map(m => m[1]);
-  for (const a of assigns) assert.match(a, /TYPE_CFG|typeCssVars|typeFont/, 'canvas font not from TYPE_CFG: ' + a);
-  // canvas text drawing must go through a font set above; today the page draws no canvas text, so this is a guard for later
+  for (const a of assigns) assert.match(a, /TYPE_CFG|typeCssVars/, 'canvas font not from TYPE_CFG: ' + a);
   const drawn = [...GAME.matchAll(/\b(fillText|strokeText)\(/g)].length;
-  assert.ok(drawn === 0 || assigns.length > 0, 'canvas text drawn without a TYPE_CFG font');
+  // the page draws no canvas text today; once it does, each draw call needs its own TYPE_CFG font assignment before it
+  assert.ok(assigns.length >= drawn, 'canvas text drawn (' + drawn + ') without a TYPE_CFG font assignment (' + assigns.length + ')');
 });
 
 test('the title and ui stacks start with the required system face and carry the expected fallbacks', () => {
@@ -63,7 +85,6 @@ test('TYPE_CFG exposes the families as CSS variables: --font-title and --font-ui
   const v = Object.fromEntries(T.typeCssVars(C));
   assert.equal(v['--font-title'], TITLE);
   assert.equal(v['--font-ui'], UI);
-  assert.match(HTML, /typeApply\(document\.documentElement, TYPE_CFG\);/);
 });
 
 test('titles, headings and level and game-over headings take the title family', () => {
@@ -74,7 +95,7 @@ test('titles, headings and level and game-over headings take the title family', 
   assert.match(HTML, /<h2 id="introTitle">How to play<\/h2>/, 'how to play heading');
 });
 
-test('controls and body text take the ui family; buttons, inputs and select do not inherit a face on their own', () => {
+test('controls and body text take the ui family', () => {
   assert.match(HTML, /button,input,select\{font-family:var\(--font-ui\)/, 'form controls set the ui family');
   assert.match(HTML, /html,body\{[^}]*font-family:var\(--font-ui\)/, 'body sets the ui family');
   assert.match(HTML, /#campanel\{[^}]*font:var\(--fs-body,14px\) var\(--font-ui\)/, 'camera panel shorthand');
@@ -84,7 +105,6 @@ test('the map SVG label takes the ui family from the variable', () => {
   assert.match(HTML, /t\.style\.fontFamily = 'var\(--font-ui\)';/, 'map node text');
 });
 
-test('the title stack is never used for body text (only the title rules set --font-title)', () => {
-  const uses = [...OUTSIDE.matchAll(/var\(--font-title\)/g)].length;
-  assert.equal(uses, 2, 'var(--font-title) is used by the .t-display and .t-title rules only: ' + uses);
+test('the title stack is used only by the title rules', () => {
+  assert.equal([...OUTSIDE.matchAll(/var\(--font-title\)/g)].length, 2, 'var(--font-title) is used by the .t-display and .t-title rules only');
 });

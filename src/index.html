@@ -1,5 +1,50 @@
 <!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><title>tomb_run</title>
+<html lang="en"><head><script>
+// Type (J's UAT 2026-12-18): this runs before any body markup or game script, so every font var is set even if WebGL or level generation throws later.
+// ==== TYPE CFG BEGIN ====
+// Text (J's UAT 2026-12-18): ONE config object for the type scale, weights, tracking, colours, shadow and the debug flag.
+// Everything between these markers is pure (no THREE, no DOM) so depth_tests/depth_31_text.test.mjs loads it without a browser.
+// System fonts only: no web font and no external stylesheet. The page styles text through the CSS custom properties typeCssVars() returns.
+const TYPE_CFG = {
+  family: {                                                                // system fonts only: New York for titles, SF for body and UI
+    title: 'ui-serif, "New York", Georgia, "Times New Roman", serif',
+    ui: 'system-ui, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif'
+  },
+  numeric: 'tabular-nums',                                                  // scores, timers, gem counts
+  size: {caption: 11, small: 12, body: 14, title: 17, display: 22},        // px, increasing
+  weight: {regular: 400, medium: 500, semibold: 600},
+  track: {title: '-0.01em', caps: '0.04em'},                               // letter-spacing
+  leading: {tight: 1.2, body: 1.45},
+  color: {primary: '#e8d9bf', secondary: 'rgba(232,217,191,.72)', accent: '#d9a441'},
+  shadow: '0 1px 2px rgba(0,0,0,.55)'                                      // legibility over the 3D view
+};
+// dev-only labels (room and checkpoint names) are hidden unless labels is true or the page is opened with ?debug=1
+const DEBUG_CFG = {labels: false, param: 'debug', on: '1'};
+
+// the CSS custom properties, as [name, value] pairs
+function typeCssVars(c){
+  const v = [['--font-title', c.family.title], ['--font-ui', c.family.ui], ['--num-variant', c.numeric], ['--text-shadow', c.shadow],
+    ['--lh-tight', String(c.leading.tight)], ['--lh-body', String(c.leading.body)],
+    ['--ls-title', c.track.title], ['--ls-caps', c.track.caps],
+    ['--ink', c.color.primary], ['--ink-2', c.color.secondary], ['--accent', c.color.accent]];
+  for (const k of Object.keys(c.size)) v.push(['--fs-' + k, c.size[k] + 'px']);
+  for (const k of Object.keys(c.weight)) v.push(['--fw-' + k, String(c.weight[k])]);
+  return v;
+}
+function typeApply(el, c){ for (const [k, v] of typeCssVars(c)) el.style.setProperty(k, v); return el; }
+// debug labels are on only for labels: true or for the debug parameter set to its on value
+function debugLabelsOn(search, c = DEBUG_CFG){ return c.labels === true || new URLSearchParams(search || '').get(c.param) === c.on; }
+// player-facing names for checkpoints, so a death message never shows a dev name
+function checkpointLabel(name){
+  if (name === 'start') return 'the start';
+  if (/_entry$/.test(name)) return 'the room entrance';
+  if (/_door$/.test(name)) return 'the room door';
+  if (/_back$/.test(name)) return 'the way back';
+  return String(name).replace(/_/g, ' ');
+}
+// ==== TYPE CFG END ====
+typeApply(document.documentElement, TYPE_CFG);
+</script><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><title>tomb_run</title>
 <style>
 html,body{margin:0;height:100%;overflow:hidden;background:#120e0b;touch-action:none;user-select:none;-webkit-user-select:none;font-family:var(--font-ui)}
 canvas{display:block}
@@ -6458,49 +6503,6 @@ document.body.prepend(renderer.domElement);
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x120e0b);
-// ==== TYPE CFG BEGIN ====
-// Text (J's UAT 2026-12-18): ONE config object for the type scale, weights, tracking, colours, shadow and the debug flag.
-// Everything between these markers is pure (no THREE, no DOM) so depth_tests/depth_31_text.test.mjs loads it without a browser.
-// System fonts only: no web font and no external stylesheet. The page styles text through the CSS custom properties typeCssVars() returns.
-const TYPE_CFG = {
-  family: {                                                                // system fonts only: New York for titles, SF for body and UI
-    title: 'ui-serif, "New York", Georgia, "Times New Roman", serif',
-    ui: 'system-ui, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif'
-  },
-  numeric: 'tabular-nums',                                                  // scores, timers, gem counts
-  size: {caption: 11, small: 12, body: 14, title: 17, display: 22},        // px, increasing
-  weight: {regular: 400, medium: 500, semibold: 600},
-  track: {title: '-0.01em', caps: '0.04em'},                               // letter-spacing
-  leading: {tight: 1.2, body: 1.45},
-  color: {primary: '#e8d9bf', secondary: 'rgba(232,217,191,.72)', accent: '#d9a441'},
-  shadow: '0 1px 2px rgba(0,0,0,.55)'                                      // legibility over the 3D view
-};
-// dev-only labels (room and checkpoint names) are hidden unless labels is true or the page is opened with ?debug=1
-const DEBUG_CFG = {labels: false, param: 'debug', on: '1'};
-
-// the CSS custom properties, as [name, value] pairs
-function typeCssVars(c){
-  const v = [['--font-title', c.family.title], ['--font-ui', c.family.ui], ['--num-variant', c.numeric], ['--text-shadow', c.shadow],
-    ['--lh-tight', String(c.leading.tight)], ['--lh-body', String(c.leading.body)],
-    ['--ls-title', c.track.title], ['--ls-caps', c.track.caps],
-    ['--ink', c.color.primary], ['--ink-2', c.color.secondary], ['--accent', c.color.accent]];
-  for (const k of Object.keys(c.size)) v.push(['--fs-' + k, c.size[k] + 'px']);
-  for (const k of Object.keys(c.weight)) v.push(['--fw-' + k, String(c.weight[k])]);
-  return v;
-}
-function typeApply(el, c){ for (const [k, v] of typeCssVars(c)) el.style.setProperty(k, v); return el; }
-// debug labels are on only for labels: true or for the debug parameter set to its on value
-function debugLabelsOn(search, c = DEBUG_CFG){ return c.labels === true || new URLSearchParams(search || '').get(c.param) === c.on; }
-// player-facing names for checkpoints, so a death message never shows a dev name
-function checkpointLabel(name){
-  if (name === 'start') return 'the start';
-  if (/_entry$/.test(name)) return 'the room entrance';
-  if (/_door$/.test(name)) return 'the room door';
-  if (/_back$/.test(name)) return 'the way back';
-  return String(name).replace(/_/g, ' ');
-}
-// ==== TYPE CFG END ====
-typeApply(document.documentElement, TYPE_CFG);
 // ==== CAMERA CFG BEGIN ====
 // Camera (J's UAT 2026-12-18): ONE config object drives the defaults, slider ranges, presets, stick shaping, drag, pinch and wheel.
 // Everything between these markers is pure (no THREE, no DOM) so depth_tests/depth_31_camera.test.mjs loads it without a browser.

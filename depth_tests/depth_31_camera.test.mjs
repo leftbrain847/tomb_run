@@ -171,7 +171,7 @@ test('buttons: positions are config values and sit in the top row, clear of the 
 });
 
 test('wiring: frame loop uses invertY, pitchRate, the drag delta, fov from settings; lostpointercapture and won drain', () => {
-  assert.match(HTML, /cameraAxis\(clamp\(input\.cy[^\n]*camSet\.invertY, camSet\)/);
+  assert.match(HTML, /cameraAxis\(clamp\(\(keys\.ArrowUp[^\n]*camSet\.invertY, camSet\)/);
   assert.match(HTML, /pitch - cyIn \* CAMERA_CFG\.stick\.pitchRate \* realDt/);
   assert.match(HTML, /cameraDragDelta\(camDrag\.dx, camDrag\.dy, camSet\)/);
   assert.match(HTML, /cam\.fov = camSet\.fov; cam\.updateProjectionMatrix\(\)/);

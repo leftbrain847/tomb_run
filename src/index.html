@@ -69,11 +69,10 @@ button,input,select{font-family:var(--font-ui);font-weight:var(--fw-medium,500)}
 #photobtn{position:fixed;top:172px;right:14px;z-index:4;width:34px;height:34px;border-radius:50%;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.12);font-size:var(--fs-body,14px);padding:0}
 #photobar{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:4;display:none;gap:12px}
 body.photo #photobar{display:flex}
-body.photo > *:not(canvas):not(#photobar):not(#camstick):not(#movestick){visibility:hidden !important}
+body.photo > *:not(canvas):not(#photobar):not(#movestick){visibility:hidden !important}
 #mute{position:fixed;top:88px;right:14px;z-index:4;width:34px;height:34px;border-radius:50%;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.12);font-size:var(--fs-body,14px);padding:0}
 .stick{position:fixed;bottom:28px;width:124px;height:124px;border-radius:50%;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.22)}
 .knob{position:absolute;left:50%;top:50%;width:50px;height:50px;margin:-25px 0 0 -25px;border-radius:50%;background:rgba(255,255,255,.3)}
-#camstick{left:24px}
 #movestick{right:24px}
 #jump{position:fixed;left:50px;bottom:172px;width:72px;height:72px;border-radius:50%;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.3);color:var(--ink,#e8d9bf);font-size:var(--fs-small,12px)}
 #slide{position:fixed;left:140px;bottom:172px;width:72px;height:72px;border-radius:50%;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.3);color:var(--ink,#e8d9bf);font-size:var(--fs-small,12px)}
@@ -105,8 +104,8 @@ body.photo > *:not(canvas):not(#photobar):not(#camstick):not(#movestick){visibil
 <div id="intro" role="dialog" aria-labelledby="introTitle"><div class="card">
 <h2 id="introTitle">How to play</h2>
 <ul>
-<li>Left stick, or dragging the picture, turns the camera. Push or drag up to look up, down to look down. Pinch or scroll to zoom. The gear button has camera settings.</li>
-<li>Right stick moves the explorer.</li>
+<li>The camera follows the tomb's route by itself. Drag the picture to look around; it eases back after a couple of seconds. Pinch or scroll to zoom. The gear button has camera settings.</li>
+<li>The stick moves the explorer.</li>
 <li>Jump button, or tap the right side to jump.</li>
 <li>Tap the screen to throw the boomerang. It returns to you.</li>
 <li>Reach the giant ruby to win.</li>
@@ -117,7 +116,6 @@ body.photo > *:not(canvas):not(#photobar):not(#camstick):not(#movestick){visibil
 <div id="levels" style="position:fixed;inset:0;background:#120e0b;color:var(--ink,#e8d9bf);z-index:10;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;font-family:var(--font-ui);text-align:center"><div class="t-display">Next level</div><div id="lvlinfo" style="font-size:var(--fs-body,14px);opacity:.85;max-width:320px;min-height:60px"></div><button id="lvlplay" type="button" class="lvlbtn">Play</button><button id="lvlreplay" type="button" class="lvlbtn" style="display:none">Replay</button><button id="lvldaily" type="button" class="lvlbtn">Daily tomb</button><button id="lvlrelics" type="button" class="lvlbtn">Relics</button>
 <button id="lvlwardrobe" type="button" class="lvlbtn">Wardrobe</button><button id="lvlcamp" type="button" class="lvlbtn">Camp</button><button id="lvlmap" type="button" class="lvlbtn">World map</button><button id="lvlendless" type="button" class="lvlbtn">Endless</button><button id="lvlweekly" type="button" class="lvlbtn">Weekly expedition</button><button id="lvlmode" type="button" class="lvlbtn">Mode</button><button id="lvltrials" type="button" class="lvlbtn">Trials</button><div id="trialbox" style="display:none;flex-direction:column;gap:6px;max-height:50vh;overflow:auto;width:min(92vw,360px)"></div><button id="lvljournal" type="button" class="lvlbtn">Journal</button></div>
 <div id="over" style="display:none;position:fixed;inset:0;background:rgba(18,14,11,.85);color:var(--ink,#e8d9bf);flex-direction:column;align-items:center;justify-content:center;gap:16px;z-index:5"><div class="t-display">Game over</div><div style="font-size:var(--fs-body,14px);opacity:.7">You reached the ruby</div><button id="restart" style="padding:12px 28px;border-radius:24px;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.12);color:var(--ink,#e8d9bf);font-size:var(--fs-body,14px)">Restart</button><div id="lvlbtns" style="display:none;gap:10px;flex-wrap:wrap;justify-content:center"><button id="nextlvl" type="button" class="lvlbtn">Next level</button><button id="replay" type="button" class="lvlbtn">Replay</button><button id="levelsback" type="button" class="lvlbtn">Level select</button></div></div><style>.lvlbtn{padding:10px 18px;border-radius:24px;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.12);color:var(--ink,#e8d9bf);font-size:var(--fs-body,14px)}</style>
-<div id="camstick" class="stick"><div class="knob"></div></div>
 <div id="movestick" class="stick"><div class="knob"></div></div>
 <button id="jump">Jump</button>
 <button id="slide" hidden>Slide</button>
@@ -6603,7 +6601,7 @@ scene.background = new THREE.Color(0x120e0b);
 // Everything between these markers is pure (no THREE, no DOM) so depth_tests/depth_31_camera.test.mjs loads it without a browser.
 const CAMERA_CFG = {
   storageKey: 'tomb_run_camera_v1',
-  defaults: {distance: 10.5, height: 1.2, tilt: 0.95, fov: 55, sensitivity: 1.5, invertX: false, invertY: false},
+  defaults: {distance: 10.5, height: 1.2, tilt: 0.95, fov: 55, sensitivity: 1.5, invertX: false, invertY: false, auto: true},
   ranges: {
     distance:    {min: 3,   max: 18,   step: 0.1,  label: 'Distance'},
     height:      {min: 0,   max: 4,    step: 0.1,  label: 'Height'},
@@ -6618,7 +6616,7 @@ const CAMERA_CFG = {
     {id: 'high',    label: 'High',         distance: 13,   height: 1.2, tilt: 1.2,  fov: 55},
     {id: 'top',     label: 'Top-down-ish', distance: 16,   height: 1,   tilt: 1.4,  fov: 50},
   ],
-  // the look stick is a rate control. yawRate is pinned by depth_28 as the literal 1.2 in the frame loop; a test keeps the two equal.
+  // arrow-key look is a rate control (the on-screen look stick is gone). yawRate is pinned by depth_28 as the literal 1.2 in the frame loop; a test keeps the two equal.
   stick: {yawRate: 1.2, pitchRate: 0.7, deadzone: 0.08, curve: 1.5},
   // drag on the picture: radians per CSS pixel at sensitivity 1x (CSS pixels, so devicePixelRatio does not matter), and a tap/drag threshold
   drag: {yawPerPx: 0.006, pitchPerPx: 0.004, thresholdPx: 8, tapMs: 400},
@@ -6635,6 +6633,7 @@ function cameraSanitize(raw, cfg = CAMERA_CFG){
   const r = (raw && typeof raw === 'object') ? raw : {}, out = {};
   for (const k of Object.keys(cfg.ranges)) out[k] = camNum(r[k], cfg.ranges[k].min, cfg.ranges[k].max, cfg.defaults[k]);
   out.invertX = r.invertX === true; out.invertY = r.invertY === true;
+  out.auto = r.auto !== false;   // settings saved before auto mode have no field: they get auto on
   return out;
 }
 // storage may be missing, throw, or hold junk: every path ends in a valid object
@@ -6680,12 +6679,122 @@ const cameraIsDrag = (q, cfg = CAMERA_CFG) => Math.hypot(q.x - q.x0, q.y - q.y0)
 const cameraIsTap = (q, now, released = true, cfg = CAMERA_CFG) => released && !q.dead && !q.drag && !cameraIsDrag(q, cfg) && now - q.t0 < cfg.drag.tapMs;
 // the second finger starts a pinch only if it landed close in time to the first and the first is not mid-drag or cancelled
 const cameraCanPinch = (first, second, cfg = CAMERA_CFG) => !first.dead && !first.drag && !cameraIsDrag(first, cfg) && Math.abs(second.t0 - first.t0) <= cfg.gesture.pinchWindowMs;
-const cameraStale = (q, now, cfg = CAMERA_CFG) => now - q.t0 > cfg.gesture.staleMs;
+const cameraStale = (q, now, cfg = CAMERA_CFG) => now - (q.tl ?? q.t0) > cfg.gesture.staleMs;   // from its last event, so a long drag is not dropped
 // STEP 1 of the camera update: where the camera wants to be and look. Pure, so a later "pull in before a wall" step can hook between this and cameraApply.
 // p: the player, (fx, fz): the view heading, R: distance, pitch: elevation angle, h: look height above the feet
 function cameraDesired(p, fx, fz, R, pitch, h, cfg = CAMERA_CFG){
   const cp = Math.cos(pitch), sn = Math.sin(pitch);
   return {pos: {x: p.x - fx*R*cp, y: p.y + h + R*sn, z: p.z - fz*R*cp}, look: {x: p.x + fx*cfg.lookAhead, y: p.y + h, z: p.z + fz*cfg.lookAhead}};
+}
+// ---- auto camera (J's UAT 2026-12-18): the view faces along the level's route, looking ahead of the hero. Pure.
+const AUTO_CAM_CFG = {
+  lookAheadDist: 7,     // route distance (units) ahead of the hero's nearest route point that the camera looks toward
+  tauS: 0.45,           // exponential ease time constant (seconds) for yaw, and for tilt when auto returns
+  idleReturnS: 2,       // seconds with no camera input before auto takes the view back
+  minAimDist: 1.5,      // a look-ahead point closer than this to the hero gives no direction (yaw holds): circling the ruby must not spin the view
+  roomSegs: [0, 1],     // in a room, only the route legs starting at its own route points, offset by these (first, last), are searched: a room beside an earlier leg is not matched to it
+  roomSegsBack: [-1, 0],   // the same on the reversed route (the escape's return half): the leg arriving at the room's point and the one leaving it
+  roomNames: /^(start|end|room_\d+)$/,   // the level bounds that are rooms (not alcoves, secrets or obstacle pockets)
+  heldStaleS: 10,       // a dragging or pinching finger with no event for this long stops holding auto off (a missed pointerup must not block auto for good); it is kept, and its next move holds again
+};
+const cameraRouteBuild = pts => {
+  const dist = [0];
+  for (let i = 1; i < pts.length; i++) dist.push(dist[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z));
+  return {pts, dist, total: dist[dist.length - 1]};
+};
+// the walking line of a level: its checkpoints in order, then the ruby (the same polyline makeEscape reverses). {pts, dist, total}
+function cameraRoute(lv){
+  const pts = [];
+  const add = q => { const l = pts[pts.length - 1]; if (q && Number.isFinite(q.x) && Number.isFinite(q.z) && (!l || Math.hypot(l.x - q.x, l.z - q.z) > 1e-6)) pts.push({x: q.x, z: q.z}); };
+  for (const c of (lv && lv.checkpoints) || []) add(c);
+  if (lv && lv.ruby) add(lv.ruby);
+  const r = cameraRouteBuild(pts);
+  r.rects = ((lv && lv.bounds) || []).filter(b => AUTO_CAM_CFG.roomNames.test(String(b.name)));
+  r.rooms = cameraRouteRooms(r.rects, r, AUTO_CAM_CFG.roomSegs);
+  return r;
+}
+// each room (rects: the level's room bounds) with the route legs walked in it: for each route point inside the room, the legs
+// from point index + offs[0] to + offs[1], clamped to the route. [{x0, x1, z0, z1, segs}]
+function cameraRouteRooms(rects, r, offs){
+  const nSeg = r.pts.length - 1; if (nSeg < 1) return [];
+  const out = [];
+  for (const b of rects || []){
+    const segs = new Set();
+    r.pts.forEach((q, i) => { if (q.x >= b.x0 && q.x <= b.x1 && q.z >= b.z0 && q.z <= b.z1) for (let k = i + offs[0]; k <= i + offs[1]; k++) segs.add(Math.max(0, Math.min(nSeg - 1, k))); });
+    if (segs.size) out.push({x0: b.x0, x1: b.x1, z0: b.z0, z1: b.z1, segs: [...segs].sort((u, v) => u - v)});
+  }
+  return out;
+}
+// the same line walked the other way (the escape's return half); its room legs use roomSegsBack
+const cameraRouteReversed = r => {
+  const b = cameraRouteBuild(r.pts.slice().reverse());
+  b.rects = r.rects; b.rooms = cameraRouteRooms(r.rects, b, AUTO_CAM_CFG.roomSegsBack);
+  return b;
+};
+// the point of the route nearest to (x, z): {arc, x, z}. Inside a room only that room's legs are searched (a U-turn level can
+// put an earlier leg just behind the wall); outside every room, or on a route without rooms, the whole route.
+function cameraRouteNearest(r, x, z){
+  if (!r.pts.length) return null;
+  if (r.pts.length === 1) return {arc: 0, x: r.pts[0].x, z: r.pts[0].z};
+  let segs = null;
+  for (const q of r.rooms || []){
+    if (x < q.x0 || x > q.x1 || z < q.z0 || z > q.z1) continue;
+    segs = segs || new Set();
+    for (const i of q.segs) segs.add(i);
+  }
+  let best = Infinity, out = null;
+  for (let i = 0; i + 1 < r.pts.length; i++){
+    if (segs && !segs.has(i)) continue;
+    const a = r.pts[i], b = r.pts[i + 1], vx = b.x - a.x, vz = b.z - a.z, L2 = vx * vx + vz * vz || 1;
+    const h = Math.max(0, Math.min(1, ((x - a.x) * vx + (z - a.z) * vz) / L2)), px = a.x + vx * h, pz = a.z + vz * h, d = Math.hypot(px - x, pz - z);
+    if (d < best - 1e-12){ best = d; out = {arc: r.dist[i] + h * (r.dist[i + 1] - r.dist[i]), x: px, z: pz}; }
+  }
+  return out;
+}
+// the route point at arc position `arc` (clamped to the ends)
+function cameraRouteAt(r, arc){
+  if (!r.pts.length) return null;
+  if (r.pts.length === 1) return {x: r.pts[0].x, z: r.pts[0].z};
+  const a = Math.max(0, Math.min(r.total, arc));
+  for (let i = 0; i + 1 < r.pts.length; i++){
+    if (a <= r.dist[i + 1] || i + 2 === r.pts.length){
+      const seg = r.dist[i + 1] - r.dist[i], h = seg > 0 ? (a - r.dist[i]) / seg : 0;
+      return {x: r.pts[i].x + (r.pts[i + 1].x - r.pts[i].x) * h, z: r.pts[i].z + (r.pts[i + 1].z - r.pts[i].z) * h};
+    }
+  }
+  return null;
+}
+// theta that looks from the hero toward the look-ahead point (the game's convention: forward = (-sin theta, -cos theta)); null if there is no direction
+function cameraAutoYaw(r, px, pz, cfg = AUTO_CAM_CFG){
+  if (!r || r.pts.length < 2) return null;   // no route (the camp): no auto direction
+  const n = cameraRouteNearest(r, px, pz); if (!n) return null;
+  const a = cameraRouteAt(r, n.arc + cfg.lookAheadDist), dx = a.x - px, dz = a.z - pz;
+  if (Math.hypot(dx, dz) < cfg.minAimDist) return null;
+  return Math.atan2(-dx, -dz);
+}
+const cameraWrapAngle = a => { const t = Math.PI * 2; return a - t * Math.round(a / t); };
+const cameraEaseK = (dt, tau) => tau > 0 ? 1 - Math.exp(-Math.max(0, dt) / tau) : 1;
+// exponential ease of an angle toward a target along the short way round, frame-rate independent
+const cameraEaseAngle = (cur, target, dt, tau) => cur + cameraWrapAngle(target - cur) * cameraEaseK(dt, tau);
+// one frame of auto camera. st = {idle, fresh}; inp = {route, px, pz, dt, touched, enabled, tilt}; cur = {theta, pitch}. Returns the new {theta, pitch}.
+// Any camera input (a swipe, a key) zeroes idle; auto takes over again once idle reaches idleReturnS. The first frame snaps.
+function cameraAutoUpdate(st, cur, inp, cfg = AUTO_CAM_CFG){
+  if (inp.touched) st.idle = 0; else st.idle += inp.dt;
+  const snap = st.fresh; st.fresh = false;   // only the very first frame snaps; turning auto on later eases
+  if (!inp.enabled || st.idle < cfg.idleReturnS) return {theta: cur.theta, pitch: cur.pitch};
+  const target = cameraAutoYaw(inp.route, inp.px, inp.pz, cfg);
+  const theta = target === null ? cur.theta : snap ? target : cameraEaseAngle(cur.theta, target, inp.dt, cfg.tauS);
+  const pitch = snap ? inp.tilt : cur.pitch + (inp.tilt - cur.pitch) * cameraEaseK(inp.dt, cfg.tauS);
+  return {theta, pitch};
+}
+const cameraAutoState = () => ({idle: Infinity, fresh: true});
+// after a respawn or a jump back to a checkpoint: the next frame snaps to the route there, whatever the last swipe was
+const cameraAutoSnapNext = st => { st.fresh = true; st.idle = Infinity; return st; };
+// is a camera finger holding the view (dragging or pinching) and heard from (down or move) within heldStaleS? Nothing is deleted:
+// a finger held still past heldStaleS only lets auto back in, and its next move (which refreshes tl) holds the view again
+function cameraHeld(ptrs, now, cfg = AUTO_CAM_CFG){
+  for (const q of ptrs.values()) if ((q.drag || q.dead) && now - (q.tl ?? q.t0) <= cfg.heldStaleS * 1000) return true;
+  return false;
 }
 // ==== CAMERA CFG END ====
 let camSet = cameraLoad((() => { try { return localStorage; } catch (e) { return null; } })());   // the player's per-device settings, validated
@@ -8007,7 +8116,7 @@ function updateHero(m, dt){
   }, undefined, e => console.warn('walter', e));
 })();
 
-const input = {cx:0, cy:0, mx:0, my:0, jump:false, slide:false, whip:false};
+const input = {mx:0, my:0, jump:false, slide:false, whip:false};
 const keys = {};
 // ---- photo mode (depth item 28): freezes the world, the camera orbits and zooms, the shutter saves a PNG
 const PHOTO_CFG = {minDist: 3, maxDist: 18, gameDist: 10.5, zoomRate: 8, fileName: 'tomb_run'};
@@ -8049,7 +8158,6 @@ function makeStick(el, setter){
   const up = e => { if(e.pointerId===id){ id=null; knob.style.transform=''; setter(0,0); } };
   el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
 }
-makeStick(document.getElementById('camstick'), (x,y)=>{ input.cx = x; input.cy = y; });
 makeStick(document.getElementById('movestick'), (x,y)=>{ input.mx = x; input.my = y; });
 const jumpBtn = document.getElementById('jump');
 jumpBtn.addEventListener('pointerdown', e => { input.jump = true; e.preventDefault(); });
@@ -8122,6 +8230,7 @@ function updateWhip(){
   const a = SIM.swing.anchor, pos = whipLine.geometry.attributes.position;
   pos.setXYZ(0, SIM.p.x, SIM.p.y + 1.5, SIM.p.z); pos.setXYZ(1, a.x, a.y, a.z); pos.needsUpdate = true;
 }
+const CAM_ROUTE = cameraRoute(level), CAM_ROUTE_BACK = cameraRouteReversed(CAM_ROUTE), camAuto = cameraAutoState();   // the escape's return line (makeEscape's path, ruby to entrance) with the same room legs
 let won = false, theta = 0, pitch = camSet.tilt, t = 0, last = performance.now();
 let FRAME_DT = 0.016;
 let boom = null, note = "", noteT = 0, shownLabel = "", FRAMES = 0;
@@ -8272,6 +8381,7 @@ function respawn(reason){
   if (endlessDeath()) return;   // endless: out of lives
   if (weeklyDeath()) return;    // weekly expedition: out of lives (depth item 10)
   const cp = level.checkpoints[SIM.cp];
+  cameraAutoSnapNext(camAuto);   // back at a checkpoint: the view snaps along the route there
   attacker.aggro = false; attacker.x = level.attacker.x; attacker.z = level.attacker.z;
   if (boom) { scene.remove(boom.mesh); boom = null; }
   note = (reason ? reason + " - " : "") + "back to " + checkpointLabel(cp.name); noteT = 2.5;
@@ -8380,7 +8490,7 @@ const camEl = renderer.domElement;
 camEl.addEventListener('pointerdown', e => {
   const now = performance.now();
   for (const [id, q] of camPtrs) if (cameraStale(q, now)) camPtrs.delete(id);   // a missed pointerup must not block throws for good
-  const q = {x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t0: now, drag: false, dead: false};
+  const q = {x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t0: now, tl: now, drag: false, dead: false};
   const first = camPtrs.size === 1 ? [...camPtrs.values()][0] : null;
   camPtrs.set(e.pointerId, q);
   try { camEl.setPointerCapture(e.pointerId); } catch (err) {}
@@ -8388,7 +8498,7 @@ camEl.addEventListener('pointerdown', e => {
 });
 camEl.addEventListener('pointermove', e => {
   const q = camPtrs.get(e.pointerId); if (!q) return;
-  const dx = e.clientX - q.x, dy = e.clientY - q.y; q.x = e.clientX; q.y = e.clientY;
+  const dx = e.clientX - q.x, dy = e.clientY - q.y; q.x = e.clientX; q.y = e.clientY; q.tl = performance.now();
   if (camPinch && camPtrs.size === 2) {
     const d = cameraPinchDistance(camPinch.dist0, camPinch.span0, camTouchSpan());
     if (photo.on) photo.dist = clamp(d, PHOTO_CFG.minDist, PHOTO_CFG.maxDist); else { camSet.distance = d; PHOTO_CFG.gameDist = d; syncCamPanel(); }
@@ -8442,7 +8552,7 @@ const camUI = {sliders: {}};
     row.append(lab, inp, out); panel.appendChild(row); camUI.sliders[k] = {inp, out};
   });
   camUI.inv = {};
-  [['invertX', 'Invert X (left/right)'], ['invertY', 'Invert Y (up/down)']].forEach(([k, text]) => {
+  [['auto', 'Auto camera (follows the route)'], ['invertX', 'Invert X (left/right)'], ['invertY', 'Invert Y (up/down)']].forEach(([k, text]) => {
     const row = document.createElement('div'); row.className = 'row';
     const cb = document.createElement('input'); cb.type = 'checkbox'; cb.id = 'cam_' + k;
     const lab = document.createElement('label'); lab.htmlFor = cb.id; lab.style.width = 'auto'; lab.textContent = text;
@@ -8493,6 +8603,7 @@ function restart(){
   beginRun();
   attacker.alive = true; attacker.grp.visible = true;
   if (SIM.permadeath) {   // hardcore: a fresh run, not a death (respawn would end it)
+    cameraAutoSnapNext(camAuto);
     attacker.aggro = false; attacker.x = level.attacker.x; attacker.z = level.attacker.z;
     if (boom) { scene.remove(boom.mesh); boom = null; }
     note = '';
@@ -9265,11 +9376,17 @@ function frame(now){
   const fx = -Math.sin(theta), fz = -Math.cos(theta), rx = -fz, rz = fx;
   if (won) camDrag.dx = camDrag.dy = 0;   // no stale drag after a restart
   if (!won) {
-  const cxIn = cameraAxis(clamp(input.cx + (keys.ArrowRight?1:0) - (keys.ArrowLeft?1:0)), camSet.invertX, camSet);
+  const cxIn = cameraAxis(clamp((keys.ArrowRight?1:0) - (keys.ArrowLeft?1:0)), camSet.invertX, camSet);
   theta -= cxIn * 1.2 * realDt;
-  const cyIn = cameraAxis(clamp(input.cy + (keys.ArrowUp?1:0) - (keys.ArrowDown?1:0)), camSet.invertY, camSet);
+  const cyIn = cameraAxis(clamp((keys.ArrowUp?1:0) - (keys.ArrowDown?1:0)), camSet.invertY, camSet);
   pitch = cameraPitchClamp(pitch - cyIn * CAMERA_CFG.stick.pitchRate * realDt);
-  if (camDrag.dx || camDrag.dy) { const d = cameraDragDelta(camDrag.dx, camDrag.dy, camSet); theta += d.dTheta; pitch = cameraPitchClamp(pitch + d.dPitch); camDrag.dx = camDrag.dy = 0; }
+  const swiped = !!(camDrag.dx || camDrag.dy);
+  if (swiped) { const d = cameraDragDelta(camDrag.dx, camDrag.dy, camSet); theta += d.dTheta; pitch = cameraPitchClamp(pitch + d.dPitch); camDrag.dx = camDrag.dy = 0; }
+  // auto camera: follows the route (backwards in the escape's return half); a swipe or key look overrides, auto eases back after AUTO_CAM_CFG.idleReturnS
+  if (!photo.on) {
+    const au = cameraAutoUpdate(camAuto, {theta, pitch}, {route: SIM.phase === 'escape' ? CAM_ROUTE_BACK : CAM_ROUTE, px: SIM.p.x, pz: SIM.p.z, dt: realDt, touched: swiped || cxIn !== 0 || cyIn !== 0 || cameraHeld(camPtrs, performance.now()), enabled: camSet.auto && !CAMP_MODE, tilt: camSet.tilt});
+    theta = au.theta; pitch = au.pitch;
+  }
   if (photo.on) photoZoom(realDt);
 
   const mx = photo.on ? 0 : clamp(input.mx + (keys.KeyD?1:0) - (keys.KeyA?1:0));

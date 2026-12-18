@@ -37,7 +37,7 @@ test('photo: the camera distance follows photo mode and exit restores the view',
 
 test('photo: the shutter renders then reads the canvas, and the HUD hides while on', () => {
   assert.match(HTML, /renderer\.render\(scene, cam\);[^\n]*\n\s*const url = renderer\.domElement\.toDataURL\('image\/png'\);/);
-  assert.match(HTML, /body\.photo > \*:not\(canvas\):not\(#photobar\):not\(#camstick\):not\(#movestick\)\{visibility:hidden !important\}/);
+  assert.match(HTML, /body\.photo > \*:not\(canvas\):not\(#photobar\):not\(#movestick\)\{visibility:hidden !important\}/);
 });
 
 test('photo: boomerang throws are blocked while photo mode is on', () => {

@@ -6961,6 +6961,9 @@ hero.add(heroRig.root);
 
 // ---- cosmetics (depth item 5), render side. Reads the save only; the sim never sees these.
 const WEAR_TRAIL_CFG = {spawnEvery: 0.06, life: 0.5, lift: 0.15, back: 0.4, opacity: 0.7};
+// how the hat sits: the hat meshes are sized for the box explorer's head; on the walter model the hat rides the Head bone
+// and is scaled down to his head (J's UAT, 2026-12-17: the hat was too big)
+const HAT_FIT = {model: {scale: 0.55, y: 0.12}, noBone: {scale: 0.55, y: 1.72}, box: {scale: 1, y: 0.25}};
 const wornIds = {hat: 'fedora', outfit: 'explorer', trail: 'none'};
 const hatGroup = new THREE.Group();
 const trailGeo = new THREE.SphereGeometry(0.09, 6, 4);
@@ -7154,7 +7157,7 @@ function openWorldMap(){
 document.getElementById('lvlmap').addEventListener('click', e => { e.stopPropagation(); openWorldMap(); });
 document.getElementById('lvlendless').addEventListener('click', e => { e.stopPropagation(); location.search = '?level=' + ENDLESS.startN + '&seed=' + (Math.floor(Math.random() * 2147483647) >>> 0) + '&endless=1'; });
 document.getElementById('lvlweekly').addEventListener('click', e => { e.stopPropagation(); const wk = weeklySpec(new Date()), f = wk.levels[0]; location.search = '?level=' + f.N + '&seed=' + f.seed + '&weekly=1&stage=0&total=0&deaths=0&lives=' + wk.lives; });
-heroRig.head.add(hatGroup); hatGroup.position.set(0, 0.25, 0);
+heroRig.head.add(hatGroup); hatGroup.position.set(0, HAT_FIT.box.y, 0); hatGroup.scale.setScalar(HAT_FIT.box.scale);
 
 
 let heroMixer = null, heroActs = {}, heroCur = null;
@@ -7174,8 +7177,8 @@ function updateHero(m, dt){
     // the hat rides the head bone when the model has one; otherwise it sits above the explorer
     let headBone = null; g.scene.traverse(o => { if (!headBone && /head/i.test(o.name || '')) headBone = o; });
     document.documentElement.dataset.headBone = headBone ? headBone.name : 'none';
-    if (headBone){ headBone.add(hatGroup); hatGroup.position.set(0, 0.15, 0); }
-    else { hero.add(hatGroup); hatGroup.position.set(0, 1.75, 0); }
+    const fit = headBone ? HAT_FIT.model : HAT_FIT.noBone;
+    (headBone || hero).add(hatGroup); hatGroup.position.set(0, fit.y, 0); hatGroup.scale.setScalar(fit.scale);
     heroGltf = g.scene; refreshCosmetics();
     heroMixer = new THREE.AnimationMixer(g.scene);
     L.load('motions/motions.json', mg => {

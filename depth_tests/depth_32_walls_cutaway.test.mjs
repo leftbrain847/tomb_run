@@ -320,8 +320,12 @@ test('cut hold: a line stays cut for cut.hold after its last touch, then rises; 
   let h = C.wallCutHold(null, new Set([3]), DT);
   assert.deepEqual([...h.lines], [3]);
   let t = 0;
-  while (h.lines.has(3)) { h = C.wallCutHold(h.hold, new Set(), DT); t += DT; assert.ok(t < W.cut.hold + DT + 1e-9); }
-  assert.ok(t >= W.cut.hold - DT - 1e-9, 'held ' + t);
+  for (let k = 0; k < 1000 && h.lines.has(3); k++) { h = C.wallCutHold(h.hold, new Set(), DT); t += DT; }   // bounded: never hangs, whatever cut.hold is
+  assert.ok(!h.lines.has(3), 'the line rises again');
+  assert.ok(t >= W.cut.hold - DT - 1e-9 && t <= W.cut.hold + DT + 1e-9, 'held ' + t);
+  // a hold of 0 cuts only while touched
+  const z = {...W, cut: {...W.cut, hold: 0}}, h0 = C.wallCutHold(null, new Set([3]), DT, z);
+  assert.ok(h0.lines.has(3)); assert.equal(C.wallCutHold(h0.hold, new Set(), DT, z).lines.size, 0);
   h = C.wallCutHold(C.wallCutHold(null, new Set([1]), DT).hold, new Set([1, 2]), DT);
   assert.deepEqual([...h.lines].sort(), [1, 2]);
   assert.ok(W.cut.hold > 0 && W.cut.hold < 0.5);
@@ -497,7 +501,10 @@ test('drawn walls: the hero\'s body never overlaps a drawn wall box while walkin
 
 // ---- wiring (source checks)
 test('wiring: cameraApply runs wallCameraStep (cut against the desired camera, pull-in skipping cut walls, recut when pulled in, hold, hero lift); updateOcclusion lowers camCut and snaps', () => {
-  assert.ok(/function cameraApply\(w\)\{\n  const r = wallCameraStep\(camWall, \{x: p\.x, y: p\.y \+ camSet\.height, z: p\.z\}, \{x: p\.x, y: p\.y, z: p\.z\}, w\.pos, wallBoxes, wallL, camCtx\.dt, WALLCAM_CFG, wallSkipOpen, wallSkipCut\);\n  camWall = r\.st; camCut = r\.cut;\n  cam\.position\.set\(r\.pos\.x, r\.pos\.y, r\.pos\.z\)/.test(HTML));
+  const apply = HTML.slice(HTML.indexOf('function cameraApply(w){'), HTML.indexOf('\n}\n', HTML.indexOf('function cameraApply(w){')));
+  assert.ok(/const r = wallCameraStep\(camWall, \{x: p\.x, y: p\.y \+ camSet\.height, z: p\.z\}, \{x: p\.x, y: p\.y, z: p\.z\}, w\.pos, wallBoxes, wallL, camCtx\.dt, WALLCAM_CFG, wallSkipOpen, wallSkipCut\)/.test(apply), 'cameraApply runs the wall step on the desired camera');
+  assert.ok(/camWall = r\.st/.test(apply) && /camCut = r\.cut/.test(apply), 'keeps its state and the cut');
+  assert.ok(/cam\.position\.set\(r\.pos\.x, r\.pos\.y, r\.pos\.z\)/.test(apply), 'places the camera where the step says');
   const fn = HTML.slice(HTML.indexOf('function wallCameraStep('), HTML.indexOf('// ==== CAMERA CFG END ===='));
   assert.ok(/const first = wallLinesCut\(boxes, L, head, want, cfg, skipCut\)/.test(fn));
   assert.ok(/cameraPullStep\(st && st\.pull, head, want, boxes, dt, cfg, i => \(skipOpen && skipOpen\(i\)\) \|\| first\.pieces\.has\(i\)\)/.test(fn));

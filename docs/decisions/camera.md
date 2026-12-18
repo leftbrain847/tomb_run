@@ -13,3 +13,10 @@
 - Drag on the picture turns the view (right = right, up = look up); a still short touch throws the boomerang on release. Pinch needs both fingers down within 150 ms; wheel zooms on desktop.
 - Camera update is two steps (`cameraDesired`, `cameraApply`) so a wall pull-in step can sit between them.
 - depth_28 pins `theta -= cxIn * 1.2 * realDt;` and the `PHOTO_CFG.gameDist` render line, so `PHOTO_CFG.gameDist` follows the camera distance at runtime.
+
+## Auto camera (2026-12-18, J's UAT)
+- The on-screen look stick is gone. Drag-to-look, pinch, wheel, presets and the gear sliders stay. Arrow keys still look (same `CAMERA_CFG.stick` shaping, still the pinned `theta -= cxIn * 1.2 * realDt`).
+- Auto camera is the default (`camSet.auto`, saved in the same key, missing = on). Each frame the view yaws toward the point `AUTO_CAM_CFG.lookAheadDist` further along the route from the hero's nearest route point, eased with time constant `tauS`.
+- The route is the level's checkpoints then the ruby (the polyline makeEscape reverses), not room centre lines: those fold back at turns. In the escape's return half the camera uses `level.escape.path` (ruby to entrance); ESCAPE.enabled is false today so that path does not run in the game yet.
+- A swipe, arrow key, held finger or pinch overrides; auto returns after `idleReturnS` (2 s) of no input. Off in photo mode and in the camp (no route).
+- Depth tests: depth_28_photo:40 and depth_31_camera:174 were updated because they pinned the stick's CSS selector and `input.cy`.

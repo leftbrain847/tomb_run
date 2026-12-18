@@ -6698,15 +6698,12 @@ const cameraRouteBuild = pts => {
   for (let i = 1; i < pts.length; i++) dist.push(dist[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z));
   return {pts, dist, total: dist[dist.length - 1]};
 };
-// the walking line of a generated level: each room's centre line in order, then the ruby. {pts, dist, total}
+// the walking line of a level: its checkpoints in order, then the ruby (the same polyline makeEscape reverses). {pts, dist, total}
 function cameraRoute(lv){
   const pts = [];
-  const add = (x, z) => { const q = pts[pts.length - 1]; if (!q || Math.hypot(q.x - x, q.z - z) > 1e-6) pts.push({x, z}); };
-  for (const R of (lv && lv.rooms) || []){
-    add(R.O.x, R.O.z);
-    add(R.O.x + R.dir.x * R.l, R.O.z + R.dir.z * R.l);
-  }
-  if (lv && lv.ruby) add(lv.ruby.x, lv.ruby.z);
+  const add = q => { const l = pts[pts.length - 1]; if (q && Number.isFinite(q.x) && Number.isFinite(q.z) && (!l || Math.hypot(l.x - q.x, l.z - q.z) > 1e-6)) pts.push({x: q.x, z: q.z}); };
+  for (const c of (lv && lv.checkpoints) || []) add(c);
+  if (lv && lv.ruby) add(lv.ruby);
   return cameraRouteBuild(pts);
 }
 // the same line walked the other way (the escape's return half)
@@ -6738,6 +6735,7 @@ function cameraRouteAt(r, arc){
 }
 // theta that looks from the hero toward the look-ahead point (the game's convention: forward = (-sin theta, -cos theta)); null if there is no direction
 function cameraAutoYaw(r, px, pz, cfg = AUTO_CAM_CFG){
+  if (!r || r.pts.length < 2) return null;   // no route (the camp): no auto direction
   const n = cameraRouteNearest(r, px, pz); if (!n) return null;
   const a = cameraRouteAt(r, n.arc + cfg.lookAheadDist), dx = a.x - px, dz = a.z - pz;
   if (Math.hypot(dx, dz) < cfg.minAimDist) return null;
@@ -6751,9 +6749,9 @@ const cameraEaseAngle = (cur, target, dt, tau) => cur + cameraWrapAngle(target -
 // Any camera input (a swipe, a key) zeroes idle; auto takes over again once idle reaches idleReturnS. The first frame snaps.
 function cameraAutoUpdate(st, cur, inp, cfg = AUTO_CAM_CFG){
   if (inp.touched) st.idle = 0; else st.idle += inp.dt;
+  const snap = st.fresh; st.fresh = false;   // only the very first frame snaps; turning auto on later eases
   if (!inp.enabled || st.idle < cfg.idleReturnS) return {theta: cur.theta, pitch: cur.pitch};
   const target = cameraAutoYaw(inp.route, inp.px, inp.pz, cfg);
-  const snap = st.fresh; st.fresh = false;
   const theta = target === null ? cur.theta : snap ? target : cameraEaseAngle(cur.theta, target, inp.dt, cfg.tauS);
   const pitch = snap ? inp.tilt : cur.pitch + (inp.tilt - cur.pitch) * cameraEaseK(inp.dt, cfg.tauS);
   return {theta, pitch};
@@ -8193,7 +8191,7 @@ function updateWhip(){
   const a = SIM.swing.anchor, pos = whipLine.geometry.attributes.position;
   pos.setXYZ(0, SIM.p.x, SIM.p.y + 1.5, SIM.p.z); pos.setXYZ(1, a.x, a.y, a.z); pos.needsUpdate = true;
 }
-const CAM_ROUTE = cameraRoute(level), CAM_ROUTE_BACK = cameraRouteReversed(CAM_ROUTE), camAuto = cameraAutoState();
+const CAM_ROUTE = cameraRoute(level), CAM_ROUTE_BACK = level.escape ? cameraRouteBuild(level.escape.path) : cameraRouteReversed(CAM_ROUTE), camAuto = cameraAutoState();   // the escape's own path runs ruby to entrance
 let won = false, theta = 0, pitch = camSet.tilt, t = 0, last = performance.now();
 let FRAME_DT = 0.016;
 let boom = null, note = "", noteT = 0, shownLabel = "", FRAMES = 0;
@@ -9345,7 +9343,7 @@ function frame(now){
   if (swiped) { const d = cameraDragDelta(camDrag.dx, camDrag.dy, camSet); theta += d.dTheta; pitch = cameraPitchClamp(pitch + d.dPitch); camDrag.dx = camDrag.dy = 0; }
   // auto camera: follows the route (backwards in the escape's return half); a swipe or key look overrides, auto eases back after AUTO_CAM_CFG.idleReturnS
   if (!photo.on) {
-    const au = cameraAutoUpdate(camAuto, {theta, pitch}, {route: SIM.phase === 'escape' ? CAM_ROUTE_BACK : CAM_ROUTE, px: SIM.p.x, pz: SIM.p.z, dt: realDt, touched: swiped || cxIn !== 0 || cyIn !== 0, enabled: camSet.auto, tilt: camSet.tilt});
+    const au = cameraAutoUpdate(camAuto, {theta, pitch}, {route: SIM.phase === 'escape' ? CAM_ROUTE_BACK : CAM_ROUTE, px: SIM.p.x, pz: SIM.p.z, dt: realDt, touched: swiped || cxIn !== 0 || cyIn !== 0 || [...camPtrs.values()].some(q => q.drag || q.dead), enabled: camSet.auto && !CAMP_MODE, tilt: camSet.tilt});
     theta = au.theta; pitch = au.pitch;
   }
   if (photo.on) photoZoom(realDt);

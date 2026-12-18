@@ -6521,6 +6521,112 @@ const occluders = [];
 const stoneMat = toon({color: BIOME ? BIOME.palette.wall : 0x7d6a53});
 const floorMat = toon({color: BIOME ? new THREE.Color(BIOME.palette.floor) : new THREE.Color(LIGHT.floorColor).multiplyScalar(LIGHT.floorDark)});
 const steelMat = toon({color:0x9aa3ad});
+// ==== LIQUID PURE BEGIN ====
+// reflective liquid adapted from leftbrain847/world_builder web/town.js (Boomtown water): one low-roughness standard
+// material, a tiled normal map at low normalScale, reflecting a small environment map. Render only: no sim data changes.
+// Per-liquid settings: color, roughness, metalness, opacity, emissive(+Intensity, pulse), normalScale, scroll (uv units/s),
+// envIntensity, repeat (texture tiles per world unit), lift (surface height above the floor level, render only).
+const LIQUID_CFG = {
+  // one tiny equirect per liquid (water gets a cool one so it reads as water, not a dark stain); built only when the level has that liquid
+  env:   {w: 128, h: 64,
+          lava:  {top: '#241810', mid: '#4a3018', low: '#0c0806', glows: [[0.12,0.28,0.10,'#ffb060'],[0.37,0.34,0.08,'#ff9a40'],[0.62,0.26,0.11,'#ffc078'],[0.86,0.32,0.09,'#ff8a38'],[0.5,0.12,0.14,'#8a6a48']]},
+          water: {top: '#123642', mid: '#3a8a9a', low: '#08202a', glows: [[0.12,0.28,0.10,'#c8f4ff'],[0.37,0.34,0.08,'#90dcec'],[0.62,0.26,0.11,'#d8f8ff'],[0.86,0.32,0.09,'#80d0e4'],[0.5,0.12,0.14,'#6ab8c8']]}},
+  decorMargin: 0.8,
+  tex:   {size: 128, octaves: 4, seed: 7},
+  rim:   {width: 0.09, color: 0xd9a060, opacity: 0.55, lift: 0.012},
+  water: {color: 0x3a7a88, roughness: 0.08, metalness: 0.1, opacity: 0.8, emissive: 0x000000, emissiveIntensity: 0, pulseAmp: 0, pulseSpeed: 0,
+          normalScale: 0.18, scroll: [0.012, 0.007], envIntensity: 1.1, repeat: 0.5, lift: 0.02},
+  lava:  {color: 0xffffff, roughness: 0.55, metalness: 0.0, opacity: 1, emissive: 0xff5a14, emissiveIntensity: 1.15, pulseAmp: 0.25, pulseSpeed: 1.3,
+          normalScale: 0.35, scroll: [0.018, 0.007], envIntensity: 0.45, repeat: 0.45, lift: 0.02}
+};
+// the drawn rectangle for a lava (or any strip) hazard, in world terms: centre, length (along the room's dir), width, yaw.
+// It is exactly the hazard footprint u0..u1 x v0..v1; the render builds its plane from this and nothing else.
+function liquidRect(h){
+  const u = (h.u0 + h.u1) / 2, v = (h.v0 + h.v1) / 2, f = h.frame;
+  return {cx: f.O.x + f.dir.x*u + f.perp.x*v, cz: f.O.z + f.dir.z*u + f.perp.z*v,
+          len: h.u1 - h.u0, wid: h.v1 - h.v0, yaw: Math.atan2(-f.dir.z, f.dir.x), y: h.y + LIQUID_CFG.lava.lift};
+}
+// decor (cracks, water squares) that sits on a lava strip would show through the lava plane: skip it (render only)
+function decorOnLava(d, hazards, margin){
+  for (const h of hazards){
+    if (h.kind !== 'lava') continue;
+    const f = h.frame, dx = d.x - f.O.x, dz = d.z - f.O.z, u = dx*f.dir.x + dz*f.dir.z, v = dx*f.perp.x + dz*f.perp.z;
+    if (u >= h.u0 - margin && u <= h.u1 + margin && v >= h.v0 - margin && v <= h.v1 + margin) return true;
+  }
+  return false;
+}
+// ==== LIQUID PURE END ====
+// ---- liquids: shared reflective materials for lava and water (config above). Textures <=128 px, generated once.
+function liquidNoise(size, seed, octaves){      // tileable value noise, 0..1
+  const out = new Float32Array(size*size);
+  let a = seed >>> 0; const rnd = () => (a = (a*1664525 + 1013904223) >>> 0) / 4294967296;
+  for (let o = 0; o < octaves; o++){
+    const g = 4 << o, grid = new Float32Array(g*g); for (let i = 0; i < grid.length; i++) grid[i] = rnd();
+    const amp = 1 / (1 << o);
+    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++){
+      const fx = x/size*g, fy = y/size*g, x0 = Math.floor(fx), y0 = Math.floor(fy), tx = fx-x0, ty = fy-y0;
+      const sx = tx*tx*(3-2*tx), sy = ty*ty*(3-2*ty), X0 = x0 % g, X1 = (x0+1) % g, Y0 = y0 % g, Y1 = (y0+1) % g;
+      const v = (grid[Y0*g+X0]*(1-sx) + grid[Y0*g+X1]*sx)*(1-sy) + (grid[Y1*g+X0]*(1-sx) + grid[Y1*g+X1]*sx)*sy;
+      out[y*size+x] += v*amp;
+    }
+  }
+  let mx = 0; for (const v of out) mx = Math.max(mx, v); for (let i = 0; i < out.length; i++) out[i] /= mx;
+  return out;
+}
+function liquidTextures(C){
+  const n = C.size, h = liquidNoise(n, C.seed, C.octaves);
+  const mk = fn => { const c = document.createElement('canvas'); c.width = c.height = n; const x = c.getContext('2d'), im = x.createImageData(n, n); fn(im.data); x.putImageData(im, 0, 0);
+    const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; return t; };
+  const normals = (src, k) => data => { for (let y = 0; y < n; y++) for (let x = 0; x < n; x++){
+    const dx = src[y*n+(x+1)%n] - src[y*n+(x+n-1)%n], dy = src[((y+1)%n)*n+x] - src[((y+n-1)%n)*n+x];
+    let nx = -dx*k, ny = -dy*k, nz = 1; const l = Math.hypot(nx, ny, nz); const i = (y*n+x)*4;
+    data[i] = (nx/l*0.5+0.5)*255; data[i+1] = (ny/l*0.5+0.5)*255; data[i+2] = (nz/l*0.5+0.5)*255; data[i+3] = 255; } };
+  const ripple = mk(normals(h, 6));
+  // lava: dark crust plates split by glowing orange cracks; the same height field gives the lava its own normal map
+  const crust = h.map(v => { const d = Math.abs(v - 0.5); return d < 0.07 ? 1 - d/0.07 : 0; });     // 1 on a crack, 0 on crust
+  const lavaMap = mk(data => { for (let i = 0; i < n*n; i++){ const k = crust[i], b = h[i];
+    data[i*4] = 40 + k*215 + b*20; data[i*4+1] = 14 + k*120; data[i*4+2] = 8 + k*18; data[i*4+3] = 255; } });
+  const lavaNormal = mk(normals(h.map((v, i) => v*0.6 + crust[i]*0.4), 5));
+  return {ripple, lavaMap, lavaNormal};
+}
+function liquidEnv(C, P){                           // a tiny equirect "tomb": dark vault, warm torch glows
+  const c = document.createElement('canvas'); c.width = C.w; c.height = C.h; const x = c.getContext('2d');
+  const g = x.createLinearGradient(0, 0, 0, C.h); g.addColorStop(0, P.top); g.addColorStop(0.5, P.mid); g.addColorStop(1, P.low);
+  x.fillStyle = g; x.fillRect(0, 0, C.w, C.h);
+  for (const [gx, gy, gr, col] of P.glows){
+    const r = gr*C.w, rg = x.createRadialGradient(gx*C.w, gy*C.h, 0, gx*C.w, gy*C.h, r);
+    rg.addColorStop(0, col); rg.addColorStop(1, 'rgba(0,0,0,0)'); x.fillStyle = rg; x.fillRect(gx*C.w - r, gy*C.h - r, 2*r, 2*r);
+  }
+  const t = new THREE.CanvasTexture(c); t.mapping = THREE.EquirectangularReflectionMapping; t.encoding = THREE.sRGBEncoding;
+  const pm = new THREE.PMREMGenerator(renderer), env = pm.fromEquirectangular(t).texture; pm.dispose(); t.dispose();
+  return env;
+}
+const LIQUID = (() => {
+  const hasLava = [...level.hazards, ...(level.boss ? level.boss.hazards : [])].some(h => h.kind === 'lava'), hasWater = level.biome === 'flooded';
+  const tx = liquidTextures(LIQUID_CFG.tex);
+  // the env map is a nicety: if PMREM fails on some device the liquids still read through color and emissive
+  const env = (P, used) => { if (!used) return null; try { return liquidEnv(LIQUID_CFG.env, P); } catch (e) { console.warn('liquid env map skipped:', e && e.message); return null; } };
+  const envWater = env(LIQUID_CFG.env.water, hasWater), envLava = env(LIQUID_CFG.env.lava, hasLava);
+  const mat = (K, map, normalMap, envMap) => { const m = new THREE.MeshStandardMaterial({color: K.color, roughness: K.roughness, metalness: K.metalness,
+    transparent: K.opacity < 1, opacity: K.opacity, depthWrite: K.opacity >= 1, emissive: K.emissive, emissiveIntensity: K.emissiveIntensity,
+    envMap, envMapIntensity: K.envIntensity, normalMap, normalScale: new THREE.Vector2(K.normalScale, K.normalScale)});
+    if (map){ m.map = map; m.emissiveMap = map; } return m; };
+  const water = mat(LIQUID_CFG.water, null, tx.ripple, envWater), lava = mat(LIQUID_CFG.lava, tx.lavaMap, tx.lavaNormal, envLava);
+  const rim = new THREE.MeshBasicMaterial({color: LIQUID_CFG.rim.color, transparent: true, opacity: LIQUID_CFG.rim.opacity, depthWrite: false});
+  return {water, lava, rim, tx, hasLava, hasWater,
+    // once per frame: scroll the shared textures and pulse the lava glow. A material takes its uv transform from its colour map,
+    // so the lava's crust and glow move together; only liquids present in the level are updated.
+    update(time){
+      const w = LIQUID_CFG.water, l = LIQUID_CFG.lava;
+      if (hasWater) tx.ripple.offset.set((time*w.scroll[0]) % 1, (time*w.scroll[1]) % 1);
+      if (hasLava){ tx.lavaMap.offset.set((time*l.scroll[0]) % 1, (time*l.scroll[1]) % 1);
+        lava.emissiveIntensity = l.emissiveIntensity * (1 + l.pulseAmp*Math.sin(time*l.pulseSpeed)); }
+    }};
+})();
+function liquidUV(geo, wsize, dsize, K){          // world-scale uvs so one shared tile size fits every mesh
+  const uv = geo.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i)*wsize*K.repeat, uv.getY(i)*dsize*K.repeat);
+  uv.needsUpdate = true; return geo;
+}
 // biome decor (item 6): geometry, material and height above the floor per kind; cosmetic, no collision
 const DECOR_LOOK = {
   urn:     {y: 0.3,  geo: () => new THREE.CylinderGeometry(0.22, 0.14, 0.6, 8), mat: toon({color:0xa86a3a})},
@@ -6528,12 +6634,13 @@ const DECOR_LOOK = {
   vine:    {y: 0.8,  geo: () => new THREE.BoxGeometry(0.08, 1.6, 0.08),         mat: toon({color:0x2f6a2a})},
   leaf:    {y: 0.1,  geo: () => new THREE.BoxGeometry(0.5, 0.04, 0.3),          mat: toon({color:0x4f9a3a})},
   crystal: {y: 0.45, geo: () => new THREE.OctahedronGeometry(0.3),              mat: new THREE.MeshStandardMaterial({color:0xcfefff, emissive:0x4aa8d8, emissiveIntensity:0.4, transparent:true, opacity:0.85})},
-  water:   {y: 0.02, geo: () => new THREE.BoxGeometry(2.4, 0.03, 2.4),          mat: new THREE.MeshStandardMaterial({color:0x2a7a9a, transparent:true, opacity:0.55})},
+  water:   {y: 0.02, geo: () => liquidUV(new THREE.BoxGeometry(2.4, 0.03, 2.4), 2.4, 2.4, LIQUID_CFG.water), mat: LIQUID.water},
   crack:   {y: 0.02, geo: () => new THREE.BoxGeometry(1.4, 0.03, 0.12),         mat: new THREE.MeshStandardMaterial({color:0x221000, emissive:0xff5a1a, emissiveIntensity:0.9})}
 };
 for (const d of biomeDecor(level, SEED)){
   const look = DECOR_LOOK[d.kind];
   if (!look) continue;
+  if (decorOnLava(d, [...level.hazards, ...(level.boss ? level.boss.hazards : [])], LIQUID_CFG.decorMargin)) continue;   // would show through the lava
   const m = new THREE.Mesh(look.geo(), look.mat);
   m.position.set(d.x, d.y + look.y, d.z);
   scene.add(m);
@@ -6707,7 +6814,6 @@ for (const tc of level.torches) {
 const hazardViews = [];
 const bladeMat = toon({color:0xffffff, map:bladeTex});
 const hubMat = toon({color:0xffffff, map:bladeTex});
-const lavaMat = toon({color:0xff5a10, emissive:0xff3000});
 const spikeMat = toon({color:0xb8b2a6, map:rockTexes[2], emissive:0x1a1408});
 const woodMat = toon({color:0x6b4a2a});
 const boxMat = toon({color:0x5b4a3a});
@@ -6883,9 +6989,12 @@ buildBossView();
       });
     });
   } else if (h.kind === 'lava') {
-    const c = fw(h, (h.u0+h.u1)/2, 0), len = h.u1-h.u0;
-    const m = new THREE.Mesh(new THREE.BoxGeometry(len, 0.1, h.v1-h.v0), lavaMat);
-    m.rotation.y = frameYaw(h); m.position.set(c.x, h.y + 0.02, c.z); scene.add(m);
+    const r = liquidRect(h), K = LIQUID_CFG.lava, g = new THREE.Group(); scene.add(g);   // a group so boss lava shows only in its phase
+    const m = new THREE.Mesh(liquidUV(new THREE.PlaneGeometry(r.len, r.wid), r.len, r.wid, K), LIQUID.lava);
+    m.rotation.order = 'YXZ'; m.rotation.set(-Math.PI/2, r.yaw, 0); m.position.set(r.cx, r.y, r.cz); g.add(m);
+    const R = LIQUID_CFG.rim, rim = new THREE.Mesh(new THREE.PlaneGeometry(r.len + 2*R.width, r.wid + 2*R.width), LIQUID.rim);   // thin lighter lip, render only
+    rim.rotation.order = 'YXZ'; rim.rotation.set(-Math.PI/2, r.yaw, 0); rim.position.set(r.cx, h.y + R.lift, r.cz); g.add(rim);
+    addView(h, g, () => {});
   } else if (h.kind === 'spikes') {
     const spikes = [];
     const n = Math.max(3, Math.round((h.v1-h.v0)/0.5));
@@ -8504,6 +8613,7 @@ const SHOT = QS.has('shot');
 function frame(now){
   const realDt = Math.min((now-last)/1000, 0.05); last = now;
   const dt = photo.on ? 0 : realDt; t += dt; FRAME_DT = dt;
+  LIQUID.update(t);
 
   const fx = -Math.sin(theta), fz = -Math.cos(theta), rx = -fz, rz = fx;
   if (won) camDrag.dx = camDrag.dy = 0;   // no stale drag after a restart
@@ -8599,6 +8709,7 @@ function frame(now){
   requestAnimationFrame(frame);
 }
 refreshCosmetics();   // after SAVE_KEY exists: reads the saved wardrobe at page load
+renderer.compile(scene, cam);   // build every shader (lava's is large) now, not the first time it scrolls into view
 requestAnimationFrame(frame);
 
 // intro popup and first-open banner

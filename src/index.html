@@ -5729,7 +5729,12 @@ function attackerStepSim(lv, sim, dt){
 //   feet: the attacker's own y when the sim gives one (a.y, e.g. airborne after a fall), else the floor under it (pitY over a pit).
 //   hitR: flat reach; radius/height: vertical sizes; floorMargin: a slab top must clear the attacker's feet by this to count
 //   as a floor between (so the floor it stands on never blocks); sampleStep: spacing of the floor checks along the line.
-const BOOMERANG_CFG = {hitR: 1.0, radius: 0.3, height: 1.8, pitY: -4, floorMargin: 0.05, sampleStep: 0.4};
+const BOOMERANG_CFG = {throwY: 1.3, hitR: 1.0, radius: 0.3, height: 1.8, pitY: -4, floorMargin: 0.05, sampleStep: 0.4};
+// the throw height is anchored to the floor under the hero (not his jump height), so a throw mid-jump still flies at body height
+function boomerangThrowY(lv, sim, p){
+  const g = groundAtSim(lv, sim, p.x, p.z);
+  return (g === null ? p.y : g) + BOOMERANG_CFG.throwY;
+}
 function attackerFeetY(lv, sim, a){
   if (typeof a.y === 'number') return a.y;
   const g = groundAtSim(lv, sim, a.x, a.z);
@@ -6503,7 +6508,7 @@ function challengeResult(mine, theirs, name){
   return 'Dead heat with ' + name;
 }
 
-const TOMB = {GHOST_CFG, fixedSteps, packInput, unpackInput, encodeGhost, decodeGhost, ghostFromSave, ghostIsBetter, ghostTrim, CHALLENGE_CFG, challengeName, challengeQuery, challengeParse, challengeLink, challengeResult, MOMENTUM, ATTACKER_CFG, BOOMERANG_CFG, boomerangHitSim, attackerFeetY, attackerInitSim, attackerStepSim, ATTACKERS, attackerKindOf, rivalFor, rivalInitSim, rivalStepSim, biomeOf, generateLevel, mummyStartLunge, BOSS, bossLevel, bossKey, placeBoss, bossStepSim, bossHitSim, bossInsideSim, OBSTACLES, FAIR, dieSim, PUZZLE, puzzleOpen, puzzleMove, solvePuzzle, makePuzzle, COSMETICS, COSMETIC_DEFAULTS, cosmeticOwned, wornCosmetic, buyCosmetic, wearCosmetic, MODES, nextMode, TRIAL_CFG, TRIALS, trialLevel, trialAfter, trialUnlocked, ESCAPE, makeEscape, escapeArc, escapeStep, GEMS, placeGems, CURSES, CURSE_RULES, placeCurses, applyCurse, bankGems, SETS, SET_CFG, creditSet, setDots, STARS, starsFor, BADGES, BADGE_CFG, runStats, newBadges,
+const TOMB = {GHOST_CFG, fixedSteps, packInput, unpackInput, encodeGhost, decodeGhost, ghostFromSave, ghostIsBetter, ghostTrim, CHALLENGE_CFG, challengeName, challengeQuery, challengeParse, challengeLink, challengeResult, MOMENTUM, ATTACKER_CFG, BOOMERANG_CFG, boomerangThrowY, boomerangHitSim, attackerFeetY, attackerInitSim, attackerStepSim, ATTACKERS, attackerKindOf, rivalFor, rivalInitSim, rivalStepSim, biomeOf, generateLevel, mummyStartLunge, BOSS, bossLevel, bossKey, placeBoss, bossStepSim, bossHitSim, bossInsideSim, OBSTACLES, FAIR, dieSim, PUZZLE, puzzleOpen, puzzleMove, solvePuzzle, makePuzzle, COSMETICS, COSMETIC_DEFAULTS, cosmeticOwned, wornCosmetic, buyCosmetic, wearCosmetic, MODES, nextMode, TRIAL_CFG, TRIALS, trialLevel, trialAfter, trialUnlocked, ESCAPE, makeEscape, escapeArc, escapeStep, GEMS, placeGems, CURSES, CURSE_RULES, placeCurses, applyCurse, bankGems, SETS, SET_CFG, creditSet, setDots, STARS, starsFor, BADGES, BADGE_CFG, runStats, newBadges,
   RELICS, SLOTS, RELIC_UNLOCK, RELIC_CFG, RELIC_DEFAULTS, relicMods, slotCount, unlockedRelics, equippedRelics, gemWorth,
   SECRETS, placeSecrets, secretStepSim, segDist: segDistPt, segDistPt, KEYS, placeDoors, routeOKKeys, keyStepSim,
   LORE, LORE_CFG, loreSlot, loreComplete, placeTablet, tabletStepSim, SAVE_KEY_V1,
@@ -8453,7 +8458,7 @@ function throwBoomerang(cx, cy){
   const a = new THREE.Mesh(new THREE.BoxGeometry(0.9,0.12,0.22), mat); a.position.x = 0.35; a.rotation.y = 0.5;
   const b = new THREE.Mesh(new THREE.BoxGeometry(0.9,0.12,0.22), mat); b.position.x = -0.35; b.rotation.y = -0.5;
   mesh.add(a,b); scene.add(mesh);
-  boom = {mesh, x:p.x, y:p.y+1.3, z:p.z, dx, dz, state:'out'};
+  boom = {mesh, x:p.x, y:boomerangThrowY(level, SIM, p), z:p.z, dx, dz, state:'out'};
 }
 
 function updateBoomerang(dt){

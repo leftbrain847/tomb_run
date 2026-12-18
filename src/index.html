@@ -7869,9 +7869,35 @@ function playHero(name){
   const landing = heroCur === heroActs.hurdle && name !== 'hurdle';   // touchdown: cut to the ground clip fast
   a.reset().play(); if (heroCur) heroCur.crossFadeTo(a, landing ? HERO_ANIM.landFade : HERO_ANIM.fade, false); heroCur = a;
 }
+// ==== SLIDE LOOK BEGIN ====
+// J's UAT 2026-12-18 "slide doesn't work": the sim slid (slideT, p.h) but nothing drew it. The hero leans back and sinks while
+// SIM.slideT > 0 (lean in radians, sink in world units, ease = how fast the pose follows, per second), and the #slide button shows
+// pressed while sliding and dimmed while the cooldown runs.
+const SLIDE_LOOK = {lean: 1.15, sink: 0.45, ease: 14, activeBg: 'rgba(217,164,65,.55)', idleBg: 'rgba(255,255,255,.12)', coolOpacity: 0.45, activeScale: 0.92};
+function slideAmount(sliding, cur, dt, cfg = SLIDE_LOOK){
+  const goal = sliding ? 1 : 0, k = Math.min(1, cfg.ease * Math.max(0, dt));
+  const v = cur + (goal - cur) * k;
+  return Math.abs(goal - v) < 1e-3 ? goal : v;
+}
+function slidePose(amount, cfg = SLIDE_LOOK){ return {leanX: -cfg.lean * amount, dropY: -cfg.sink * amount}; }
+function slideButtonState(slideT, slideCool, cfg = SLIDE_LOOK){
+  const active = slideT > 0, cooling = !active && slideCool > 0;
+  return {active, cooling, bg: active ? cfg.activeBg : cfg.idleBg, opacity: cooling ? cfg.coolOpacity : 1, scale: active ? cfg.activeScale : 1};
+}
+// ==== SLIDE LOOK END ====
+let slideAmt = 0;
+function applySlideLook(dt){
+  slideAmt = slideAmount(SIM.slideT > 0, slideAmt, dt);
+  const po = slidePose(slideAmt);
+  if (heroGltf){ heroGltf.rotation.x = po.leanX; heroGltf.position.y = po.dropY; }
+  if (heroRig.root.visible){ heroRig.root.rotation.x = po.leanX; heroRig.root.position.y += po.dropY; }   // animateBody sets the bob each frame, so this runs after it
+  const b = slideButtonState(SIM.slideT, SIM.slideCool), el = document.getElementById('slide');
+  el.style.background = b.bg; el.style.opacity = b.opacity; el.style.transform = b.scale === 1 ? '' : 'scale(' + b.scale + ')';
+}
 function updateHero(m, dt){
   if (heroMixer) { playHero(!p.grounded ? 'hurdle' : (m > 0.1 ? 'jog' : 'idle')); heroMixer.update(dt); }   // pick the clip first, so the first grounded frame is not the hurdle pose
   else animateBody(heroRig, m, !p.grounded, dt);
+  applySlideLook(dt);
 }
 (function loadHero(){
   const L = new THREE.GLTFLoader();

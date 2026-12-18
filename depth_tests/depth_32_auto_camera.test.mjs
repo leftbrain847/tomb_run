@@ -6,7 +6,7 @@ import { loadTomb } from '../tests/helpers/tomb.mjs';
 
 const HTML = readFileSync(new URL('../src/index.html', import.meta.url), 'utf8');
 const a = HTML.indexOf('// ==== CAMERA CFG BEGIN ===='), b = HTML.indexOf('// ==== CAMERA CFG END ====');
-const names = 'CAMERA_CFG AUTO_CAM_CFG cameraSanitize cameraLoad cameraApplyPreset cameraPresetOf cameraRoute cameraRouteBuild cameraRouteReversed cameraRouteNearest cameraRouteAt cameraAutoYaw cameraWrapAngle cameraEaseAngle cameraAutoUpdate cameraAutoState cameraDesired'.split(' ');
+const names = 'CAMERA_CFG AUTO_CAM_CFG cameraSanitize cameraLoad cameraApplyPreset cameraPresetOf cameraRoute cameraRouteBuild cameraRouteReversed cameraRouteNearest cameraRouteAt cameraAutoYaw cameraWrapAngle cameraEaseAngle cameraAutoUpdate cameraAutoState cameraAutoSnapNext cameraPruneHeld cameraDesired'.split(' ');
 const C = new Function('const document = undefined, window = undefined, localStorage = undefined, THREE = undefined;\n' + HTML.slice(a, b) + '\nreturn {' + names.join(',') + '};')();
 const T = loadTomb();
 const AC = C.AUTO_CAM_CFG;
@@ -151,27 +151,87 @@ function truthPath(lv, from, to) {
   return path.reverse();
 }
 
-test('route direction matches the real walking direction on real levels and HANDMADE', () => {
-  const set = [T.HANDMADE, ...[2, 4, 7, 10, 15, 22, 30, 40].flatMap(n => [1, 7].map(sd => T.generateLevel(n, sd)))];
-  const angles = [];
-  for (const lv of set) {
-    const P = truthPath(lv, lv.checkpoints[0], lv.ruby); if (!P) continue;
-    const r = C.cameraRoute(lv);
+// every generated level 2..40 at seeds 1, 7 and 42, plus HANDMADE, walked both ways (the escape's return half uses the reversed route)
+const WALK_SET = [['HANDMADE', T.HANDMADE], ...Array.from({ length: 39 }, (_, i) => i + 2).flatMap(n => [1, 7, 42].map(sd => [n + '/' + sd, T.generateLevel(n, sd)]))];
+function walkAngles(back) {
+  const angles = [], bad = [], all = [];
+  for (const [name, lv] of WALK_SET) {
+    let P = truthPath(lv, lv.checkpoints[0], lv.ruby); if (!P) continue;
+    let r = C.cameraRoute(lv);
+    if (back) { P = P.slice().reverse(); r = C.cameraRouteReversed(r); }
     for (let i = 0; i < P.length - 1; i += 5) {
       const p = P[i], th = C.cameraAutoYaw(r, p.x, p.z); if (th === null) continue;
       let j = i; while (j < P.length - 1 && Math.hypot(P[j].x - p.x, P[j].z - p.z) < 3) j++;   // where the walker really heads next
       if (j === i) continue;
-      const w = Math.atan2(-(P[j].x - p.x), -(P[j].z - p.z));
-      angles.push(Math.abs(C.cameraWrapAngle(th - w)) * 180 / Math.PI);
+      const w = Math.atan2(-(P[j].x - p.x), -(P[j].z - p.z)), e = Math.abs(C.cameraWrapAngle(th - w)) * 180 / Math.PI;
+      const tag = name + ' (' + p.x.toFixed(1) + ', ' + p.z.toFixed(1) + ') ' + e.toFixed(0);
+      angles.push(e); all.push({ tag, e }); if (e > 90) bad.push(tag);
     }
   }
-  angles.sort((x, y) => x - y);
-  assert.ok(angles.length > 200, 'enough samples: ' + angles.length);
+  return { angles: angles.sort((x, y) => x - y), bad, all };
+}
+const WALK = { fwd: walkAngles(false), back: walkAngles(true) };
+if (process.env.CAM_STATS) for (const k of ['fwd', 'back']) { const A = WALK[k].angles, q = f => A[Math.floor(A.length * f)].toFixed(1); console.log(k, 'n', A.length, 'p50', q(.5), 'p90', q(.9), 'p99', q(.99), 'max', A[A.length - 1].toFixed(1), 'gt90', WALK[k].bad.join('; ')); }
+
+for (const [k, label] of [['fwd', 'forward'], ['back', 'escape return half']]) test('route direction matches the real walking direction, ' + label + ', on every level 2..40 x seeds 1, 7, 42 and HANDMADE', () => {
+  const { angles, bad } = WALK[k];
+  assert.ok(angles.length > 3000, 'enough samples: ' + angles.length);
   const p90 = angles[Math.floor(angles.length * 0.9)];
   assert.ok(p90 < 40, '90th percentile ' + p90.toFixed(1) + ' deg');
-  // a few samples at one tight turn (level 10 seed 1 near (-2.4, 12): the checkpoint line cuts the corner of a stairs-to-puzzle turn) reach ~98 deg; the room-centre route had 446 of them
-  const wrong = angles.filter(a => a > 90).length;
-  assert.ok(wrong <= angles.length * 0.01 && angles[angles.length - 1] < 110, 'samples facing the wrong way: ' + wrong + ' of ' + angles.length + ', worst ' + angles[angles.length - 1].toFixed(0));
+  // strict budget: no sample faces the wrong way (> 90 deg) except the one named spot below. Before rooms limited the search a hero
+  // beside an earlier leg's wall was matched to that leg (level 6 seed 1 room 3; level 6 seed 42 at (10.7, 12.9); levels 13..40
+  // seed 42 at (26, -3.2)). The exception: level 6 seed 1, the hall's side opening at x 3.5..5, z 6.5..9.5, where room 2's lower
+  // corner opens onto room 3, so the shortest walk cuts from the hall straight into room 3 while the route (and the camera) goes up
+  // to room 2's entry first (a layout quirk of that level, not the camera). At most 4 samples there, each direction; they reach
+  // 144 deg forward and 118 deg back, so the 110 deg cap holds everywhere else.
+  const named = s => /^6\/1 \(([\d.]+), ([\d.]+)\)/.exec(s), isHall = s => { const m = named(s); return !!m && +m[1] >= 3.5 && +m[1] <= 5 && +m[2] >= 6.5 && +m[2] <= 9.5; };
+  assert.deepEqual(bad.filter(s => !isHall(s)), [], 'samples facing the wrong way');
+  assert.ok(bad.length <= 4, 'level 6 seed 1 hall samples: ' + bad.join('; '));
+  const rest = WALK[k].all.filter(q => !isHall(q.tag)).map(q => q.e);
+  assert.ok(Math.max(...rest) < 110, 'worst outside the named spot ' + Math.max(...rest).toFixed(0) + ' deg');
+});
+
+test('rooms limit the nearest-point search: a hero beside an earlier leg is matched to its own room\'s leg', () => {
+  // a U-turn: leg 0 runs north up x = 0, leg 1 crosses east, leg 2 runs back south up x = 3.5; the end room sits beside leg 0, so
+  // a hero just inside its west wall is nearer leg 0 (1.2) than its own leg 2 (2.3)
+  const lv = { checkpoints: [{ x: 0, z: 0 }, { x: 0, z: -10 }, { x: 3.5, z: -10 }], ruby: { x: 3.5, z: 0 },
+    bounds: [{ name: 'start', x0: -1, x1: 0.9, z0: -9, z1: 1 }, { name: 'room_1', x0: -1, x1: 4.5, z0: -11, z1: -9 }, { name: 'end', x0: 1, x1: 4.5, z0: -9, z1: 1 }, { name: 'alcove', x0: 0.9, x1: 1, z0: -4, z1: -2 }] };
+  const r = C.cameraRoute(lv);
+  assert.deepEqual(r.rooms.map(q => q.segs), [[0, 1], [1, 2], [2]], 'start: legs 0-1, room_1: legs 1-2, end (the ruby, clamped): leg 2; the alcove is not a room');
+  assert.equal(C.cameraRouteNearest(r, 1.2, -3).x, 3.5, 'inside the end room: its own leg');
+  assert.equal(C.cameraRouteNearest({ ...r, rooms: [] }, 1.2, -3).x, 0, 'without rooms the whole route is searched and leg 0 wins');
+  assert.equal(C.cameraRouteNearest(r, 0.95, -3).x, 0, 'in no room (the alcove): falls back to the whole route');
+  assert.ok(fwd(C.cameraAutoYaw(r, 1.2, -3)).z > 0.7, 'the view faces south along leg 2, toward the ruby');
+  assert.ok(fwd(C.cameraAutoYaw({ ...r, rooms: [] }, 1.2, -3)).z < -0.9, '(the whole-route search would face back north up leg 0)');
+  const rb = C.cameraRouteReversed(r);
+  assert.deepEqual(rb.rooms.map(q => q.segs), [[2], [0, 1, 2], [0]], 'walked back (legs numbered from the ruby): each room has the leg arriving at its points and the one leaving');
+  assert.ok(fwd(C.cameraAutoYaw(rb, 1.2, -3)).z < -0.9, 'walked back, the same spot faces north');
+});
+
+test('look-ahead closer than minAimDist (circling the ruby) holds the view', () => {
+  assert.ok(AC.minAimDist >= 1.5);
+  const r = C.cameraRoute({ checkpoints: [{ x: 0, z: 0 }], ruby: { x: 0, z: -20 } });
+  assert.equal(C.cameraAutoYaw(r, 0.5, -19.5), null);
+  assert.equal(C.cameraAutoYaw(r, 1.2, -19.6), null);
+  assert.notEqual(C.cameraAutoYaw(r, 0, -10), null);
+});
+
+test('call site: the forward route is cameraRoute(level) and the escape route is its reverse, the game\'s own return line', () => {
+  assert.match(HTML, /const CAM_ROUTE = cameraRoute\(level\), CAM_ROUTE_BACK = cameraRouteReversed\(CAM_ROUTE\),/);
+  // the reversed route's points are makeEscape's path exactly (ruby, then the checkpoints back to the entrance) on every level from
+  // ESCAPE.minLevel; the escape is switched off in the game for now, so it is switched on here only to build the path
+  let n = 0;
+  const was = T.ESCAPE.enabled; T.ESCAPE.enabled = true;
+  try {
+    for (const [, lv] of WALK_SET) {
+      const E = T.makeEscape(lv); if (!E) continue; n++;
+      const f = C.cameraRoute(lv), b = C.cameraRouteReversed(f);
+      assert.deepEqual(f.pts[0], { x: lv.checkpoints[0].x, z: lv.checkpoints[0].z }, 'forward starts at the entrance');
+      assert.deepEqual(b.pts, E.path.map(q => ({ x: q.x, z: q.z })), 'back is the escape path, ruby to entrance');
+      assert.notDeepEqual(b.pts, f.pts);
+    }
+  } finally { T.ESCAPE.enabled = was; }
+  assert.ok(n > 100, 'escape levels checked: ' + n);
 });
 
 test('no route (the camp, an empty level): no auto direction, no turning', () => {
@@ -204,4 +264,27 @@ test('wiring in the frame loop: swipe, held finger, setting, real dt, photo mode
   assert.match(m[0], /CAM_ROUTE_BACK : CAM_ROUTE/);
   assert.match(m[0], /theta = au\.theta; pitch = au\.pitch/);
   assert.match(HTML, /const swiped = !!\(camDrag\.dx \|\| camDrag\.dy\);/);
+});
+
+test('respawn and restart snap the view along the route at the checkpoint, even right after a swipe', () => {
+  const r = C.cameraRoute(levels[0]), cp = levels[0].checkpoints[0], target = C.cameraAutoYaw(r, cp.x, cp.z);
+  const st = C.cameraAutoState(), base = { route: r, px: cp.x, pz: cp.z, dt: 1 / 60, tilt: 0.95, enabled: true };
+  C.cameraAutoUpdate(st, { theta: 0, pitch: 0.95 }, { ...base, touched: false });
+  C.cameraAutoUpdate(st, { theta: 1, pitch: 0.5 }, { ...base, touched: true });   // a swipe: auto is off for idleReturnS
+  C.cameraAutoSnapNext(st);
+  const cur = C.cameraAutoUpdate(st, { theta: target + 2, pitch: 0.5 }, { ...base, touched: false });
+  assert.ok(Math.abs(C.cameraWrapAngle(cur.theta - target)) < 1e-9 && cur.pitch === 0.95, 'snapped in one frame');
+  const resp = HTML.slice(HTML.indexOf('function respawn(reason){'), HTML.indexOf('function updateAttacker('));
+  assert.match(resp, /cameraAutoSnapNext\(camAuto\)/);
+  const rs = HTML.slice(HTML.indexOf('function restart(){'), HTML.indexOf('function restart(){') + 1200);
+  assert.match(rs, /permadeath\) \{[^\n]*\n\s*cameraAutoSnapNext\(camAuto\);/, 'hardcore restart (no respawn call) snaps too');
+});
+
+test('a camera finger whose pointerup was missed stops holding auto off', () => {
+  const ms = AC.heldStaleS * 1000, ptrs = new Map([[1, { t0: 0, tl: 0, drag: true }], [2, { t0: 0, tl: ms - 5, drag: true }], [3, { t0: 0, drag: false }]]);
+  assert.equal(C.cameraPruneHeld(ptrs, ms + 1), 2, 'the silent drag and the old still touch go');
+  assert.deepEqual([...ptrs.keys()], [2], 'a finger that moved recently stays held');
+  assert.match(HTML, /t0: now, tl: now, drag: false, dead: false/);
+  assert.match(HTML, /q\.x = e\.clientX; q\.y = e\.clientY; q\.tl = performance\.now\(\);/);
+  assert.match(HTML, /if \(cameraPruneHeld\(camPtrs, performance\.now\(\)\) && camPtrs\.size < 2\) camPinch = null;[^\n]*\n\s*if \(!photo\.on\) \{\n\s*const au = cameraAutoUpdate/);
 });

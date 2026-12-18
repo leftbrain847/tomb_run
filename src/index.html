@@ -6691,7 +6691,11 @@ const AUTO_CAM_CFG = {
   lookAheadDist: 7,     // route distance (units) ahead of the hero's nearest route point that the camera looks toward
   tauS: 0.45,           // exponential ease time constant (seconds) for yaw, and for tilt when auto returns
   idleReturnS: 2,       // seconds with no camera input before auto takes the view back
-  minAimDist: 0.05,     // a look-ahead point closer than this to the hero gives no direction (yaw holds)
+  minAimDist: 1.5,      // a look-ahead point closer than this to the hero gives no direction (yaw holds): circling the ruby must not spin the view
+  roomSegs: [0, 1],     // in a room, only the route legs starting at its own route points, offset by these (first, last), are searched: a room beside an earlier leg is not matched to it
+  roomSegsBack: [-1, 0],   // the same on the reversed route (the escape's return half): the leg arriving at the room's point and the one leaving it
+  roomNames: /^(start|end|room_\d+)$/,   // the level bounds that are rooms (not alcoves, secrets or obstacle pockets)
+  heldStaleS: 10,       // a camera finger with no event for this long counts as lifted (a missed pointerup must not hold auto off for good)
 };
 const cameraRouteBuild = pts => {
   const dist = [0];
@@ -6704,16 +6708,43 @@ function cameraRoute(lv){
   const add = q => { const l = pts[pts.length - 1]; if (q && Number.isFinite(q.x) && Number.isFinite(q.z) && (!l || Math.hypot(l.x - q.x, l.z - q.z) > 1e-6)) pts.push({x: q.x, z: q.z}); };
   for (const c of (lv && lv.checkpoints) || []) add(c);
   if (lv && lv.ruby) add(lv.ruby);
-  return cameraRouteBuild(pts);
+  const r = cameraRouteBuild(pts);
+  r.rects = ((lv && lv.bounds) || []).filter(b => AUTO_CAM_CFG.roomNames.test(String(b.name)));
+  r.rooms = cameraRouteRooms(r.rects, r, AUTO_CAM_CFG.roomSegs);
+  return r;
 }
-// the same line walked the other way (the escape's return half)
-const cameraRouteReversed = r => cameraRouteBuild(r.pts.slice().reverse());
-// the point of the route nearest to (x, z): {arc, x, z}
+// each room (rects: the level's room bounds) with the route legs walked in it: for each route point inside the room, the legs
+// from point index + offs[0] to + offs[1], clamped to the route. [{x0, x1, z0, z1, segs}]
+function cameraRouteRooms(rects, r, offs){
+  const nSeg = r.pts.length - 1; if (nSeg < 1) return [];
+  const out = [];
+  for (const b of rects || []){
+    const segs = new Set();
+    r.pts.forEach((q, i) => { if (q.x >= b.x0 && q.x <= b.x1 && q.z >= b.z0 && q.z <= b.z1) for (let k = i + offs[0]; k <= i + offs[1]; k++) segs.add(Math.max(0, Math.min(nSeg - 1, k))); });
+    if (segs.size) out.push({x0: b.x0, x1: b.x1, z0: b.z0, z1: b.z1, segs: [...segs].sort((u, v) => u - v)});
+  }
+  return out;
+}
+// the same line walked the other way (the escape's return half); its room legs use roomSegsBack
+const cameraRouteReversed = r => {
+  const b = cameraRouteBuild(r.pts.slice().reverse());
+  b.rects = r.rects; b.rooms = cameraRouteRooms(r.rects, b, AUTO_CAM_CFG.roomSegsBack);
+  return b;
+};
+// the point of the route nearest to (x, z): {arc, x, z}. Inside a room only that room's legs are searched (a U-turn level can
+// put an earlier leg just behind the wall); outside every room, or on a route without rooms, the whole route.
 function cameraRouteNearest(r, x, z){
   if (!r.pts.length) return null;
   if (r.pts.length === 1) return {arc: 0, x: r.pts[0].x, z: r.pts[0].z};
+  let segs = null;
+  for (const q of r.rooms || []){
+    if (x < q.x0 || x > q.x1 || z < q.z0 || z > q.z1) continue;
+    segs = segs || new Set();
+    for (const i of q.segs) segs.add(i);
+  }
   let best = Infinity, out = null;
   for (let i = 0; i + 1 < r.pts.length; i++){
+    if (segs && !segs.has(i)) continue;
     const a = r.pts[i], b = r.pts[i + 1], vx = b.x - a.x, vz = b.z - a.z, L2 = vx * vx + vz * vz || 1;
     const h = Math.max(0, Math.min(1, ((x - a.x) * vx + (z - a.z) * vz) / L2)), px = a.x + vx * h, pz = a.z + vz * h, d = Math.hypot(px - x, pz - z);
     if (d < best - 1e-12){ best = d; out = {arc: r.dist[i] + h * (r.dist[i + 1] - r.dist[i]), x: px, z: pz}; }
@@ -6757,6 +6788,14 @@ function cameraAutoUpdate(st, cur, inp, cfg = AUTO_CAM_CFG){
   return {theta, pitch};
 }
 const cameraAutoState = () => ({idle: Infinity, fresh: true});
+// after a respawn or a jump back to a checkpoint: the next frame snaps to the route there, whatever the last swipe was
+const cameraAutoSnapNext = st => { st.fresh = true; st.idle = Infinity; return st; };
+// drop camera pointers not heard from (down or move) for heldStaleS; returns how many were dropped
+function cameraPruneHeld(ptrs, now, cfg = AUTO_CAM_CFG){
+  let n = 0;
+  for (const [id, q] of ptrs) if (now - (q.tl ?? q.t0) > cfg.heldStaleS * 1000) { ptrs.delete(id); n++; }
+  return n;
+}
 // ==== CAMERA CFG END ====
 let camSet = cameraLoad((() => { try { return localStorage; } catch (e) { return null; } })());   // the player's per-device settings, validated
 const cam = new THREE.PerspectiveCamera(camSet.fov, innerWidth/innerHeight, 0.1, 200);
@@ -8191,7 +8230,7 @@ function updateWhip(){
   const a = SIM.swing.anchor, pos = whipLine.geometry.attributes.position;
   pos.setXYZ(0, SIM.p.x, SIM.p.y + 1.5, SIM.p.z); pos.setXYZ(1, a.x, a.y, a.z); pos.needsUpdate = true;
 }
-const CAM_ROUTE = cameraRoute(level), CAM_ROUTE_BACK = level.escape ? cameraRouteBuild(level.escape.path) : cameraRouteReversed(CAM_ROUTE), camAuto = cameraAutoState();   // the escape's own path runs ruby to entrance
+const CAM_ROUTE = cameraRoute(level), CAM_ROUTE_BACK = cameraRouteReversed(CAM_ROUTE), camAuto = cameraAutoState();   // the escape's return line (makeEscape's path, ruby to entrance) with the same room legs
 let won = false, theta = 0, pitch = camSet.tilt, t = 0, last = performance.now();
 let FRAME_DT = 0.016;
 let boom = null, note = "", noteT = 0, shownLabel = "", FRAMES = 0;
@@ -8342,6 +8381,7 @@ function respawn(reason){
   if (endlessDeath()) return;   // endless: out of lives
   if (weeklyDeath()) return;    // weekly expedition: out of lives (depth item 10)
   const cp = level.checkpoints[SIM.cp];
+  cameraAutoSnapNext(camAuto);   // back at a checkpoint: the view snaps along the route there
   attacker.aggro = false; attacker.x = level.attacker.x; attacker.z = level.attacker.z;
   if (boom) { scene.remove(boom.mesh); boom = null; }
   note = (reason ? reason + " - " : "") + "back to " + checkpointLabel(cp.name); noteT = 2.5;
@@ -8450,7 +8490,7 @@ const camEl = renderer.domElement;
 camEl.addEventListener('pointerdown', e => {
   const now = performance.now();
   for (const [id, q] of camPtrs) if (cameraStale(q, now)) camPtrs.delete(id);   // a missed pointerup must not block throws for good
-  const q = {x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t0: now, drag: false, dead: false};
+  const q = {x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t0: now, tl: now, drag: false, dead: false};
   const first = camPtrs.size === 1 ? [...camPtrs.values()][0] : null;
   camPtrs.set(e.pointerId, q);
   try { camEl.setPointerCapture(e.pointerId); } catch (err) {}
@@ -8458,7 +8498,7 @@ camEl.addEventListener('pointerdown', e => {
 });
 camEl.addEventListener('pointermove', e => {
   const q = camPtrs.get(e.pointerId); if (!q) return;
-  const dx = e.clientX - q.x, dy = e.clientY - q.y; q.x = e.clientX; q.y = e.clientY;
+  const dx = e.clientX - q.x, dy = e.clientY - q.y; q.x = e.clientX; q.y = e.clientY; q.tl = performance.now();
   if (camPinch && camPtrs.size === 2) {
     const d = cameraPinchDistance(camPinch.dist0, camPinch.span0, camTouchSpan());
     if (photo.on) photo.dist = clamp(d, PHOTO_CFG.minDist, PHOTO_CFG.maxDist); else { camSet.distance = d; PHOTO_CFG.gameDist = d; syncCamPanel(); }
@@ -8563,6 +8603,7 @@ function restart(){
   beginRun();
   attacker.alive = true; attacker.grp.visible = true;
   if (SIM.permadeath) {   // hardcore: a fresh run, not a death (respawn would end it)
+    cameraAutoSnapNext(camAuto);
     attacker.aggro = false; attacker.x = level.attacker.x; attacker.z = level.attacker.z;
     if (boom) { scene.remove(boom.mesh); boom = null; }
     note = '';
@@ -9342,6 +9383,7 @@ function frame(now){
   const swiped = !!(camDrag.dx || camDrag.dy);
   if (swiped) { const d = cameraDragDelta(camDrag.dx, camDrag.dy, camSet); theta += d.dTheta; pitch = cameraPitchClamp(pitch + d.dPitch); camDrag.dx = camDrag.dy = 0; }
   // auto camera: follows the route (backwards in the escape's return half); a swipe or key look overrides, auto eases back after AUTO_CAM_CFG.idleReturnS
+  if (cameraPruneHeld(camPtrs, performance.now()) && camPtrs.size < 2) camPinch = null;   // a finger whose pointerup was missed stops counting as held
   if (!photo.on) {
     const au = cameraAutoUpdate(camAuto, {theta, pitch}, {route: SIM.phase === 'escape' ? CAM_ROUTE_BACK : CAM_ROUTE, px: SIM.p.x, pz: SIM.p.z, dt: realDt, touched: swiped || cxIn !== 0 || cyIn !== 0 || [...camPtrs.values()].some(q => q.drag || q.dead), enabled: camSet.auto && !CAMP_MODE, tilt: camSet.tilt});
     theta = au.theta; pitch = au.pitch;

@@ -317,3 +317,33 @@ test('a slide-jump leaves the slide for the hurdle clip with the slide fade-out'
   assert.equal(P.heroCurName, 'hurdle');
   const sa = P.heroActs.slide; assert.ok(sa.getEffectiveWeight() > 0 && sa.getEffectiveWeight() < 1, 'fading, not cut');
 });
+
+test('no slide, no lift: after load a plain jump and jog never lift walter or run the lift code', () => {
+  const { H, P, baseY } = walterPage();
+  assert.equal(P.heroActs.slide.enabled, false, 'the slide action starts disabled');
+  let worldUpdates = 0; const orig = H.root.updateMatrixWorld.bind(H.root);
+  H.root.updateMatrixWorld = f => { worldUpdates++; return orig(f); };
+  const p = P.env.p;
+  for (let i = 0; i < 60; i++){ p.grounded = !(i >= 10 && i < 40); P.updateHero(1, FDT); assert.equal(H.root.position.y, baseY, 'frame ' + i + ' (' + P.heroCurName + ')'); }
+  assert.ok(['hurdle', 'jog'].every(n => P.heroActs[n].getEffectiveWeight() >= 0), 'clips ran');
+  assert.equal(worldUpdates, 0, 'the lift code did not run');
+});
+
+test('the hold lands exactly on holdAt (no overshoot frame), and the held pose is low: hips under 0.3 m, head under 0.9', () => {
+  const C = L.SLIDE_CLIP_CFG;
+  for (const dt of [1 / 20, 1 / 60]){
+    const { H, P, baseY } = walterPage(), S = P.env.SIM, sa = P.heroActs.slide, held = [];
+    S.slideT = T.MOVES.slide.dur;
+    for (let t = 0; t < T.MOVES.slide.dur - dt; t += dt){
+      P.updateHero(0, dt);
+      assert.ok(sa.time <= C.holdAt + 1e-9, `clip time ${sa.time} never passes holdAt`);
+      if (sa.time === C.holdAt){ const r = skinLow(H); held.push({ hips: new THREE.Vector3().setFromMatrixPosition(H.hips.matrixWorld).y - baseY, head: r.head - baseY }); }
+    }
+    assert.ok(held.length >= 2, 'several held frames at dt ' + dt);
+    for (const h of held){
+      assert.ok(Math.abs(h.hips - held[0].hips) < 1e-9 && Math.abs(h.head - held[0].head) < 1e-9, `held pose does not move: ${h.head} vs ${held[0].head}`);
+      assert.ok(h.hips < 0.3, 'hips low: ' + h.hips.toFixed(3));
+      assert.ok(h.head < T.MOVES.slide.height && h.head > 0.45, 'head under the slide height, not lying flat: ' + h.head.toFixed(3));
+    }
+  }
+});

@@ -7943,7 +7943,8 @@ function heroLoadClips(animations){
     if (restY !== null && tr && HERO_ANIM.lockClips.includes(c.name)) tr.values = new Float32Array(lockRootValues(tr.values, restY));
     if (tr && c.name === SLIDE_CLIP_CFG.clip && SLIDE_CLIP_CFG.lockRoot) tr.values = new Float32Array(slideRootValues(tr.values));
     const act = heroMixer.clipAction(c);
-    if (c.name === SLIDE_CLIP_CFG.clip){ act.setLoop(THREE.LoopOnce, 1); act.clampWhenFinished = true; }
+    // a fresh action is enabled with weight 1 before it ever plays; off until playHero's reset(), so the ground lift never runs unasked
+    if (c.name === SLIDE_CLIP_CFG.clip){ act.setLoop(THREE.LoopOnce, 1); act.clampWhenFinished = true; act.enabled = false; }
     heroActs[c.name] = act;
   }
 }
@@ -7977,8 +7978,11 @@ function updateHero(m, dt){
   if (heroMixer) {
     const C = SLIDE_CLIP_CFG, sa = heroActs[C.clip];
     playHero(heroClipFor(slideLive(SIM) && !!sa, p.grounded, m > 0.1));   // pick the clip first, so the first grounded frame is not the hurdle pose
+    // hold the low pose until the sim slide ends: the step that would pass holdAt is slowed to land on it, so no overshoot frame is drawn
+    const hold = !!sa && heroCur === sa && !sa.paused && sa.time + dt * sa.timeScale >= C.holdAt;
+    if (hold) sa.timeScale = dt > 0 ? Math.max(0, C.holdAt - sa.time) / dt : 0;
     heroMixer.update(dt);
-    if (sa && heroCur === sa && sa.time >= C.holdAt){ sa.time = C.holdAt; sa.paused = true; }   // hold the low pose until the sim slide ends
+    if (hold){ sa.time = C.holdAt; sa.paused = true; sa.timeScale = C.timeScale; }
   }
   else animateBody(heroRig, m, !p.grounded, dt);
   applySlideLook(dt, false);

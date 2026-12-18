@@ -6336,6 +6336,62 @@ function trialUnlocked(kind, cleared){
   return cleared + TRIAL_CFG.unlockAhead >= OBSTACLES[kind].minLevel;
 }
 
+// ==== UNLOCK ALL BEGIN ====
+// Unlock everything (testing): a view over the real progress, never a write to it. The toggle's own state lives under
+// UNLOCK_CFG.storageKey, apart from the real save (SAVE_KEY_V1) and the cleared level (PROGRESS_KEY). Pure: the tables
+// come in as arguments, so depth_tests/depth_32_unlock_all.test.mjs loads this block alone.
+const UNLOCK_CFG = {label: 'Unlock everything (testing)', storageKey: 'tomb_run_unlock_all_v1', default: false, mark: 'testing'};
+// the toggle's state: on, plus the relic and cosmetic picks made under unlock (null until the player picks)
+function unlockSanitize(raw){
+  const r = (raw && typeof raw === 'object') ? raw : {};
+  const equipped = Array.isArray(r.equipped) ? r.equipped.filter(x => typeof x === 'string') : null;
+  const worn = (r.worn && typeof r.worn === 'object' && !Array.isArray(r.worn)) ? {...r.worn} : null;
+  return {on: typeof r.on === 'boolean' ? r.on : UNLOCK_CFG.default, equipped, worn};
+}
+// storage may be null (no localStorage): then the default state, off
+function unlockLoad(storage){
+  try { return unlockSanitize(JSON.parse(storage.getItem(UNLOCK_CFG.storageKey))); } catch (e) { return unlockSanitize(null); }
+}
+function unlockSave(storage, state){
+  try { storage.setItem(UNLOCK_CFG.storageKey, JSON.stringify(unlockSanitize(state))); return true; } catch (e) { return false; }
+}
+// everything the view unlocks: every relic, cosmetic and badge, the last map level, and the star total that gives every relic slot
+function unlockCatalog(t){
+  const cosmetics = [];
+  for (const slot of Object.keys(t.COSMETICS)) for (const id of Object.keys(t.COSMETICS[slot])) cosmetics.push(slot + '.' + id);
+  return {
+    levels: Math.max(...t.MAP.nodes.map(n => n.levels[1])),
+    stars: Math.max(0, ...t.SLOTS.perStars, ...Object.values(t.RELIC_UNLOCK)),
+    relics: Object.keys(t.RELICS), cosmetics, badges: t.BADGES.map(b => b.id)
+  };
+}
+// the progress the game reads for unlocks. real = {save, cleared, stars}. Off: the real progress, unchanged. On: an unlocked
+// copy. The copy is only read, never saved: nothing granted by the toggle reaches the real save.
+function effectiveProgress(real, state, cat){
+  if (!state || !state.on) return {save: real.save, cleared: real.cleared, stars: real.stars};
+  const sv = real.save, rel = sv.relics || {owned: [], equipped: []}, cos = sv.cosmetics || {owned: [], worn: {}};
+  const equipped = (state.equipped !== null ? state.equipped : (rel.equipped || [])).filter(id => cat.relics.includes(id));
+  const pick = Object.fromEntries(Object.entries(state.worn || {}).filter(([slot, id]) => cat.cosmetics.includes(slot + '.' + id)));
+  const badges = {...(sv.badges || {})};
+  for (const id of cat.badges) if (!badges[id]) badges[id] = UNLOCK_CFG.mark;
+  return {
+    save: {...sv,
+      relics: {owned: [...new Set([...(rel.owned || []), ...cat.relics])], equipped},
+      cosmetics: {owned: [...new Set([...(cos.owned || []), ...cat.cosmetics])], worn: {...(cos.worn || {}), ...pick}},
+      badges},
+    cleared: Math.max(real.cleared, cat.levels),
+    stars: Math.max(real.stars, cat.stars)
+  };
+}
+// the toggle's state changes; the caller saves it under UNLOCK_CFG.storageKey, never in the real save
+function unlockSetOn(state, on){ return {...unlockSanitize(state), on: !!on}; }
+function unlockSetEquipped(state, ids, cat){ return {...unlockSanitize(state), equipped: ids.filter(id => cat.relics.includes(id))}; }
+function unlockSetWorn(state, slot, id, cat){
+  const s = unlockSanitize(state);
+  return cat.cosmetics.includes(slot + '.' + id) ? {...s, worn: {...(s.worn || {}), [slot]: id}} : s;
+}
+// ==== UNLOCK ALL END ====
+
 // ---- ghost racing (depth item 22). Pure. A run is its inputs, one packed entry per fixed sim step. The render side
 // records the steps it ran; a stored best run is replayed through a second sim in lockstep with the live one.
 const GHOST_CFG = {
@@ -6477,6 +6533,10 @@ const TOMB = {GHOST_CFG, fixedSteps, packInput, unpackInput, encodeGhost, decode
   BEAM, beamReflect, beamTrace, beamMove, solveBeams, beamPath, makeBeams, pickBeamRoom, buildBeamRoom, beamInitSim, beamFrameSim, beamCellSim, beamBlockedSim, beamStepSim, resolveMode, modeCredits, dailyCredit, trialRecordAfter, creditSetFor, gemsToCredit, badgeHaves, endStarsFor, isRelicId, normalizeRelics, FINDABLE_GEM_KINDS, journalGemKinds, hzPhase};
 
 // ==== LEVEL GEN END ====
+// unlock wiring (outside the generator block: it reads localStorage and the save). Pure parts are in UNLOCK ALL above.
+const UNLOCK_CAT = unlockCatalog({RELICS, SLOTS, RELIC_UNLOCK, COSMETICS, MAP, BADGES});
+const unlockStore = (() => { try { return localStorage; } catch (e) { return null; } })();
+let unlockState = unlockLoad(unlockStore);
 const QS = new URLSearchParams(location.search);
 const LEVEL_NO = Math.max(1, parseInt(QS.get('level'), 10) || 1);
 const DAILY_RUN = QS.get('daily') === '1';
@@ -6492,6 +6552,11 @@ const CAMP_MODE = QS.get('camp') === '1';   // ?camp=1 loads the base camp (dept
 const level = TEST_LV || (TRIAL_KIND ? trialLevel(TRIAL_KIND) : CAMP_MODE ? CAMP : (LEVEL_NO > 1 ? generateLevel(LEVEL_NO, SEED, {lore: savedLore()}) : HANDMADE));
 const PROGRESS_KEY = 'tomb_run_cleared';
 function clearedLevel(){ try { return parseInt(localStorage.getItem(PROGRESS_KEY), 10) || 0; } catch (e) { return 0; } }
+// the progress the game reads for unlocks (levels, map, moves, relics, wardrobe, journal badges, trials); see UNLOCK ALL above
+function unlockView(){
+  const sv = loadSave();
+  return effectiveProgress({save: sv, cleared: clearedLevel(), stars: starTotals(sv)}, unlockState, UNLOCK_CAT);
+}
 
 const G = 28, JUMP = 9, SPEED = 6.5;
 const clamp = (v,a=-1,b=1) => Math.max(a, Math.min(b, v));
@@ -7615,7 +7680,7 @@ function paintOutfit(root, outfitId){
   });
 }
 function refreshCosmetics(){
-  const s = loadSave();
+  const s = unlockView().save;
   for (const slot of Object.keys(COSMETIC_DEFAULTS)) wornIds[slot] = wornCosmetic(s, slot);
   wearHat();
   paintOutfit(heroRig.root, wornIds.outfit);
@@ -7639,7 +7704,7 @@ function updateTrail(dt, moving){
   }
 }
 function renderWardrobe(box){
-  const s = loadSave();
+  const s = unlockView().save;
   box.textContent = '';
   const head = document.createElement('div');
   head.textContent = 'Wallet: ' + (s.wallet || 0);
@@ -7653,6 +7718,10 @@ function renderWardrobe(box){
       card.textContent = it.name + (owned ? '' : ' - ' + it.cost + ' wallet') + (worn ? ' [worn]' : '');
       card.addEventListener('click', e => {
         e.stopPropagation();
+        if (unlockState.on){   // unlock view: wear only; nothing is bought or written to the real save
+          unlockState = unlockSetWorn(unlockState, slot, id, UNLOCK_CAT); unlockSave(unlockStore, unlockState);
+          refreshCosmetics(); renderWardrobe(box); return;
+        }
         const cur = loadSave();
         if (!cosmeticOwned(cur, slot, id)){
           const r = buyCosmetic(cur, slot, id);
@@ -7720,7 +7789,7 @@ function openWorldMap(){
     document.body.appendChild(box);
   }
   box.textContent = '';
-  const sv = loadSave(), st = mapState(clearedLevel(), starTotals(sv));
+  const sv = loadSave(), uv = unlockView(), st = mapState(uv.cleared, uv.stars);
   const NS = 'http://www.w3.org/2000/svg', byId = Object.fromEntries(MAP.nodes.map(n => [n.id, n]));
   const svg = document.createElementNS(NS, 'svg');
   svg.setAttribute('viewBox', '0 0 100 100'); svg.setAttribute('width', '100%'); svg.style.maxHeight = '70vh';
@@ -7869,10 +7938,10 @@ function pillarHit(x,z,pad){
 // segDist is declared once, in the generator block (a second declaration in this script would replace it)
 
 // the relics a run starts with: equipped in the save, owned, within the slot count
-function startMoves(){ try { const s = loadSave(); return unlockedMoves(starTotals(s), clearedLevel()); } catch (e) { return []; } }
+function startMoves(){ try { const v = unlockView(); return unlockedMoves(v.stars, v.cleared); } catch (e) { return []; } }
 // the slide button follows the save: re-checked on restart and after a win, not only at page load (depth item 13 fix)
 function syncSlideButton(){ document.getElementById('slide').hidden = !startMoves().includes('slide'); }
-function startRelics(){ try { const s = loadSave(); return equippedRelics(s, starTotals(s)); } catch (e) { return []; } }
+function startRelics(){ try { const v = unlockView(); return equippedRelics(v.save, v.stars); } catch (e) { return []; } }
 // the rival races at the speed of your best time on this level (depth item 19); no best time, no race
 function rivalTimeFor(){
   try { const g = loadSave().ghosts[LEVEL_NO + ':' + SEED]; return g && g.t ? g.t * ATTACKERS.rivalBestScale : null; } catch (e) { return null; }
@@ -8242,6 +8311,15 @@ const camUI = {sliders: {}};
     cb.addEventListener('change', () => { camSet[k] = cb.checked; applyCamSet({tilt: false}); });
     row.append(cb, lab); panel.appendChild(row); camUI.inv[k] = cb;
   });
+  // the testing toggle (UNLOCK ALL block): its own key, applied on the next level select, map, wardrobe or run
+  const ur = document.createElement('div'); ur.className = 'row';
+  const ucb = document.createElement('input'); ucb.type = 'checkbox'; ucb.id = 'unlock_all'; ucb.checked = unlockState.on;
+  const ulab = document.createElement('label'); ulab.htmlFor = ucb.id; ulab.style.width = 'auto'; ulab.textContent = UNLOCK_CFG.label;
+  ucb.addEventListener('change', () => {
+    unlockState = unlockSetOn(unlockState, ucb.checked); unlockSave(unlockStore, unlockState);
+    showToast(UNLOCK_CFG.label + (ucb.checked ? ': on' : ': off') + '. Real progress is not changed.');
+  });
+  ur.append(ucb, ulab); panel.appendChild(ur);
   const rs = document.createElement('button'); rs.type = 'button'; rs.textContent = 'Reset to default';
   rs.addEventListener('click', () => { camSet = cameraSanitize(null); applyCamSet(); });
   const cl = document.createElement('button'); cl.type = 'button'; cl.textContent = 'Close';
@@ -8846,12 +8924,13 @@ function journalTab(name){
     if (!rows.length){ const p = document.createElement('div'); p.textContent = 'No levels cleared yet.'; box.appendChild(p); }
     else box.appendChild(t);
   } else if (name === 'badges'){
-    const earned = BADGES.filter(b => sv.badges && sv.badges[b.id]);
+    const bv = unlockView().save.badges || {};   // unlock view: every badge shows as earned, marked with UNLOCK_CFG.mark
+    const earned = BADGES.filter(b => bv[b.id]);
     const p = document.createElement('div'); p.textContent = earned.length + ' of ' + BADGES.length + ' earned'; box.appendChild(p);
     const t = document.createElement('table');
     t.innerHTML = '<tr><th>Badge</th><th>Earned</th></tr>';
     for (const b of BADGES){
-      const day = sv.badges && sv.badges[b.id], tr = document.createElement('tr');
+      const day = bv[b.id], tr = document.createElement('tr');
       tr.innerHTML = '<td></td><td></td>';
       if (day){ tr.children[0].textContent = b.name + ' - ' + b.desc; tr.children[1].textContent = day; }
       else { tr.children[0].className = 'unknown'; tr.children[0].textContent = '???'; tr.children[1].className = 'unknown'; tr.children[1].textContent = 'locked'; }
@@ -8910,7 +8989,7 @@ document.getElementById('photoexit').addEventListener('click', e => { e.stopProp
 document.getElementById('lvljournal').addEventListener('click', e => { e.stopPropagation(); openJournal(); });
 // ---- relics screen (depth item 3): owned relics as buttons; tap to equip into a free slot, tap again to take off
 function renderRelics(box){
-  const s = loadSave(), stars = starTotals(s), slots = slotCount(stars);
+  const v = unlockView(), s = v.save, stars = v.stars, slots = slotCount(stars);
   const rel = normalizeRelics(s.relics);
   const owned = new Set([...unlockedRelics(stars), ...rel.owned]);
   const eq = equippedRelics(s, stars);
@@ -8927,7 +9006,13 @@ function renderRelics(box){
     card.addEventListener('click', e => {
       e.stopPropagation();
       const next = on ? eq.filter(x => x !== id) : (eq.length < slots ? [...eq, id] : eq);
-      s.relics = {owned: rel.owned, equipped: next}; writeSave(s); renderRelics(box);
+      if (unlockState.on){   // unlock view: the pick goes under the toggle's key; the real save keeps its own equipped list
+        unlockState = unlockSetEquipped(unlockState, next, UNLOCK_CAT); unlockSave(unlockStore, unlockState);
+      } else {
+        const cur = loadSave();
+        cur.relics = {owned: normalizeRelics(cur.relics).owned, equipped: next}; writeSave(cur);
+      }
+      renderRelics(box);
     });
     box.appendChild(card);
   }
@@ -8956,7 +9041,7 @@ document.getElementById('lvlmode').addEventListener('click', e => {
 // the trials list: each obstacle shows its lock, streak and best clean time; an unlocked one starts its trial
 document.getElementById('lvltrials').addEventListener('click', e => {
   e.stopPropagation();
-  const box = document.getElementById('trialbox'), sv = loadSave(), cleared = clearedLevel();
+  const box = document.getElementById('trialbox'), sv = loadSave(), cleared = unlockView().cleared;
   box.textContent = '';
   box.style.display = box.style.display === 'flex' ? 'none' : 'flex';
   if (box.style.display !== 'flex') return;

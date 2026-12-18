@@ -6,7 +6,7 @@ import { loadTomb } from '../tests/helpers/tomb.mjs';
 
 const HTML = readFileSync(new URL('../src/index.html', import.meta.url), 'utf8');
 const a = HTML.indexOf('// ==== CAMERA CFG BEGIN ===='), b = HTML.indexOf('// ==== CAMERA CFG END ====');
-const names = 'CAMERA_CFG AUTO_CAM_CFG cameraSanitize cameraLoad cameraApplyPreset cameraPresetOf cameraRoute cameraRouteBuild cameraRouteReversed cameraRouteNearest cameraRouteAt cameraAutoYaw cameraWrapAngle cameraEaseAngle cameraAutoUpdate cameraAutoState cameraAutoSnapNext cameraPruneHeld cameraDesired'.split(' ');
+const names = 'CAMERA_CFG AUTO_CAM_CFG cameraSanitize cameraLoad cameraApplyPreset cameraPresetOf cameraRoute cameraRouteBuild cameraRouteReversed cameraRouteNearest cameraRouteAt cameraAutoYaw cameraWrapAngle cameraEaseAngle cameraAutoUpdate cameraAutoState cameraAutoSnapNext cameraHeld cameraStale cameraDesired'.split(' ');
 const C = new Function('const document = undefined, window = undefined, localStorage = undefined, THREE = undefined;\n' + HTML.slice(a, b) + '\nreturn {' + names.join(',') + '};')();
 const T = loadTomb();
 const AC = C.AUTO_CAM_CFG;
@@ -182,7 +182,9 @@ for (const [k, label] of [['fwd', 'forward'], ['back', 'escape return half']]) t
   // beside an earlier leg's wall was matched to that leg (level 6 seed 1 room 3; level 6 seed 42 at (10.7, 12.9); levels 13..40
   // seed 42 at (26, -3.2)). The exception: level 6 seed 1, the hall's side opening at x 3.5..5, z 6.5..9.5, where room 2's lower
   // corner opens onto room 3, so the shortest walk cuts from the hall straight into room 3 while the route (and the camera) goes up
-  // to room 2's entry first (a layout quirk of that level, not the camera). At most 4 samples there, each direction; they reach
+  // to room 2's entry first. That is a known generator layout class (rooms that are not neighbours on the route overlapping or
+  // opening onto each other; about 0.4% of random seeds, e.g. 15/183173120, 38/1129530880), being fixed in a separate generator PR;
+  // in this walk set it turns the view past 90 deg only at 6/1. At most 4 samples there, each direction; they reach
   // 144 deg forward and 118 deg back, so the 110 deg cap holds everywhere else.
   const named = s => /^6\/1 \(([\d.]+), ([\d.]+)\)/.exec(s), isHall = s => { const m = named(s); return !!m && +m[1] >= 3.5 && +m[1] <= 5 && +m[2] >= 6.5 && +m[2] <= 9.5; };
   assert.deepEqual(bad.filter(s => !isHall(s)), [], 'samples facing the wrong way');
@@ -258,7 +260,7 @@ test('auto: turning it on later eases, a dt of 0 does not move, a swipe or setti
 test('wiring in the frame loop: swipe, held finger, setting, real dt, photo mode', () => {
   const m = HTML.match(/if \(!photo\.on\) \{\n\s*const au = cameraAutoUpdate\([^\n]*\n[^\n]*\n\s*\}/);
   assert.ok(m, 'auto runs only when photo mode is off');
-  assert.match(m[0], /touched: swiped \|\| cxIn !== 0 \|\| cyIn !== 0 \|\| \[\.\.\.camPtrs\.values\(\)\]\.some\(q => q\.drag \|\| q\.dead\)/);
+  assert.match(m[0], /touched: swiped \|\| cxIn !== 0 \|\| cyIn !== 0 \|\| cameraHeld\(camPtrs, performance\.now\(\)\), enabled/);
   assert.match(m[0], /enabled: camSet\.auto/);
   assert.match(m[0], /dt: realDt/);
   assert.match(m[0], /CAM_ROUTE_BACK : CAM_ROUTE/);
@@ -280,11 +282,26 @@ test('respawn and restart snap the view along the route at the checkpoint, even 
   assert.match(rs, /permadeath\) \{[^\n]*\n\s*cameraAutoSnapNext\(camAuto\);/, 'hardcore restart (no respawn call) snaps too');
 });
 
-test('a camera finger whose pointerup was missed stops holding auto off', () => {
-  const ms = AC.heldStaleS * 1000, ptrs = new Map([[1, { t0: 0, tl: 0, drag: true }], [2, { t0: 0, tl: ms - 5, drag: true }], [3, { t0: 0, drag: false }]]);
-  assert.equal(C.cameraPruneHeld(ptrs, ms + 1), 2, 'the silent drag and the old still touch go');
-  assert.deepEqual([...ptrs.keys()], [2], 'a finger that moved recently stays held');
+test('a camera finger silent for heldStaleS stops holding auto off but is kept, and its next move holds again', () => {
+  const ms = AC.heldStaleS * 1000, ptrs = new Map([[1, { t0: 0, tl: 0, drag: true }]]);
+  assert.equal(C.cameraHeld(ptrs, ms), true, 'a drag heard from within heldStaleS holds the view');
+  assert.equal(C.cameraHeld(ptrs, ms + 1), false, 'silent past heldStaleS (a missed pointerup, or a finger held still): auto may come back');
+  assert.equal(ptrs.size, 1, 'the pointer is not deleted');
+  ptrs.get(1).tl = ms + 50;   // its next pointermove
+  assert.equal(C.cameraHeld(ptrs, ms + 60), true, 'moving again holds the view again');
+  assert.equal(C.cameraHeld(new Map([[2, { t0: 0, tl: 0, dead: true }]]), 5), true, 'a pinch finger holds too');
+  assert.equal(C.cameraHeld(new Map([[3, { t0: 0, tl: 0 }]]), 5), false, 'a plain touch (not yet a drag) does not');
   assert.match(HTML, /t0: now, tl: now, drag: false, dead: false/);
-  assert.match(HTML, /q\.x = e\.clientX; q\.y = e\.clientY; q\.tl = performance\.now\(\);/);
-  assert.match(HTML, /if \(cameraPruneHeld\(camPtrs, performance\.now\(\)\) && camPtrs\.size < 2\) camPinch = null;[^\n]*\n\s*if \(!photo\.on\) \{\n\s*const au = cameraAutoUpdate/);
+  assert.match(HTML, /q\.x = e\.clientX; q\.y = e\.clientY; q\.tl = performance\.now\(\);\n\s*if \(camPinch && camPtrs\.size === 2\)/, 'every move, pinch moves included, refreshes tl');
+  assert.doesNotMatch(HTML, /cameraPruneHeld/);
+  // nothing outside camUp clears camPinch, so a pinch released after a long still hold still saves its distance
+  assert.equal((HTML.match(/\n\s+(if \([^\n]*\) )?camPinch = null;/g) || []).length, 1, 'only camUp clears the pinch');
+  assert.match(HTML, /if \(wasPinch && !camPinch && !photo\.on\) applyCamSet\(\{tilt: false\}\);/);
+});
+
+test('cameraStale counts from the last event: a drag held over staleMs is not dropped when a second finger lands', () => {
+  const st = C.CAMERA_CFG.gesture.staleMs;
+  assert.equal(C.cameraStale({ t0: 0, tl: st + 100 }, st + 200), false);
+  assert.equal(C.cameraStale({ t0: 0, tl: 100 }, st + 101), true);
+  assert.equal(C.cameraStale({ t0: 1000 }, 1000 + st + 1), true, 'a pointer without tl falls back to t0');
 });

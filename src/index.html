@@ -6679,7 +6679,7 @@ const cameraIsDrag = (q, cfg = CAMERA_CFG) => Math.hypot(q.x - q.x0, q.y - q.y0)
 const cameraIsTap = (q, now, released = true, cfg = CAMERA_CFG) => released && !q.dead && !q.drag && !cameraIsDrag(q, cfg) && now - q.t0 < cfg.drag.tapMs;
 // the second finger starts a pinch only if it landed close in time to the first and the first is not mid-drag or cancelled
 const cameraCanPinch = (first, second, cfg = CAMERA_CFG) => !first.dead && !first.drag && !cameraIsDrag(first, cfg) && Math.abs(second.t0 - first.t0) <= cfg.gesture.pinchWindowMs;
-const cameraStale = (q, now, cfg = CAMERA_CFG) => now - q.t0 > cfg.gesture.staleMs;
+const cameraStale = (q, now, cfg = CAMERA_CFG) => now - (q.tl ?? q.t0) > cfg.gesture.staleMs;   // from its last event, so a long drag is not dropped
 // STEP 1 of the camera update: where the camera wants to be and look. Pure, so a later "pull in before a wall" step can hook between this and cameraApply.
 // p: the player, (fx, fz): the view heading, R: distance, pitch: elevation angle, h: look height above the feet
 function cameraDesired(p, fx, fz, R, pitch, h, cfg = CAMERA_CFG){
@@ -6695,7 +6695,7 @@ const AUTO_CAM_CFG = {
   roomSegs: [0, 1],     // in a room, only the route legs starting at its own route points, offset by these (first, last), are searched: a room beside an earlier leg is not matched to it
   roomSegsBack: [-1, 0],   // the same on the reversed route (the escape's return half): the leg arriving at the room's point and the one leaving it
   roomNames: /^(start|end|room_\d+)$/,   // the level bounds that are rooms (not alcoves, secrets or obstacle pockets)
-  heldStaleS: 10,       // a camera finger with no event for this long counts as lifted (a missed pointerup must not hold auto off for good)
+  heldStaleS: 10,       // a dragging or pinching finger with no event for this long stops holding auto off (a missed pointerup must not block auto for good); it is kept, and its next move holds again
 };
 const cameraRouteBuild = pts => {
   const dist = [0];
@@ -6790,11 +6790,11 @@ function cameraAutoUpdate(st, cur, inp, cfg = AUTO_CAM_CFG){
 const cameraAutoState = () => ({idle: Infinity, fresh: true});
 // after a respawn or a jump back to a checkpoint: the next frame snaps to the route there, whatever the last swipe was
 const cameraAutoSnapNext = st => { st.fresh = true; st.idle = Infinity; return st; };
-// drop camera pointers not heard from (down or move) for heldStaleS; returns how many were dropped
-function cameraPruneHeld(ptrs, now, cfg = AUTO_CAM_CFG){
-  let n = 0;
-  for (const [id, q] of ptrs) if (now - (q.tl ?? q.t0) > cfg.heldStaleS * 1000) { ptrs.delete(id); n++; }
-  return n;
+// is a camera finger holding the view (dragging or pinching) and heard from (down or move) within heldStaleS? Nothing is deleted:
+// a finger held still past heldStaleS only lets auto back in, and its next move (which refreshes tl) holds the view again
+function cameraHeld(ptrs, now, cfg = AUTO_CAM_CFG){
+  for (const q of ptrs.values()) if ((q.drag || q.dead) && now - (q.tl ?? q.t0) <= cfg.heldStaleS * 1000) return true;
+  return false;
 }
 // ==== CAMERA CFG END ====
 let camSet = cameraLoad((() => { try { return localStorage; } catch (e) { return null; } })());   // the player's per-device settings, validated
@@ -9383,9 +9383,8 @@ function frame(now){
   const swiped = !!(camDrag.dx || camDrag.dy);
   if (swiped) { const d = cameraDragDelta(camDrag.dx, camDrag.dy, camSet); theta += d.dTheta; pitch = cameraPitchClamp(pitch + d.dPitch); camDrag.dx = camDrag.dy = 0; }
   // auto camera: follows the route (backwards in the escape's return half); a swipe or key look overrides, auto eases back after AUTO_CAM_CFG.idleReturnS
-  if (cameraPruneHeld(camPtrs, performance.now()) && camPtrs.size < 2) camPinch = null;   // a finger whose pointerup was missed stops counting as held
   if (!photo.on) {
-    const au = cameraAutoUpdate(camAuto, {theta, pitch}, {route: SIM.phase === 'escape' ? CAM_ROUTE_BACK : CAM_ROUTE, px: SIM.p.x, pz: SIM.p.z, dt: realDt, touched: swiped || cxIn !== 0 || cyIn !== 0 || [...camPtrs.values()].some(q => q.drag || q.dead), enabled: camSet.auto && !CAMP_MODE, tilt: camSet.tilt});
+    const au = cameraAutoUpdate(camAuto, {theta, pitch}, {route: SIM.phase === 'escape' ? CAM_ROUTE_BACK : CAM_ROUTE, px: SIM.p.x, pz: SIM.p.z, dt: realDt, touched: swiped || cxIn !== 0 || cyIn !== 0 || cameraHeld(camPtrs, performance.now()), enabled: camSet.auto && !CAMP_MODE, tilt: camSet.tilt});
     theta = au.theta; pitch = au.pitch;
   }
   if (photo.on) photoZoom(realDt);

@@ -4362,6 +4362,16 @@ function biomeWeight(biome, kind){ const b = BIOMES[biome]; const w = b && b.wei
 
 // A room is a rectangle in its own frame: u runs along dir from its near-end centre O, v across the width.
 // layout(N, rng, relax) returns the room list; assemble() turns rooms into a level.
+// Rooms that are not next to each other on the route (J's approval 2026-12-18 2:13 pm): the wall pieces between two rooms are
+// dropped only toward a route neighbour, so two rooms that are not neighbours always keep both facing walls. Before, any room
+// whose footprint lay within the 0.3 opening probe lost its wall, so two non-neighbour rooms close together opened onto a
+// floorless strip under 0.3 m wide that a fast step could jump, onto a floor up to 8 m higher. genLayout now keeps every room
+// at least minGap away from every room that is not its neighbour (both axes: a corner too), so both walls fit between them.
+// minGap > WALL_CFG.thick (0.4: a one-sided wall's box is drawn wholly on its far side, so a closer room would have a wall box
+// standing on its floor) and > the 0.3 opening probe (so no wall toward a non-neighbour is ever dropped).
+const ROOM_GAP_CFG = {minGap: 0.5};
+// footprints a and b (axis-aligned rects) closer than minGap on both axes (a corner within minGap too); touching or overlapping included
+const roomsTooClose = (a, b, g = ROOM_GAP_CFG.minGap) => a.x0 < b.x1 + g && b.x0 < a.x1 + g && a.z0 < b.z1 + g && b.z0 < a.z1 + g;
 function genLayout(N, rng, relax){
   const rnd = (a,b) => a + rng()*(b-a);
   const biome = biomeOf(N);
@@ -4430,6 +4440,7 @@ function genLayout(N, rng, relax){
       const cand = {type, O, dir, perp, w, l:len, base, rise, steps, kinds, top: base + rise};
       const fp = footprint(cand);
       if (rooms.some(o => overlaps(fp, footprint(o)))) continue;
+      if (rooms.some(o => o !== prev && roomsTooClose(fp, footprint(o)))) continue;   // not a neighbour: keep minGap away
       if (!opensInto(fp, footprint(prev))) continue;
       pending.length = 0; pending.push(...pendTry);
       R = cand;
@@ -4440,6 +4451,7 @@ function genLayout(N, rng, relax){
   const arena = bossLevel(N) > 0;   // a boss level ends in a bigger arena (depth item 21)
   const endPl = {type:'plaza', O: W(prev, prev.l, 0), dir: prev.dir, perp: prev.perp, w: arena ? BOSS.arena.w : 7, l: arena ? BOSS.arena.l : 6, base: prev.top, top: prev.top, kinds: [], boss: arena};
   if (rooms.some(o => overlaps(footprint(endPl), footprint(o)))) return null;
+  if (rooms.some(o => o !== prev && roomsTooClose(footprint(endPl), footprint(o)))) return null;
   if (!opensInto(footprint(endPl), footprint(prev))) return null;
   rooms.push(endPl);
   if (pending.length) return null;
@@ -4457,10 +4469,12 @@ function assemble(N, rng, rooms, opts = {}){
   const alcoveRects = [];
   rooms.forEach(R => R.zones = []);
   // obstacles, zone by zone
-  // a wall point is solid unless another room opens onto it (the same probe the wall pieces use)
+  // a wall opens only toward a route neighbour (the room before or after it); never toward any other room (ROOM_GAP_CFG)
+  const neighbour = (i, j) => Math.abs(i - j) === 1;
+  // a wall point is solid unless a neighbour room opens onto it (the same probe the wall pieces use)
   const solidAt = (R, idx) => (u, sg) => {
     const m = RW(R, u, sg*R.w/2), probe = {x: m.x + R.perp.x*sg*0.3, z: m.z + R.perp.z*sg*0.3};
-    return !rooms.some((o, j) => j !== idx && inside(footprint(o), probe.x, probe.z));
+    return !rooms.some((o, j) => neighbour(j, idx) && inside(footprint(o), probe.x, probe.z));
   };
   rooms.forEach((R, idx) => {
     R.pits = [];
@@ -4533,7 +4547,7 @@ function assemble(N, rng, rooms, opts = {}){
       for (let k=0; k<=PIECES; k++) ts.push(k/PIECES);
       const mouthTs = [];   // where an alcove mouth edge falls on this side
       const line = alongX ? sd.a.z : sd.a.x;   // the side's own coordinate across its run
-      for (const r of [...rooms.filter(o => o !== R).map(footprint), ...alcoveRects]){
+      for (const r of [...rooms.filter((o, j) => neighbour(j, idx)).map(footprint), ...alcoveRects]){
         const isAlc = alcoveRects.includes(r), lo = alongX ? r.z0 : r.x0, hi = alongX ? r.z1 : r.x1;
         // only a rect that reaches this side matters (a room across the side, within the 0.3 probe; an alcove opening onto it)
         if (isAlc ? !(Math.abs(lo - line) < 1e-6 || Math.abs(hi - line) < 1e-6) : !(line >= lo - 0.31 && line <= hi + 0.01)) continue;
@@ -4547,7 +4561,7 @@ function assemble(N, rng, rooms, opts = {}){
         const pb = {x: sd.a.x + (sd.b.x-sd.a.x)*t1, z: sd.a.z + (sd.b.z-sd.a.z)*t1};
         const m = {x: sd.a.x + (sd.b.x-sd.a.x)*tm, z: sd.a.z + (sd.b.z-sd.a.z)*tm};
         const probe = {x: m.x + sd.n.x*0.3, z: m.z + sd.n.z*0.3};
-        if (rooms.some(o => o !== R && inside(footprint(o), probe.x, probe.z))) continue;
+        if (rooms.some((o, j) => neighbour(j, idx) && inside(footprint(o), probe.x, probe.z))) continue;
         if (alcoveRects.some(a => inside(a, m.x + sd.n.x*0.05, m.z + sd.n.z*0.05))) continue;   // the mouth lies on the alcove's edge: look just into it
         // a piece ending at an alcove mouth is flagged like the alcove's side walls (see there)
         const atMouth = mouthTs.some(t => Math.abs(t - t0) < 1e-9 || Math.abs(t - t1) < 1e-9);
@@ -6024,20 +6038,40 @@ function wallPathNearestSim(lv, sim, x0, z0, x1, z1){
   }
   return best;
 }
-function canMoveSim(lv, sim, x, z, grounded, ox, oz){
+// Step robustness (J's approval 2026-12-18 2:13 pm, the floorless-strip bug). subStep: a move from (ox, oz) is checked against the
+// bounds (and, on the ground, the floor) every subStep metres along its path, not only at its end, so a step at a low frame rate
+// (6.5 m/s x 0.05 s, more when sliding) can't jump a strip of no floor. stepUp: a floor whose top is more than stepUp above the
+// feet is a face the body can't move into (stairs rise 0.5 a step), and the body lands on (snaps up onto) a floor only when its
+// feet were at most stepUp below that floor's top when the step began: it never climbs onto a higher floor from deep below.
+const STEP_CFG = {subStep: 0.1, stepUp: 0.55};
+// is (x, z) a floor too high to step onto from feet at y? (y undefined: not checked)
+const stepFaceSim = (lv, sim, x, z, y) => { if (y === undefined) return false; const g = groundAtSim(lv, sim, x, z); return g !== null && g > y + STEP_CFG.stepUp; };
+// is the straight path from (ox, oz) to (x, z) inside the bounds, under no face too high (and over floor, when grounded) at every
+// subStep along it?
+function stepPathOKSim(lv, sim, ox, oz, x, z, grounded, y){
+  const n = Math.ceil(Math.hypot(x - ox, z - oz) / STEP_CFG.subStep);
+  for (let k = 1; k < n; k++){
+    const px = ox + (x - ox)*k/n, pz = oz + (z - oz)*k/n;
+    if (!inBoundsSim(lv, px, pz) || (grounded && groundAtSim(lv, sim, px, pz) === null) || stepFaceSim(lv, sim, px, pz, y)) return false;
+  }
+  return true;
+}
+// y: the body's feet (optional); when given, a floor more than STEP_CFG.stepUp above them blocks like a wall
+function canMoveSim(lv, sim, x, z, grounded, ox, oz, y){
   return inBoundsSim(lv, x, z) && !pillarHitSim(lv, x, z, 0.3) &&
-    (!grounded || groundAtSim(lv, sim, x, z) !== null) && !blockedSim(lv, sim, x, z) && wallClearSim(lv, sim, x, z, ox, oz);
+    (!grounded || groundAtSim(lv, sim, x, z) !== null) && !blockedSim(lv, sim, x, z) && wallClearSim(lv, sim, x, z, ox, oz) &&
+    !stepFaceSim(lv, sim, x, z, y) && (ox === undefined || stepPathOKSim(lv, sim, ox, oz, x, z, grounded, y));
 }
 // one axis of a move: the full step if it is free; if only a wall stops it, the largest part of it that keeps the body
 // off the wall (so the body ends against the wall, not up to a step short of it)
 function moveAxisSim(lv, sim, p, dx, dz, grounded){
   const nx = p.x + dx, nz = p.z + dz;
-  if (canMoveSim(lv, sim, nx, nz, grounded, p.x, p.z)){ p.x = nx; p.z = nz; return true; }
+  if (canMoveSim(lv, sim, nx, nz, grounded, p.x, p.z, p.y)){ p.x = nx; p.z = nz; return true; }
   if (!(dx || dz) || !(inBoundsSim(lv, nx, nz) && !pillarHitSim(lv, nx, nz, 0.3) && (!grounded || groundAtSim(lv, sim, nx, nz) !== null) && !blockedSim(lv, sim, nx, nz))) return false;
   let lo = 0, hi = 1;
   for (let i = 0; i < 6; i++){
     const m = (lo + hi) / 2;
-    if (canMoveSim(lv, sim, p.x + dx*m, p.z + dz*m, grounded, p.x, p.z)) lo = m; else hi = m;
+    if (canMoveSim(lv, sim, p.x + dx*m, p.z + dz*m, grounded, p.x, p.z, p.y)) lo = m; else hi = m;
   }
   if (lo > 0){ p.x += dx*lo; p.z += dz*lo; return true; }
   return false;
@@ -6352,7 +6386,9 @@ function simStep(lv, sim, input, dt){
   }
   if (slideJumping && !p.grounded) sim.carry = MOMENTUM.slideJumpCarry;
   p.vy -= PHYS.G*M.gravityMult*dt; p.y += p.vy*dt;
-  if (p.vy <= 0 && p.y <= gy + 0.6) { p.y = gy; p.vy = 0; p.grounded = true; } else p.grounded = false;
+  // land when falling onto the floor, or within 0.6 above it; but only onto a floor the feet started this step no more than
+  // STEP_CFG.stepUp below (a body under a higher floor stays under it: it never climbs up onto it from deep below)
+  if (p.vy <= 0 && p.y <= gy + 0.6 && y0 >= gy - STEP_CFG.stepUp) { p.y = gy; p.vy = 0; p.grounded = true; } else p.grounded = false;
   if (sim.swing){   // the swing sets the body's place: a smooth slide from the start to the far floor, with a lift
     const S = sim.swing, k = Math.min(1, (sim.t - S.t0) / S.dur), e = k*k*(3 - 2*k);
     const nx = S.from.x + (S.to.x - S.from.x)*e, nz = S.from.z + (S.to.z - S.from.z)*e;

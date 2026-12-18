@@ -6486,7 +6486,7 @@ const UNLOCK_CFG = {
   note: 'Testing mode: nothing you do is saved',           // shown under the toggle while it is on
   offNote: 'off: progress saves again from the next run',
   applyNote: 'Moves apply now; relics and wardrobe apply from the next run.',
-  reloadNote: 'Testing mode was on for this run: reload, then change the mode'
+  reloadNote: 'Testing mode is holding this run\'s saves: reload, then change the mode'
 };
 // the toggle's state: on, plus the picks made under unlock (null until the player picks): relics, wardrobe, mode, mute.
 // All of it lives under UNLOCK_CFG.storageKey, so the picks reach the next run (every way into a run reloads the page).
@@ -6513,6 +6513,9 @@ function progressWritesAllowed(runUnlocked, state, stored){
   return !runUnlocked && !unlockSanitize(state).on && !unlockSanitize(stored).on;
 }
 // the mode and mute a page uses: under the toggle, its own picks (when made); otherwise the real save's
+// Restart starts a new run in the same page: if the toggle went off since this page loaded (here or in another tab), it
+// reloads instead, so the new run loads with the toggle off and can save ("progress saves again from the next run")
+function unlockRestartReloads(runUnlocked, stored){ return !!runUnlocked && !unlockSanitize(stored).on; }
 function unlockMode(state, realMode){ const s = unlockSanitize(state); return s.on && s.mode !== null ? s.mode : realMode; }
 function unlockMuted(state, realMuted){ const s = unlockSanitize(state); return s.on && s.muted !== null ? s.muted : !!realMuted; }
 // everything the view unlocks: every relic, cosmetic and badge, the last map level, and the star total that gives every relic slot
@@ -7966,6 +7969,8 @@ function pillarHit(x,z,pad){
 function startMoves(){ try { const v = unlockView(); return unlockedMoves(v.stars, v.cleared); } catch (e) { return []; } }
 // the slide button follows the save: re-checked on restart and after a win, not only at page load (depth item 13 fix)
 function syncSlideButton(){ document.getElementById('slide').hidden = !startMoves().includes('slide'); }
+// the same check for the whip button (the unlock toggle, restart and a win call both)
+function syncWhipButton(){ document.getElementById('whip').hidden = !startMoves().includes('whip'); }
 function startRelics(){ try { const v = unlockView(); return equippedRelics(v.save, v.stars); } catch (e) { return []; } }
 // the rival races at the speed of your best time on this level (depth item 19); no best time, no race
 function rivalTimeFor(){
@@ -8346,7 +8351,7 @@ const camUI = {sliders: {}};
   ucb.addEventListener('change', () => {
     unlockUpdate(st => unlockSetOn(st, ucb.checked));
     showUnlockNote();
-    SIM.moves = new Set(startMoves()); syncSlideButton();   // the moves show at once; the rest applies from the next run
+    SIM.moves = new Set(startMoves()); syncSlideButton(); syncWhipButton();   // the moves show at once; the rest applies from the next run
     showToast(UNLOCK_CFG.label + ': ' + (ucb.checked ? UNLOCK_CFG.note : UNLOCK_CFG.offNote) + '. ' + UNLOCK_CFG.applyNote);
   });
   ur.append(ucb, ulab); panel.appendChild(ur); panel.appendChild(unote);
@@ -8374,8 +8379,9 @@ function syncCamPanel(){
 applyCamSet({save: false});
 const overlay = document.getElementById('over');
 function restart(){
+  if (unlockRestartReloads(RUN_UNLOCKED, unlockLoad(unlockStore))){ location.reload(); return; }   // toggle off since load: the next run is a fresh page
   won = false; SIM = createSim(level, {respawn: true, relics: startRelics(), mode: RUN_MODE}); p = SIM.p; SIM.rival = rivalInitSim(level, rivalTimeFor()); SIM.moves = new Set(startMoves());
-  syncSlideButton();
+  syncSlideButton(); syncWhipButton();
   beginRun();
   attacker.alive = true; attacker.grp.visible = true;
   if (SIM.permadeath) {   // hardcore: a fresh run, not a death (respawn would end it)
@@ -8469,7 +8475,7 @@ function saveWinGems(){
     if (RUN_MODE === 'hardcore'){ s.hc = s.hc || {}; s.hc[key] = {...(s.hc[key] || {}), stars: best}; }
     else s.levels[key][field] = best;
     writeSave(s);
-    if (rewards.length) showToast('Relic unlocked: ' + rewards.map(id => RELICS[id].name).join(', '));
+    if (rewards.length && realWritesAllowed()) showToast('Relic unlocked: ' + rewards.map(id => RELICS[id].name).join(', '));
   } catch (e) { /* a save problem must never stop the game loop */ }
 }
 // best stars per level number (the best across seeds), and their total
@@ -8572,7 +8578,7 @@ function recordTrialCrossing(){
     const rec = trialRecordAfter(RUN_MODE, old, TRIAL_KIND, crossing);
     if (rec.passed && !old.passed){
       const reward = TRIALS[TRIAL_KIND].reward;
-      if (!s.relics.owned.includes(reward)) { s.relics.owned.push(reward); showToast('Relic unlocked: ' + RELICS[reward].name); }
+      if (!s.relics.owned.includes(reward)) { s.relics.owned.push(reward); if (realWritesAllowed()) showToast('Relic unlocked: ' + RELICS[reward].name); }
     }
     s.trials[TRIAL_KIND] = rec;
     writeSave(s);
@@ -8621,7 +8627,7 @@ function onWin(){
   saveWinGems();
   renderStars();
   checkBadges();
-  syncSlideButton();
+  syncSlideButton(); syncWhipButton();
   if (ENDLESS_MODE){   // endless: straight on to the next depth (depth item 11)
     const adv = endlessAdvance();
     overlay.children[0].textContent = 'Depth ' + LEVEL_NO + ' cleared';
@@ -8698,7 +8704,7 @@ function saveLore(id){
     const s = loadSave(), f = LORE.find(x => x.id === id);
     if (!f || s.lore.includes(id)) return;
     s.lore.push(id); writeSave(s);
-    if (loreComplete(s.lore, f.temple)) showToast('Secret route revealed for the ' + f.temple + ' temple');
+    if (realWritesAllowed() && loreComplete(s.lore, f.temple)) showToast('Secret route revealed for the ' + f.temple + ' temple');
   } catch (e) { /* a save problem must never stop the game loop */ }
 }
 const tabletView = level.tablet ? (() => {

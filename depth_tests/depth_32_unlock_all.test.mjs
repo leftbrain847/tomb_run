@@ -36,7 +36,7 @@ const BLOCK = HTML.slice(a, b);
 const BADGE_HELPER_STUBS = 'const crossed = () => () => false, clearedNumbers = () => [], saveDeathTotal = () => 0, saveGemTotal = () => 0, threeStarNumbers = () => [], inRange = () => false;';
 const TABLES = [BADGE_HELPER_STUBS, 'RELICS', 'SLOTS', 'RELIC_UNLOCK', 'COSMETICS', 'MAP', 'BADGES'].map(s => s.startsWith('const crossed') ? s : declSrc(s)).join('\n');
 const MAP_FN = declSrc('mapState');
-const names = 'UNLOCK_CFG unlockSanitize unlockLoad unlockSave unlockCatalog effectiveProgress unlockSetOn unlockSetEquipped unlockSetWorn unlockSetMode unlockSetMuted unlockMode unlockMuted progressWritesAllowed'.split(' ');
+const names = 'UNLOCK_CFG unlockSanitize unlockLoad unlockSave unlockCatalog effectiveProgress unlockSetOn unlockSetEquipped unlockSetWorn unlockSetMode unlockSetMuted unlockMode unlockMuted unlockRestartReloads progressWritesAllowed'.split(' ');
 const U = new Function(TABLES + '\n' + MAP_FN + '\n' + BLOCK + '\nreturn {mapState, ' + names.join(', ') + ', RELICS, SLOTS, RELIC_UNLOCK, COSMETICS, BADGES, MAP};')();
 const CFG = U.UNLOCK_CFG;
 
@@ -66,8 +66,8 @@ function handlerBody(from, anchor){
 // toggle is read from storage, RUN_UNLOCKED is snapshotted, RUN_MODE and the mute setting are read, as in the page.
 const HARNESS_FNS = ['defaultSave', 'loadSave', 'normalizeRelics', 'isRelicId', 'writeSave', 'clearedLevel', 'cosmeticsOf',
   'cosmeticOwned', 'buyCosmetic', 'wearCosmetic', 'wornCosmetic', 'saveWeeklyBest', 'starTotals', 'slotCount', 'unlockedRelics',
-  'equippedRelics', 'resolveMode', 'nextMode', 'realWritesAllowed', 'unlockUpdate', 'unlockView', 'startRelics', 'setMuted', 'checkBadges'];
-const HARNESS_CONSTS = ['COSMETIC_DEFAULTS', 'STARS', 'MODES', 'MODE_ORDER'];
+  'equippedRelics', 'resolveMode', 'nextMode', 'unlockedMoves', 'startMoves', 'syncSlideButton', 'syncWhipButton', 'realWritesAllowed', 'unlockUpdate', 'unlockView', 'startRelics', 'setMuted', 'checkBadges'];
+const HARNESS_CONSTS = ['COSMETIC_DEFAULTS', 'STARS', 'MODES', 'MODE_ORDER', 'MOVES'];
 const KEY_LINES = [
   lineSrc(/^const SAVE_KEY_V1 = [^\n]*$/m, 'SAVE_KEY_V1'), lineSrc(/^const SAVE_KEY = SAVE_KEY_V1;[^\n]*$/m, 'SAVE_KEY'),
   lineSrc(/^const PROGRESS_KEY = [^\n]*$/m, 'PROGRESS_KEY')
@@ -83,6 +83,8 @@ const LOAD_LINES = [
 ];
 // the win path's cleared-level line (the only progress write outside writeSave)
 const WIN_LINE = lineSrc(/^  if \(!DAILY_RUN && realWritesAllowed\(\)\)[^\n]*$/m, 'win line');
+// restart()'s first line: the reload when the toggle went off since this page loaded
+const RESTART_LINE = lineSrc(/^  if \(unlockRestartReloads\([^\n]*$/m, 'restart reload line');
 // the click handlers, as the page wrote them
 const MODE_BODY = handlerBody("document.getElementById('lvlmode').addEventListener('click', e => {", 'unlockUpdate(st => unlockSetMode(');
 const RELIC_BODY = handlerBody("card.addEventListener('click', e => {", 'unlockUpdate(st => unlockSetEquipped(');
@@ -90,28 +92,31 @@ const WARDROBE_BODY = handlerBody("card.addEventListener('click', e => {", 'unlo
 const TOGGLE_BODY = handlerBody("ucb.addEventListener('change', () => {", 'unlockUpdate(st => unlockSetOn(st, ucb');
 const H = new Function('localStorage', 'stub', [
   TABLES, ...HARNESS_CONSTS.map(declSrc), ...KEY_LINES, ...HARNESS_FNS.map(declSrc), BLOCK, ...LOAD_LINES,
-  'const {showToast, location, refreshCosmetics, renderWardrobe, renderRelics, newBadges, runStats, badgeHaves, showBadgeToast, level, SIM} = stub;',
+  'const {showToast, location, refreshCosmetics, renderWardrobe, renderRelics, newBadges, runStats, badgeHaves, showBadgeToast, level, SIM, document} = stub;',
   'const ev = {stopPropagation(){}};',
   'return {writeSave, loadSave, buyCosmetic, wearCosmetic, saveWeeklyBest, clearedLevel, unlockView, startRelics, setMuted, checkBadges,',
   '  RUN_MODE, RUN_UNLOCKED, AUDIO,',
-  '  winWrite: (LEVEL_NO, DAILY_RUN) => { ' + WIN_LINE + ' },',
+  '  winWrite: (LEVEL_NO, DAILY_RUN) => { ' + WIN_LINE + '\n },',
   '  modeClick: () => { const e = ev; ' + MODE_BODY + ' },',
   '  relicClick: (on, eq, id, slots) => { const e = ev, box = null; ' + RELIC_BODY + ' },',
   '  wardrobeClick: (slot, id) => { const e = ev, box = null, it = COSMETICS[slot][id]; ' + WARDROBE_BODY + ' },',
-  '  toggle: checked => { const ucb = {checked}, showUnlockNote = () => {}, SIM = {}, startMoves = () => [], syncSlideButton = () => {}; ' + TOGGLE_BODY + ' },',
+  '  toggle: checked => { const ucb = {checked}, showUnlockNote = () => {}, SIM = {}; ' + TOGGLE_BODY + ' },',
+  '  restartFirst: () => { ' + RESTART_LINE + '\n return \'in page\'; },',
+  '  startMoves,',
   '  setOn: v => unlockUpdate(st => unlockSetOn(st, v)),',
   '  state: () => unlockState };'
 ].join('\n'));
 // a page load: stubs for the screen; reloads and toasts are counted
 function load(st){
   const log = {reloads: 0, toasts: [], badgeToasts: 0};
+  const buttons = {slide: {hidden: true}, whip: {hidden: true}};
   const stub = {
     showToast: t => log.toasts.push(t), location: {reload(){ log.reloads++; }}, refreshCosmetics(){}, renderWardrobe(){}, renderRelics(){},
     newBadges: () => [{id: 'first_clear', name: 'First clear'}], runStats: () => ({}), badgeHaves: (m, s) => s.badges,
-    showBadgeToast: () => { log.badgeToasts++; }, level: {}, SIM: {}
+    showBadgeToast: () => { log.badgeToasts++; }, level: {}, SIM: {}, document: {getElementById: id => buttons[id]}
   };
   const h = H(st, stub);
-  h.log = log;
+  h.log = log; h.buttons = buttons;
   return h;
 }
 
@@ -146,6 +151,9 @@ const realSave = () => ({
   stats: {deaths: {}, runs: 0}, settings: {muted: false}, ghosts: {}, daily: {last: '', streak: 0, best: {}}, lore: [], mode: 'normal'
 });
 const REAL_CLEARED = 3, REAL_STARS = 4;
+// a new player's save (nothing earned)
+const defaultLike = () => ({v: 1, gems: {}, wallet: 0, levels: {}, badges: {}, relics: {owned: [], equipped: []}, sets: {},
+  cosmetics: {owned: [], worn: {}}, stats: {deaths: {}, runs: 0}, settings: {muted: false}, ghosts: {}, daily: {last: '', streak: 0, best: {}}, lore: [], mode: 'normal'});
 const realOf = save => ({save, cleared: REAL_CLEARED, stars: REAL_STARS});
 
 test('default: the toggle is off, from no storage, from throwing storage, and from junk', () => {
@@ -482,6 +490,61 @@ test('the real save never changes while the toggle is on, across a full play ses
 });
 
 // ---- the scan: every storage write in the page, listed and classified
+
+test('restart: after the toggle goes off mid-run (here or in another tab), Restart reloads, so the next run can save', () => {
+  assert.equal(U.unlockRestartReloads(true, U.unlockSetOn(null, false)), true);
+  assert.equal(U.unlockRestartReloads(true, U.unlockSetOn(null, true)), false);
+  assert.equal(U.unlockRestartReloads(false, U.unlockSetOn(null, false)), false);
+  assert.equal(U.unlockRestartReloads(false, U.unlockSetOn(null, true)), false);
+  const st = seeded();
+  load(st).setOn(true);
+  const h = load(st);
+  assert.equal(h.restartFirst(), 'in page', 'still on: Restart stays in the page');
+  h.toggle(false);
+  assert.equal(h.restartFirst(), undefined);
+  assert.equal(h.log.reloads, 1, 'toggled off: Restart reloads');
+  const fresh = seeded();
+  const offPage = load(fresh);
+  offPage.toggle(true); offPage.toggle(false);
+  assert.equal(offPage.restartFirst(), 'in page', 'a page loaded with the toggle off restarts in place');
+  const stale = load(st);   // loaded with the toggle off (h turned it off above); another tab turns it on, then off again
+  load(st).setOn(true);
+  assert.equal(stale.restartFirst(), 'in page');
+  // restart() runs this line first, and the off note promises it
+  assert.match(declSrc('restart'), /^function restart\(\)\{\n  if \(unlockRestartReloads\(RUN_UNLOCKED, unlockLoad\(unlockStore\)\)\)\{ location\.reload\(\); return; \}/);
+  assert.match(CFG.offNote, /from the next run/);
+});
+
+test('move buttons: the toggle shows and hides both the Slide and the whip buttons at once; restart and a win re-check both', () => {
+  const st = mem({[SAVE_KEY]: JSON.stringify(defaultLike()), [PROGRESS_KEY]: '0'});   // a new player: no moves earned
+  const h = load(st);
+  h.toggle(true);
+  const all = h.startMoves();
+  assert.ok(all.includes('slide') && all.includes('whip'), 'the toggle unlocks every move');
+  assert.equal(h.buttons.slide.hidden, false, 'Slide button shown');
+  assert.equal(h.buttons.whip.hidden, false, 'whip button shown');
+  h.toggle(false);
+  assert.deepEqual(h.startMoves(), []);
+  assert.equal(h.buttons.slide.hidden, true);
+  assert.equal(h.buttons.whip.hidden, true);
+  assert.match(declSrc('restart'), /syncSlideButton\(\); syncWhipButton\(\);/, 'restart re-checks both');
+  assert.match(declSrc('onWin'), /syncSlideButton\(\); syncWhipButton\(\);/, 'a win re-checks both');
+});
+
+test('world map: it reads cleared levels and stars only through the view', () => {
+  const body = declSrc('openWorldMap');
+  assert.match(body, /\buv = unlockView\(\)/);
+  const calls = [...body.matchAll(/mapState\(([^)]*)\)/g)].map(m => m[1]);
+  assert.deepEqual(calls, ['uv.cleared, uv.stars'], 'every map state comes from the view');
+  assert.ok(!/clearedLevel\(|starTotals\(/.test(body), 'no real cleared level or star total in the map');
+});
+
+test('toasts: no "Relic unlocked" or "Secret route revealed" while real writes are held', () => {
+  assert.match(declSrc('saveWinGems'), /if \(rewards\.length && realWritesAllowed\(\)\) showToast\('Relic unlocked: '/);
+  assert.match(declSrc('recordTrialCrossing'), /if \(realWritesAllowed\(\)\) showToast\('Relic unlocked: '/);
+  assert.match(declSrc('saveLore'), /if \(realWritesAllowed\(\) && loreComplete\(s\.lore, f\.temple\)\) showToast\('Secret route/);
+  assert.equal(CFG.reloadNote, "Testing mode is holding this run's saves: reload, then change the mode");
+});
 
 // the page's own code: every line but the vendored, minified library lines (three.js is one line of ~600 KB)
 const OWN = HTML.split('\n').filter(l => l.length < 2000);

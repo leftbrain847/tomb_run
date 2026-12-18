@@ -159,7 +159,7 @@ test('depth 31 hero animation: the root lock leaves y at the rest height and z a
 });
 
 test('depth 31 shadow: the disc is clamped to the slab under the hero and never hangs past an edge', () => {
-  const slab = {x0: 0, x1: 0.7, z0: 0, z1: 0.7};
+  const slab = {x0: 0, x1: 0.7, z0: 0, z1: 0.7, stone: true};
   assert.ok(Math.abs(T.shadowClamp(slab, 0.35, 0.35, 0.5) - 0.5) < EPS, 'centre of the stone: full size');
   const edge = T.shadowClamp(slab, 0.1, 0.35, 0.5);
   assert.ok(edge < 0.5 && edge <= 0.2 + EPS + T.SHADOW_CFG.minClamp, 'near an edge it shrinks');
@@ -169,11 +169,45 @@ test('depth 31 shadow: the disc is clamped to the slab under the hero and never 
     assert.ok(d <= 0.5 + EPS);
     assert.ok(d/2 <= Math.min(x, 0.7 - x, z, 0.7 - z) + T.SHADOW_CFG.minClamp/2 + EPS, 'inside the slab except for the minimum size');
   }
-  assert.equal(T.shadowClamp(null, 1, 1, 0.5), 0.5, 'no slab (stairs, none): unchanged');
+  assert.equal(T.shadowClamp(null, 1, 1, 0.5), 0.5, 'no slab: unchanged');
+  const floor = {x0: 0, x1: 0.7, z0: 0, z1: 0.7};
+  assert.equal(T.shadowClamp(floor, 0.01, 0.35, 0.5), 0.5, 'a plain floor slab is not clamped (seams)');
+  for (const k of ['timed', 'crumble', 'plank']) assert.ok(T.shadowClamp({...floor, [k]: true}, 0.1, 0.35, 0.5) < 0.5, k + ' slabs clamp');
 });
 
 test('depth 31 shadow: shadowState reuses one object (no per-frame allocation)', () => {
   assert.equal(T.shadowState(0, 0), T.shadowState(0, 1));
+});
+
+// ---- the real clips: src/motions/motions.json + its binary buffer
+function motionTrack(clipName){
+  const g = JSON.parse(readFileSync(new URL('../src/motions/motions.json', import.meta.url), 'utf8'));
+  const buf = readFileSync(new URL('../src/motions/' + g.buffers[0].uri, import.meta.url));
+  const hips = g.nodes.findIndex(n => n.name === T.HERO_ANIM.rootBone);
+  const clip = g.animations.find(a => a.name === clipName);
+  const ch = clip.channels.find(c => c.target.node === hips && c.target.path === 'translation');
+  assert.ok(ch, clipName + ' has a Hips translation track');
+  const acc = g.accessors[clip.samplers[ch.sampler].output], bv = g.bufferViews[acc.bufferView];
+  const vals = [];
+  for (let i = 0; i < acc.count*3; i++) vals.push(buf.readFloatLE((bv.byteOffset || 0) + (acc.byteOffset || 0) + i*4));
+  return vals;
+}
+test('depth 31 hero animation: the real hurdle clip has a Hips track that really moves, and the lock pins it to idle\'s rest height', () => {
+  const hur = motionTrack('hurdle'), idle = motionTrack('idle');
+  const ys = hur.filter((_, i) => i % 3 === 1);
+  assert.ok(Math.max(...ys) - Math.min(...ys) > 0.3, 'the unlocked hurdle lifts the hips');
+  const locked = T.lockRootValues(hur, idle[1]);
+  for (let i = 0; i < locked.length; i += 3){
+    assert.equal(locked[i + 1], idle[1]);
+    assert.equal(locked[i + 2], hur[2]);
+  }
+});
+
+test('depth 31 render: the stone mesh is not scaled (its size comes from the slab, via stoneDims)', () => {
+  const src = readFileSync(SRC, 'utf8');
+  const body = src.slice(src.indexOf('function rockMesh('), src.indexOf('function pebble('));
+  assert.doesNotMatch(body, /\.scale\./);
+  assert.match(body, /stoneGeo\(dm, seed\)/);
 });
 
 test('depth 31 render: the page draws stones with stoneGeo/stoneDims and places the shadow with shadowState, groundAt and shadowClamp', () => {

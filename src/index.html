@@ -5594,7 +5594,7 @@ function shadowState(groundY, feetY){
 }
 // the disc must not hang in the air past the edge of the slab under it: the largest diameter centred at (x, z) that fits the rect
 function shadowClamp(slab, x, z, diameter){
-  if (!slab) return diameter;
+  if (!slab || !(slab.stone || slab.timed || slab.crumble || slab.plank)) return diameter;   // plain floor slabs meet at seams: no clamp
   const half = Math.min(x - slab.x0, slab.x1 - x, z - slab.z0, slab.z1 - z);
   return Math.max(SHADOW_CFG.minClamp, Math.min(diameter, 2*Math.max(0, half)));
 }
@@ -7435,7 +7435,7 @@ function playHero(name){
   a.reset().play(); if (heroCur) heroCur.crossFadeTo(a, landing ? HERO_ANIM.landFade : HERO_ANIM.fade, false); heroCur = a;
 }
 function updateHero(m, dt){
-  if (heroMixer) { heroMixer.update(dt); playHero(!p.grounded ? 'hurdle' : (m > 0.1 ? 'jog' : 'idle')); }
+  if (heroMixer) { playHero(!p.grounded ? 'hurdle' : (m > 0.1 ? 'jog' : 'idle')); heroMixer.update(dt); }   // pick the clip first, so the first grounded frame is not the hurdle pose
   else animateBody(heroRig, m, !p.grounded, dt);
 }
 (function loadHero(){

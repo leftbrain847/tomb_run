@@ -6484,26 +6484,37 @@ const TOMB = {GHOST_CFG, fixedSteps, packInput, unpackInput, encodeGhost, decode
 const UNLOCK_CFG = {
   label: 'Unlock everything (testing)', storageKey: 'tomb_run_unlock_all_v1', default: false, mark: 'testing',
   note: 'Testing mode: nothing you do is saved',           // shown under the toggle while it is on
-  offNote: 'off: progress saves again',
-  applyNote: 'Moves apply now; relics and wardrobe apply from the next run.'
+  offNote: 'off: progress saves again from the next run',
+  applyNote: 'Moves apply now; relics and wardrobe apply from the next run.',
+  reloadNote: 'Testing mode was on for this run: reload, then change the mode'
 };
-// the toggle's state: on, plus the relic and cosmetic picks made under unlock (null until the player picks)
+// the toggle's state: on, plus the picks made under unlock (null until the player picks): relics, wardrobe, mode, mute.
+// All of it lives under UNLOCK_CFG.storageKey, so the picks reach the next run (every way into a run reloads the page).
 function unlockSanitize(raw){
   const r = (raw && typeof raw === 'object') ? raw : {};
   const equipped = Array.isArray(r.equipped) ? r.equipped.filter(x => typeof x === 'string') : null;
   const worn = (r.worn && typeof r.worn === 'object' && !Array.isArray(r.worn)) ? {...r.worn} : null;
-  return {on: typeof r.on === 'boolean' ? r.on : UNLOCK_CFG.default, equipped, worn};
+  const mode = typeof r.mode === 'string' ? r.mode : null;
+  const muted = typeof r.muted === 'boolean' ? r.muted : null;
+  return {on: typeof r.on === 'boolean' ? r.on : UNLOCK_CFG.default, equipped, worn, mode, muted};
 }
 // storage may be null (no localStorage): then the default state, off
 function unlockLoad(storage){
   try { return unlockSanitize(JSON.parse(storage.getItem(UNLOCK_CFG.storageKey))); } catch (e) { return unlockSanitize(null); }
 }
-// only the on flag is stored; the picks made under the toggle stay in memory for the session
+// the whole toggle state is stored under its own key (never the real save): the on flag and the picks made under it
 function unlockSave(storage, state){
-  try { storage.setItem(UNLOCK_CFG.storageKey, JSON.stringify({on: unlockSanitize(state).on})); return true; } catch (e) { return false; }
+  try { storage.setItem(UNLOCK_CFG.storageKey, JSON.stringify(unlockSanitize(state))); return true; } catch (e) { return false; }
 }
-// the one guard for progress writes: while the toggle is on, no progress is written (writeSave, the cleared level)
-function progressWritesAllowed(state){ return !unlockSanitize(state).on; }
+// the one guard for progress writes (writeSave, the cleared level). No progress is written if the toggle was on when
+// this page loaded (runUnlocked: turning it off mid-run does not let that testing run count), if it is on now in this
+// page (state), or if it is on in storage now (stored: another tab turned it on after this one loaded).
+function progressWritesAllowed(runUnlocked, state, stored){
+  return !runUnlocked && !unlockSanitize(state).on && !unlockSanitize(stored).on;
+}
+// the mode and mute a page uses: under the toggle, its own picks (when made); otherwise the real save's
+function unlockMode(state, realMode){ const s = unlockSanitize(state); return s.on && s.mode !== null ? s.mode : realMode; }
+function unlockMuted(state, realMuted){ const s = unlockSanitize(state); return s.on && s.muted !== null ? s.muted : !!realMuted; }
 // everything the view unlocks: every relic, cosmetic and badge, the last map level, and the star total that gives every relic slot
 function unlockCatalog(t){
   const cosmetics = [];
@@ -6535,6 +6546,8 @@ function effectiveProgress(real, state, cat){
 // the toggle's state changes; the caller saves it under UNLOCK_CFG.storageKey, never in the real save
 function unlockSetOn(state, on){ return {...unlockSanitize(state), on: !!on}; }
 function unlockSetEquipped(state, ids, cat){ return {...unlockSanitize(state), equipped: ids.filter(id => cat.relics.includes(id))}; }
+function unlockSetMode(state, mode){ return {...unlockSanitize(state), mode: typeof mode === 'string' ? mode : null}; }
+function unlockSetMuted(state, m){ return {...unlockSanitize(state), muted: !!m}; }
 function unlockSetWorn(state, slot, id, cat){
   const s = unlockSanitize(state);
   return cat.cosmetics.includes(slot + '.' + id) ? {...s, worn: {...(s.worn || {}), [slot]: id}} : s;
@@ -6544,6 +6557,11 @@ function unlockSetWorn(state, slot, id, cat){
 const UNLOCK_CAT = unlockCatalog({RELICS, SLOTS, RELIC_UNLOCK, COSMETICS, MAP, BADGES});
 const unlockStore = (() => { try { return localStorage; } catch (e) { return null; } })();
 let unlockState = unlockLoad(unlockStore);
+const RUN_UNLOCKED = unlockState.on;   // snapshot at page load: a run that started under the toggle never writes progress
+// every real progress write asks this; it re-reads the toggle's key, so a tab loaded before the toggle went on sees it too
+function realWritesAllowed(){ return progressWritesAllowed(RUN_UNLOCKED, unlockState, unlockLoad(unlockStore)); }
+// every change to the toggle's state starts from its stored copy (another tab may have changed it) and is saved at once
+function unlockUpdate(fn){ unlockState = fn(unlockStore ? unlockLoad(unlockStore) : unlockState); unlockSave(unlockStore, unlockState); }
 const QS = new URLSearchParams(location.search);
 const LEVEL_NO = Math.max(1, parseInt(QS.get('level'), 10) || 1);
 const DAILY_RUN = QS.get('daily') === '1';
@@ -6552,7 +6570,7 @@ const TEST_KIND = QS.get('test');
 const TEST_LV = TEST_KIND ? buildTestLevel(TEST_KIND, LEVEL_NO, SEED, {orient: parseInt(QS.get('orient') || '0', 10) || 0}) : null;
 const TRIAL_KIND = TRIALS[QS.get('trial')] ? QS.get('trial') : null;
 const SAVE_KEY = SAVE_KEY_V1;   // declared before RUN_MODE, which reads the save at load (depth 29 review fix 1)
-const RUN_MODE = (() => { try { const m = loadSave().mode; return resolveMode(m); } catch (e) { return 'normal'; } })();
+const RUN_MODE = (() => { try { return resolveMode(unlockMode(unlockState, loadSave().mode)); } catch (e) { return 'normal'; } })();   // under the toggle: its own mode pick
 // the lore fragments saved so far (depth item 16); read raw, because the level is built before loadSave exists
 function savedLore(){ try { const s = JSON.parse(localStorage.getItem(SAVE_KEY_V1)); return Array.isArray(s && s.lore) ? s.lore : []; } catch (e) { return []; } }
 const CAMP_MODE = QS.get('camp') === '1';   // ?camp=1 loads the base camp (depth item 12)
@@ -7726,7 +7744,7 @@ function renderWardrobe(box){
       card.addEventListener('click', e => {
         e.stopPropagation();
         if (unlockState.on){   // unlock view: wear only; nothing is bought or written to the real save
-          unlockState = unlockSetWorn(unlockState, slot, id, UNLOCK_CAT); unlockSave(unlockStore, unlockState);
+          unlockUpdate(st => unlockSetWorn(st, slot, id, UNLOCK_CAT));
           refreshCosmetics(); renderWardrobe(box); return;
         }
         const cur = loadSave();
@@ -8326,7 +8344,7 @@ const camUI = {sliders: {}};
   const showUnlockNote = () => { unote.textContent = unlockState.on ? UNLOCK_CFG.note : UNLOCK_CFG.offNote; };
   showUnlockNote();
   ucb.addEventListener('change', () => {
-    unlockState = unlockSetOn(unlockState, ucb.checked); unlockSave(unlockStore, unlockState);
+    unlockUpdate(st => unlockSetOn(st, ucb.checked));
     showUnlockNote();
     SIM.moves = new Set(startMoves()); syncSlideButton();   // the moves show at once; the rest applies from the next run
     showToast(UNLOCK_CFG.label + ': ' + (ucb.checked ? UNLOCK_CFG.note : UNLOCK_CFG.offNote) + '. ' + UNLOCK_CFG.applyNote);
@@ -8404,7 +8422,7 @@ function loadSave(){
   s.relics = normalizeRelics(s.relics);   // drops unknown or non-string ids; non-array lists become []
   return Object.assign(d, s);
 }
-function writeSave(s){ if (!progressWritesAllowed(unlockState)) return; try { localStorage.setItem(SAVE_KEY, JSON.stringify(s)); } catch (e) {} }
+function writeSave(s){ if (!realWritesAllowed()) return; try { localStorage.setItem(SAVE_KEY, JSON.stringify(s)); } catch (e) {} }
 if (QS.get('map') === '1') openWorldMap();   // ?map=1 opens the world map (a headless check hook, depth item 7)
 // hardcore: the run is over; count the attempt in save.hc and go back to the level select
 function runOver(){
@@ -8491,6 +8509,7 @@ function renderStars(){
 function checkBadges(){
   try {
     if (RUN_MODE === 'hardcore') return;   // hardcore badges do not count
+    if (!realWritesAllowed()) return;   // testing mode: every badge already reads as earned; none is awarded or toasted
     const s = loadSave(), earned = newBadges(runStats(level, SIM), {...s, badges: badgeHaves(RUN_MODE, s)});
     if (!earned.length) return;
     const day = (RUN_MODE === 'assist' ? 'A ' : '') + new Date().toISOString().slice(0, 10);
@@ -8625,7 +8644,7 @@ function onWin(){
     }
     return;
   }
-  if (!DAILY_RUN && progressWritesAllowed(unlockState)) { try { localStorage.setItem(PROGRESS_KEY, String(Math.max(clearedLevel(), LEVEL_NO))); } catch (e) {} }
+  if (!DAILY_RUN && realWritesAllowed()) { try { localStorage.setItem(PROGRESS_KEY, String(Math.max(clearedLevel(), LEVEL_NO))); } catch (e) {} }
   overlay.children[0].textContent = TRIAL_KIND ? 'Trial: ' + OBSTACLES[TRIAL_KIND].name : 'Level ' + LEVEL_NO + ' cleared';
   overlay.children[1].textContent = TRIAL_KIND ? trialText() : 'Next is level ' + (LEVEL_NO+1) + '. Replay rolls a new layout.';
   if (CHALLENGE) challengeWin();
@@ -8892,9 +8911,10 @@ const muteBtn = document.getElementById('mute');
 function setMuted(m){
   AUDIO.muted = m;
   muteBtn.textContent = m ? '🔇' : '🔊';
+  if (!realWritesAllowed()){ unlockUpdate(st => unlockSetMuted(st, m)); return; }   // testing mode: mute kept under the toggle's key
   const sv = loadSave(); sv.settings = Object.assign({}, sv.settings, {muted: m}); writeSave(sv);
 }
-AUDIO.muted = !!loadSave().settings?.muted;
+AUDIO.muted = unlockMuted(unlockState, loadSave().settings?.muted);
 muteBtn.textContent = AUDIO.muted ? '🔇' : '🔊';
 muteBtn.addEventListener('click', e => { e.stopPropagation(); setMuted(!AUDIO.muted); });
 
@@ -9019,7 +9039,7 @@ function renderRelics(box){
       e.stopPropagation();
       const next = on ? eq.filter(x => x !== id) : (eq.length < slots ? [...eq, id] : eq);
       if (unlockState.on){   // unlock view: the pick goes under the toggle's key; the real save keeps its own equipped list
-        unlockState = unlockSetEquipped(unlockState, next, UNLOCK_CAT); unlockSave(unlockStore, unlockState);
+        unlockUpdate(st => unlockSetEquipped(st, next, UNLOCK_CAT));
       } else {
         const cur = loadSave();
         cur.relics = {owned: normalizeRelics(cur.relics).owned, equipped: next}; writeSave(cur);
@@ -9047,8 +9067,10 @@ document.getElementById('lvlrelics').addEventListener('click', e => { e.stopProp
 document.getElementById('lvlmode').textContent = 'Mode: ' + MODES[RUN_MODE].label;
 document.getElementById('lvlmode').addEventListener('click', e => {
   e.stopPropagation();
-  if (!progressWritesAllowed(unlockState)){ showToast('Testing mode: the mode is not saved. Turn the toggle off to change it.'); return; }
-  try { const s = loadSave(); s.mode = nextMode(RUN_MODE); writeSave(s); } catch (err) {}
+  if (unlockState.on){   // testing mode: every mode is selectable; the pick is kept under the toggle's key, not the real save
+    unlockUpdate(st => unlockSetMode(st, nextMode(RUN_MODE)));
+  } else if (!realWritesAllowed()){ showToast(UNLOCK_CFG.reloadNote); return; }   // toggled off during a testing run
+  else { try { const s = loadSave(); s.mode = nextMode(RUN_MODE); writeSave(s); } catch (err) {} }
   location.reload();
 });
 // the trials list: each obstacle shows its lock, streak and best clean time; an unlocked one starts its trial

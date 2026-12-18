@@ -1,9 +1,12 @@
 // depth 32: Unlock everything (testing). The claims under test:
 //  1. The toggle is a view: on, every level, relic, cosmetic and badge reads as unlocked (pure block, real tables).
-//  2. While the toggle is on, the game writes no progress: the real save, the cleared level, records, purchases and
-//     badges are all held. Off, writes resume. Checked by running the page's own write functions (writeSave, loadSave,
-//     buyCosmetic, saveWeeklyBest, and the exact cleared-level line from the win path) against a fake localStorage.
-//  3. Every localStorage write in the page is listed by a scan; each progress write goes through progressWritesAllowed.
+//  2. While the toggle is on, the game writes no progress: the real save, the cleared level, records, purchases, badges,
+//     mode and mute are all held. A run that loaded under the toggle stays held if it is turned off mid-run, and a tab
+//     loaded before it went on is held too. Checked by loading the page's own code (writeSave, the win line, setMuted,
+//     checkBadges, and the Mode, relic, wardrobe and toggle handlers) against a fake localStorage that records every
+//     setItem, removeItem, clear and bracket assignment. One load() is one page load.
+//  3. Picks made under the toggle (relics, wardrobe, mode, mute) live under the toggle's own key and reach the next run.
+//  4. A scan lists every use of localStorage in the page; nothing removes, clears or assigns storage.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -33,7 +36,7 @@ const BLOCK = HTML.slice(a, b);
 const BADGE_HELPER_STUBS = 'const crossed = () => () => false, clearedNumbers = () => [], saveDeathTotal = () => 0, saveGemTotal = () => 0, threeStarNumbers = () => [], inRange = () => false;';
 const TABLES = [BADGE_HELPER_STUBS, 'RELICS', 'SLOTS', 'RELIC_UNLOCK', 'COSMETICS', 'MAP', 'BADGES'].map(s => s.startsWith('const crossed') ? s : declSrc(s)).join('\n');
 const MAP_FN = declSrc('mapState');
-const names = 'UNLOCK_CFG unlockSanitize unlockLoad unlockSave unlockCatalog effectiveProgress unlockSetOn unlockSetEquipped unlockSetWorn progressWritesAllowed'.split(' ');
+const names = 'UNLOCK_CFG unlockSanitize unlockLoad unlockSave unlockCatalog effectiveProgress unlockSetOn unlockSetEquipped unlockSetWorn unlockSetMode unlockSetMuted unlockMode unlockMuted progressWritesAllowed'.split(' ');
 const U = new Function(TABLES + '\n' + MAP_FN + '\n' + BLOCK + '\nreturn {mapState, ' + names.join(', ') + ', RELICS, SLOTS, RELIC_UNLOCK, COSMETICS, BADGES, MAP};')();
 const CFG = U.UNLOCK_CFG;
 
@@ -42,25 +45,96 @@ const PROGRESS_KEY = HTML.match(/const PROGRESS_KEY = '([^']+)'/)[1];
 const CAMERA_KEY = 'tomb_run_camera_v1';
 assert.ok(HTML.includes("storageKey: '" + CAMERA_KEY + "'"), 'camera settings key is in the page');
 
-// the page's own write path, as source: the real save functions, run against whatever localStorage the test passes in
+// one whole line of the page, found by a pattern (for consts and statements without brackets)
+function lineSrc(re, what){ const m = HTML.match(re); assert.ok(m, 'line found: ' + what); return m[0]; }
+// the body of an event handler `... => {BODY}` that starts at the last `from` text before `anchor`
+function handlerBody(from, anchor){
+  const at = HTML.indexOf(anchor);
+  assert.ok(at > 0, 'handler anchor found: ' + anchor);
+  const s = HTML.lastIndexOf(from, at);
+  assert.ok(s > 0, 'handler found: ' + from);
+  const open = HTML.indexOf('{', s + from.length - 1);
+  let depth = 0;
+  for (let i = open; i < HTML.length; i++){
+    if (HTML[i] === '{') depth++;
+    else if (HTML[i] === '}' && --depth === 0) return HTML.slice(open + 1, i);
+  }
+  assert.fail('handler closed: ' + from);
+}
+
+// the page's own code, run against whatever localStorage the test passes in. One call of H is one page load: the
+// toggle is read from storage, RUN_UNLOCKED is snapshotted, RUN_MODE and the mute setting are read, as in the page.
 const HARNESS_FNS = ['defaultSave', 'loadSave', 'normalizeRelics', 'isRelicId', 'writeSave', 'clearedLevel', 'cosmeticsOf',
-  'cosmeticOwned', 'buyCosmetic', 'wearCosmetic', 'saveWeeklyBest'];
-const HARNESS_CONSTS = ['SAVE_KEY_V1', 'PROGRESS_KEY', 'SAVE_KEY', 'COSMETIC_DEFAULTS'];
-// the exact cleared-level line on the win path (the only progress write outside writeSave)
-const WIN_LINE = (HTML.match(/^  if \(!DAILY_RUN && progressWritesAllowed\(unlockState\)\)[^\n]*$/m) || [])[0];
-assert.ok(WIN_LINE, 'the win path writes the cleared level only through progressWritesAllowed');
-const H = new Function('localStorage', [
-  TABLES, ...HARNESS_CONSTS.map(declSrc), ...HARNESS_FNS.map(declSrc), BLOCK,
-  'let unlockState = unlockLoad(localStorage);',
-  'return {' + ['writeSave', 'loadSave', 'buyCosmetic', 'wearCosmetic', 'saveWeeklyBest', 'clearedLevel'].join(', ') + ',',
+  'cosmeticOwned', 'buyCosmetic', 'wearCosmetic', 'wornCosmetic', 'saveWeeklyBest', 'starTotals', 'slotCount', 'unlockedRelics',
+  'equippedRelics', 'resolveMode', 'nextMode', 'realWritesAllowed', 'unlockUpdate', 'unlockView', 'startRelics', 'setMuted', 'checkBadges'];
+const HARNESS_CONSTS = ['COSMETIC_DEFAULTS', 'STARS', 'MODES', 'MODE_ORDER'];
+const KEY_LINES = [
+  lineSrc(/^const SAVE_KEY_V1 = [^\n]*$/m, 'SAVE_KEY_V1'), lineSrc(/^const SAVE_KEY = SAVE_KEY_V1;[^\n]*$/m, 'SAVE_KEY'),
+  lineSrc(/^const PROGRESS_KEY = [^\n]*$/m, 'PROGRESS_KEY')
+];
+const LOAD_LINES = [
+  'const unlockStore = localStorage;',   // the page: (() => { try { return localStorage; } catch (e) { return null; } })()
+  lineSrc(/^let unlockState = unlockLoad\(unlockStore\);$/m, 'unlockState'),
+  lineSrc(/^const RUN_UNLOCKED = [^\n]*$/m, 'RUN_UNLOCKED'),
+  lineSrc(/^const UNLOCK_CAT = [^\n]*$/m, 'UNLOCK_CAT'),
+  lineSrc(/^const RUN_MODE = [^\n]*$/m, 'RUN_MODE'),
+  'const AUDIO = {muted: false}, muteBtn = {textContent: ""};',
+  lineSrc(/^AUDIO\.muted = [^\n]*$/m, 'mute load')
+];
+// the win path's cleared-level line (the only progress write outside writeSave)
+const WIN_LINE = lineSrc(/^  if \(!DAILY_RUN && realWritesAllowed\(\)\)[^\n]*$/m, 'win line');
+// the click handlers, as the page wrote them
+const MODE_BODY = handlerBody("document.getElementById('lvlmode').addEventListener('click', e => {", 'unlockUpdate(st => unlockSetMode(');
+const RELIC_BODY = handlerBody("card.addEventListener('click', e => {", 'unlockUpdate(st => unlockSetEquipped(');
+const WARDROBE_BODY = handlerBody("card.addEventListener('click', e => {", 'unlockUpdate(st => unlockSetWorn(');
+const TOGGLE_BODY = handlerBody("ucb.addEventListener('change', () => {", 'unlockUpdate(st => unlockSetOn(st, ucb');
+const H = new Function('localStorage', 'stub', [
+  TABLES, ...HARNESS_CONSTS.map(declSrc), ...KEY_LINES, ...HARNESS_FNS.map(declSrc), BLOCK, ...LOAD_LINES,
+  'const {showToast, location, refreshCosmetics, renderWardrobe, renderRelics, newBadges, runStats, badgeHaves, showBadgeToast, level, SIM} = stub;',
+  'const ev = {stopPropagation(){}};',
+  'return {writeSave, loadSave, buyCosmetic, wearCosmetic, saveWeeklyBest, clearedLevel, unlockView, startRelics, setMuted, checkBadges,',
+  '  RUN_MODE, RUN_UNLOCKED, AUDIO,',
   '  winWrite: (LEVEL_NO, DAILY_RUN) => { ' + WIN_LINE + ' },',
-  '  setOn: v => { unlockState = unlockSetOn(unlockState, v); unlockSave(localStorage, unlockState); },',
+  '  modeClick: () => { const e = ev; ' + MODE_BODY + ' },',
+  '  relicClick: (on, eq, id, slots) => { const e = ev, box = null; ' + RELIC_BODY + ' },',
+  '  wardrobeClick: (slot, id) => { const e = ev, box = null, it = COSMETICS[slot][id]; ' + WARDROBE_BODY + ' },',
+  '  toggle: checked => { const ucb = {checked}, showUnlockNote = () => {}, SIM = {}, startMoves = () => [], syncSlideButton = () => {}; ' + TOGGLE_BODY + ' },',
+  '  setOn: v => unlockUpdate(st => unlockSetOn(st, v)),',
   '  state: () => unlockState };'
 ].join('\n'));
+// a page load: stubs for the screen; reloads and toasts are counted
+function load(st){
+  const log = {reloads: 0, toasts: [], badgeToasts: 0};
+  const stub = {
+    showToast: t => log.toasts.push(t), location: {reload(){ log.reloads++; }}, refreshCosmetics(){}, renderWardrobe(){}, renderRelics(){},
+    newBadges: () => [{id: 'first_clear', name: 'First clear'}], runStats: () => ({}), badgeHaves: (m, s) => s.badges,
+    showBadgeToast: () => { log.badgeToasts++; }, level: {}, SIM: {}
+  };
+  const h = H(st, stub);
+  h.log = log;
+  return h;
+}
 
-// a storage stand-in that records every key it is asked to write
-const mem = (init = {}) => { const m = {...init}, writes = []; return { getItem: k => (k in m ? m[k] : null), setItem: (k, v) => { writes.push(k); m[k] = String(v); }, m, writes }; };
+// a storage stand-in that records every change it is asked to make: setItem, removeItem, clear, and bracket or property
+// assignment and delete (localStorage[k] = v), so no way of writing slips past a test
+const mem = (init = {}) => {
+  const m = {...init}, writes = [];
+  const api = {
+    getItem: k => (k in m ? m[k] : null),
+    setItem: (k, v) => { writes.push(k); m[k] = String(v); },
+    removeItem: k => { writes.push('remove ' + k); delete m[k]; },
+    clear: () => { writes.push('clear'); for (const k of Object.keys(m)) delete m[k]; },
+    m, writes
+  };
+  return new Proxy(api, {
+    get: (t, k) => (k in t ? t[k] : m[k]),
+    set: (t, k, v) => { writes.push('assign ' + String(k)); m[k] = String(v); return true; },
+    deleteProperty: (t, k) => { writes.push('delete ' + String(k)); delete m[k]; return true; }
+  });
+};
 const thrower = { getItem() { throw new Error('denied'); }, setItem() { throw new Error('full'); } };
+// every change made to a real key (the save or the cleared level), by any route
+const realChanges = (st, from = 0) => st.writes.slice(from).filter(w => w === 'clear' || w.endsWith(SAVE_KEY) || w.endsWith(PROGRESS_KEY));
 
 // the real catalog, built the way the page builds it
 const CAT = U.unlockCatalog({RELICS: U.RELICS, SLOTS: U.SLOTS, RELIC_UNLOCK: U.RELIC_UNLOCK, COSMETICS: U.COSMETICS, MAP: U.MAP, BADGES: U.BADGES});
@@ -128,7 +202,7 @@ test('on: every map node reads as cleared and unlocked', () => {
   for (const n of U.MAP.nodes){ assert.ok(st.cleared.has(n.id), 'cleared ' + n.id); assert.ok(st.unlocked.has(n.id), 'unlocked ' + n.id); }
 });
 
-test('picks under unlock are kept in memory and read back through the view; the real lists do not change', () => {
+test('picks under unlock read back through the view; the real lists do not change', () => {
   let state = U.unlockSetOn(null, true);
   state = U.unlockSetEquipped(state, ['magnet', 'not_a_relic'], CAT);
   assert.deepEqual(state.equipped, ['magnet']);
@@ -142,16 +216,33 @@ test('picks under unlock are kept in memory and read back through the view; the 
   assert.deepEqual(save, realSave(), 'the view never edits the real save object');
 });
 
-test('the stored toggle holds only the on flag; picks do not survive a reload', () => {
+test('the stored toggle holds the on flag and every pick made under it (relics, wardrobe, mode, mute), under its own key', () => {
   const st = mem();
-  const s = U.unlockSetWorn(U.unlockSetEquipped(U.unlockSetOn(null, true), ['ward'], CAT), 'trail', 'embers', CAT);
-  U.unlockSave(st, s);
-  assert.deepEqual(JSON.parse(st.m[CFG.storageKey]), {on: true});
+  let state = U.unlockSetWorn(U.unlockSetEquipped(U.unlockSetOn(null, true), ['ward'], CAT), 'trail', 'embers', CAT);
+  state = U.unlockSetMuted(U.unlockSetMode(state, 'hardcore'), true);
+  U.unlockSave(st, state);
+  assert.deepEqual(st.writes, [CFG.storageKey]);
+  assert.deepEqual(JSON.parse(st.m[CFG.storageKey]), {on: true, equipped: ['ward'], worn: {trail: 'embers'}, mode: 'hardcore', muted: true});
   const back = U.unlockLoad(st);
-  assert.equal(back.on, true);
-  assert.equal(back.equipped, null);
-  assert.equal(back.worn, null);
-  assert.equal(U.unlockSave(thrower, s), false, 'a full or denied store is reported, not thrown');
+  assert.deepEqual(back, {on: true, equipped: ['ward'], worn: {trail: 'embers'}, mode: 'hardcore', muted: true});
+  assert.equal(U.unlockSave(thrower, state), false, 'a full or denied store is reported, not thrown');
+  // junk picks read as "no pick"
+  assert.deepEqual(U.unlockSanitize({on: true, equipped: 'x', worn: [], mode: 3, muted: 'yes'}), {on: true, equipped: null, worn: null, mode: null, muted: null});
+  // mode and mute: the toggle's pick while on (when made), else the real one
+  assert.equal(U.unlockMode(state, 'normal'), 'hardcore');
+  assert.equal(U.unlockMode(U.unlockSetOn(state, false), 'normal'), 'normal');
+  assert.equal(U.unlockMode(U.unlockSetOn(null, true), 'assist'), 'assist');
+  assert.equal(U.unlockMuted(state, false), true);
+  assert.equal(U.unlockMuted(U.unlockSetOn(state, false), false), false);
+  assert.equal(U.unlockMuted(U.unlockSetOn(null, true), true), true);
+});
+
+test('the write guard: off only when the toggle was off at load, is off in this page, and is off in storage', () => {
+  const on = U.unlockSetOn(null, true), off = U.unlockSetOn(null, false);
+  assert.equal(U.progressWritesAllowed(false, off, off), true);
+  assert.equal(U.progressWritesAllowed(true, off, off), false, 'toggle on at page load');
+  assert.equal(U.progressWritesAllowed(false, on, off), false, 'toggle on in this page');
+  assert.equal(U.progressWritesAllowed(false, off, on), false, 'toggle on in another tab');
 });
 
 test('off again: the real progress reads back exactly', () => {
@@ -176,7 +267,7 @@ function seeded(){
 
 test('toggle on: winning a high level, a daily record, a weekly record, a badge, a purchase and lore write nothing real', () => {
   const st = seeded();
-  const h = H(st);
+  const h = load(st);
   const before = snapshotReal(st);
   h.setOn(true);
   assert.equal(h.state().on, true);
@@ -206,7 +297,7 @@ test('toggle on: winning a high level, a daily record, a weekly record, a badge,
 
 test('toggle on: the page writes nothing to the real keys at all (every storage write in the run is listed)', () => {
   const st = seeded();
-  const h = H(st);
+  const h = load(st);
   h.setOn(true);
   const writesBefore = st.writes.length;
   h.winWrite(44, false); h.winWrite(45, true);
@@ -215,24 +306,170 @@ test('toggle on: the page writes nothing to the real keys at all (every storage 
   assert.deepEqual(realWrites, []);
 });
 
-test('toggle off again: writes resume, and the earned progress is saved', () => {
+test('toggle off again: the testing run still writes nothing; from the next page load, writes resume', () => {
   const st = seeded();
-  const h = H(st);
-  h.setOn(true);
-  h.winWrite(30, false);
-  h.setOn(false);
+  load(st).setOn(true);
+  const h = load(st);   // a run started under the toggle
+  assert.equal(h.RUN_UNLOCKED, true);
+  const from = st.writes.length;
+  h.toggle(false);       // turned off mid-run, from the settings panel
   assert.equal(h.state().on, false);
   h.winWrite(30, false);
+  const sv = h.loadSave(); sv.gems.ruby_shard = 9; h.writeSave(sv);
+  h.setMuted(true);
+  h.checkBadges();
+  assert.deepEqual(realChanges(st, from), [], 'the testing run did not count after the toggle went off');
+  assert.equal(h.log.badgeToasts, 0);
+  const next = load(st);  // the next run
+  assert.equal(next.RUN_UNLOCKED, false);
+  next.winWrite(30, false);
   assert.equal(st.m[PROGRESS_KEY], '30', 'the real cleared level saves once the toggle is off');
-  const sv = h.loadSave();
-  sv.gems.ruby_shard = 2;
-  h.writeSave(sv);
+  const sv2 = next.loadSave(); sv2.gems.ruby_shard = 2; next.writeSave(sv2);
   assert.equal(JSON.parse(st.m[SAVE_KEY]).gems.ruby_shard, 2);
+  next.checkBadges();
+  assert.equal(next.log.badgeToasts, 1, 'badges award again off the toggle');
+  assert.equal(JSON.parse(st.m[SAVE_KEY]).badges.first_clear !== undefined, true);
+});
+
+test('toggle on mid-run: writes stop at once in that page', () => {
+  const st = seeded();
+  const h = load(st);
+  assert.equal(h.RUN_UNLOCKED, false);
+  const from = st.writes.length;
+  h.toggle(true);
+  h.winWrite(30, false); h.writeSave(h.loadSave()); h.setMuted(true); h.checkBadges();
+  assert.deepEqual(realChanges(st, from), []);
+});
+
+test('another tab: a page loaded before the toggle went on writes nothing once another tab turns it on', () => {
+  const st = seeded();
+  const old = load(st);          // tab A, toggle off
+  const from = st.writes.length;
+  load(st).toggle(true);         // tab B turns it on
+  assert.equal(old.state().on, false, "tab A's own copy is stale");
+  old.winWrite(30, false);
+  const sv = old.loadSave(); sv.wallet = 9999; old.writeSave(sv);
+  old.setMuted(true);
+  old.checkBadges();
+  old.relicClick(false, [], 'magnet', 4);
+  old.wardrobeClick('hat', 'crown');
+  assert.deepEqual(realChanges(st, from), [], 'tab A wrote nothing real');
+  assert.equal(U.unlockLoad(st).on, true, "tab A's mute did not turn the toggle back off");
+});
+
+// ---- picks under the toggle reach the next run (every way into a run reloads the page)
+
+test('relic picks under the toggle reach the next run; the real equipped list does not change', () => {
+  const st = seeded();
+  load(st).setOn(true);
+  const h = load(st);
+  const from = st.writes.length;
+  h.relicClick(false, [], 'magnet', 4);
+  const eq = h.unlockView().save.relics.equipped;
+  h.relicClick(false, eq, 'ward', 4);
+  assert.deepEqual(realChanges(st, from), []);
+  const next = load(st);   // the reload into a run
+  assert.deepEqual(next.startRelics(), ['magnet', 'ward'], 'the run starts with the relics picked under the toggle');
+  next.relicClick(true, ['magnet', 'ward'], 'magnet', 4);
+  assert.deepEqual(load(st).startRelics(), ['ward'], 'taking one off also carries');
+  assert.deepEqual(JSON.parse(st.m[SAVE_KEY]).relics, realSave().relics);
+  // off again: the real list is back
+  load(st).setOn(false);
+  assert.deepEqual(load(st).startRelics(), ['stonesight']);
+});
+
+test('wardrobe picks under the toggle reach the next run; nothing is bought and the real worn list does not change', () => {
+  const st = seeded();
+  load(st).setOn(true);
+  const h = load(st);
+  const from = st.writes.length;
+  h.wardrobeClick('hat', 'crown');
+  h.wardrobeClick('trail', 'embers');
+  assert.deepEqual(realChanges(st, from), []);
+  const v = load(st).unlockView().save;
+  assert.equal(v.cosmetics.worn.hat, 'crown');
+  assert.equal(v.cosmetics.worn.trail, 'embers');
+  assert.deepEqual(JSON.parse(st.m[SAVE_KEY]), realSave(), 'wallet, owned and worn are as they were');
+  load(st).setOn(false);
+  assert.equal(load(st).unlockView().save.cosmetics.worn.hat, 'fedora');
+});
+
+test('mode under the toggle: every mode is selectable from the Mode button, it reaches the next run, and the real mode is kept', () => {
+  const st = seeded();
+  load(st).setOn(true);
+  const seen = [];
+  for (let i = 0; i < 4; i++){
+    const h = load(st);
+    seen.push(h.RUN_MODE);
+    const from = st.writes.length;
+    h.modeClick();
+    assert.equal(h.log.reloads, 1, 'the Mode button reloads into the new mode');
+    assert.deepEqual(h.log.toasts, []);
+    assert.deepEqual(realChanges(st, from), []);
+  }
+  assert.deepEqual(seen, ['normal', 'assist', 'hardcore', 'normal'], 'every mode, in order');
+  assert.equal(JSON.parse(st.m[SAVE_KEY]).mode, 'normal', 'the real save keeps its mode');
+  // off: the real mode applies and the button saves to the real save again
+  load(st).modeClick();            // pick assist under the toggle
+  load(st).setOn(false);
+  const off = load(st);
+  assert.equal(off.RUN_MODE, 'normal');
+  off.modeClick();
+  assert.equal(JSON.parse(st.m[SAVE_KEY]).mode, 'assist');
+  assert.equal(load(st).RUN_MODE, 'assist');
+});
+
+test('mode: turned off during a testing run, the Mode button writes nothing and says to reload', () => {
+  const st = seeded();
+  load(st).setOn(true);
+  const h = load(st);
+  h.toggle(false);
+  const from = st.writes.length;
+  h.modeClick();
+  assert.deepEqual(realChanges(st, from), []);
+  assert.equal(h.log.reloads, 0);
+  assert.equal(h.log.toasts.at(-1), CFG.reloadNote, 'the Mode button says to reload (after the toggle\'s own toast)');
+});
+
+test('mute under the toggle is kept under its key, holds across levels, and never reaches the real save', () => {
+  const st = seeded();
+  load(st).setOn(true);
+  const h = load(st);
+  assert.equal(h.AUDIO.muted, false);
+  const from = st.writes.length;
+  h.setMuted(true);
+  assert.equal(h.AUDIO.muted, true);
+  assert.deepEqual(realChanges(st, from), []);
+  assert.equal(load(st).AUDIO.muted, true, 'the next level is still muted');
+  assert.equal(JSON.parse(st.m[SAVE_KEY]).settings.muted, false);
+  load(st).setOn(false);
+  assert.equal(load(st).AUDIO.muted, false, 'off: the real mute setting');
+  load(st).setMuted(true);
+  assert.equal(JSON.parse(st.m[SAVE_KEY]).settings.muted, true, 'off: mute saves to the real save');
+});
+
+test('badges: under the toggle no badge is awarded or toasted (every badge already reads as earned)', () => {
+  const st = seeded();
+  load(st).setOn(true);
+  const h = load(st);
+  const from = st.writes.length;
+  h.checkBadges(); h.checkBadges();
+  assert.equal(h.log.badgeToasts, 0);
+  assert.deepEqual(realChanges(st, from), []);
+});
+
+test('the settings toggle writes only its own key', () => {
+  const st = seeded();
+  const h = load(st);
+  const from = st.writes.length;
+  h.toggle(true); h.toggle(false); h.toggle(true);
+  assert.deepEqual(st.writes.slice(from), [CFG.storageKey, CFG.storageKey, CFG.storageKey]);
+  assert.equal(h.log.toasts.length, 3);
 });
 
 test('the real save never changes while the toggle is on, across a full play session', () => {
   const st = seeded();
-  const h = H(st);
+  const h = load(st);
   const before = snapshotReal(st);
   h.setOn(true);
   for (let i = 0; i < 5; i++){
@@ -246,33 +483,52 @@ test('the real save never changes while the toggle is on, across a full play ses
 
 // ---- the scan: every storage write in the page, listed and classified
 
-test('scan: every localStorage write in the page is one of the listed writes, and every progress write is guarded', () => {
-  const lines = [];
-  const re = /\.setItem\(/g;
-  let m;
-  while ((m = re.exec(HTML))){
-    const start = HTML.lastIndexOf('\n', m.index) + 1;
-    lines.push(HTML.slice(start, HTML.indexOf('\n', m.index)).trim().slice(0, 140));
+// the page's own code: every line but the vendored, minified library lines (three.js is one line of ~600 KB)
+const OWN = HTML.split('\n').filter(l => l.length < 2000);
+const VENDOR = HTML.split('\n').filter(l => l.length >= 2000);
+
+test('scan: every use of localStorage in the page is listed, nothing removes, clears or assigns storage, and progress writes are guarded', () => {
+  for (const l of VENDOR) assert.ok(!/localStorage|removeItem/.test(l), 'no storage use in vendored lines');
+  // every occurrence of localStorage in code, classified (comments skipped)
+  const uses = [];
+  for (const l of OWN){
+    const code = l.replace(/\/\/.*$/, '');
+    for (const m of code.matchAll(/localStorage(.{0,40})/g)) uses.push({line: l.trim().slice(0, 140), after: m[1]});
   }
-  // classify each write by its key
-  const classes = lines.map(l => {
-    if (l.includes('setItem(SAVE_KEY,')) return 'real save (writeSave)';
-    if (l.includes('setItem(PROGRESS_KEY,')) return 'real cleared level';
-    if (l.includes('setItem(cfg.storageKey,')) return 'camera settings (device, not progress)';
-    if (l.includes('setItem(UNLOCK_CFG.storageKey,')) return 'unlock toggle (own key)';
-    if (l.includes("setItem('tomb_run_intro_seen'")) return 'intro seen flag (UI)';
-    if (l.includes("setItem('tomb_run_banner_seen'")) return 'banner seen flag (UI)';
-    return 'UNLISTED: ' + l;
+  const classes = uses.map(({line, after}) => {
+    if (after.startsWith('.getItem(')) return 'read';
+    if (after.startsWith(".setItem(SAVE_KEY,")) return 'real save (writeSave)';
+    if (after.startsWith('.setItem(PROGRESS_KEY,')) return 'real cleared level';
+    if (after.startsWith(".setItem('tomb_run_intro_seen'")) return 'intro seen flag (UI)';
+    if (after.startsWith(".setItem('tomb_run_banner_seen'")) return 'banner seen flag (UI)';
+    if (after.startsWith('; } catch (e) { return null; } })()')) return 'store handle (unlock key or camera settings)';
+    if (after.startsWith(', camSet)')) return 'camera settings (device, not progress)';
+    if (after.startsWith(' and the save)')) return 'comment text';
+    return 'UNLISTED: ' + line;
   });
-  const expected = [
-    'banner seen flag (UI)', 'camera settings (device, not progress)', 'intro seen flag (UI)',
-    'real cleared level', 'real save (writeSave)', 'unlock toggle (own key)'
-  ];
-  assert.deepEqual(classes.sort(), expected.sort(), 'the storage writes in the page: ' + JSON.stringify(lines));
+  const unlisted = classes.filter(c => c.startsWith('UNLISTED'));
+  assert.deepEqual(unlisted, [], 'every use of localStorage is a listed one');
+  const writes = classes.filter(c => c !== 'read' && c !== 'comment text').sort();
+  assert.deepEqual(writes, ['banner seen flag (UI)', 'camera settings (device, not progress)', 'intro seen flag (UI)',
+    'real cleared level', 'real save (writeSave)', 'store handle (unlock key or camera settings)', 'store handle (unlock key or camera settings)'].sort());
+  // the two store handles go only to the unlock key and the camera settings
+  const handles = OWN.filter(l => l.includes('return localStorage;'));
+  assert.equal(handles.length, 2);
+  assert.ok(handles.some(l => l.startsWith('const unlockStore = ')) && handles.some(l => l.startsWith('let camSet = cameraLoad(')));
+  // calls through any handle: only setItem to the unlock key or the camera key; no removeItem, clear, key, bracket or assignment
+  const setItems = OWN.map(l => l.replace(/\/\/.*$/, '')).filter(l => /\.setItem\(/.test(l) && !/localStorage\.setItem\(/.test(l));
+  assert.deepEqual(setItems.map(l => l.trim().slice(0, 45)).sort(), [
+    'try { storage.setItem(UNLOCK_CFG.storageKey, ', 'try { storage.setItem(cfg.storageKey, JSON.st'].sort());
+  const bad = OWN.map(l => l.replace(/\/\/.*$/, '')).filter(l =>
+    /\.removeItem\(|(localStorage|[sS]tor(e|age))\s*\.\s*clear\(|(localStorage|[sS]tor(e|age))\s*\[|(localStorage|[sS]tor(e|age))\s*\.\s*[A-Za-z_$][\w$]*\s*=[^=]|Storage\.prototype|sessionStorage|indexedDB/.test(l));
+  assert.deepEqual(bad, [], 'no other way of changing storage');
   // the two real-progress writes go through the guard
-  assert.match(HTML, /function writeSave\(s\)\{ if \(!progressWritesAllowed\(unlockState\)\) return;/);
-  assert.ok(WIN_LINE.includes('progressWritesAllowed(unlockState)'));
-  assert.equal(lines.filter(l => l.includes('setItem(PROGRESS_KEY,')).length, 1);
+  assert.match(HTML, /function writeSave\(s\)\{ if \(!realWritesAllowed\(\)\) return;/);
+  assert.ok(WIN_LINE.includes('realWritesAllowed()'));
+  assert.equal(OWN.filter(l => l.includes('setItem(PROGRESS_KEY,')).length, 1);
+  // the guard snapshots the toggle at load and re-reads its key each time
+  assert.match(HTML, /^const RUN_UNLOCKED = unlockState\.on;/m);
+  assert.match(HTML, /^function realWritesAllowed\(\)\{ return progressWritesAllowed\(RUN_UNLOCKED, unlockState, unlockLoad\(unlockStore\)\); \}/m);
 });
 
 test('wiring: the page reads unlocks through the view, and the toggle sits in the settings panel with its note', () => {
@@ -285,5 +541,5 @@ test('wiring: the page reads unlocks through the view, and the toggle sits in th
   assert.ok(HTML.includes("ucb.id = 'unlock_all'") && HTML.includes('panel.appendChild(ur); panel.appendChild(unote);'), 'the toggle and its note sit in the settings panel');
   assert.ok(HTML.includes("showToast(UNLOCK_CFG.label + ': ' + (ucb.checked ? UNLOCK_CFG.note : UNLOCK_CFG.offNote) + '. ' + UNLOCK_CFG.applyNote);"), 'the toggle shows a toast saying when it applies');
   assert.ok(HTML.includes('SIM.moves = new Set(startMoves()); syncSlideButton();'), 'the Slide button updates when the toggle changes');
-  assert.ok(HTML.includes("if (!progressWritesAllowed(unlockState)){ showToast('Testing mode"), 'the mode button refuses to save while the toggle is on');
+  assert.ok(HTML.includes('unlockUpdate(st => unlockSetMode(st, nextMode(RUN_MODE)));'), 'the mode button saves under the toggle key while it is on');
 });

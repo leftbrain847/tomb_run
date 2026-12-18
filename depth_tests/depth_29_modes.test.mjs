@@ -59,7 +59,7 @@ test('modes: the mode cycle is normal, assist, hardcore, normal', () => {
 
 test('modes: the page has the mode button, reads the mode from the save, and passes it to both sims', () => {
   assert.match(HTML, /<button id="lvlmode" type="button" class="lvlbtn">Mode<\/button>/);
-  assert.match(HTML, /const RUN_MODE = \(\(\) => \{ try \{ const m = loadSave\(\)\.mode;/);
+  assert.match(HTML, /const RUN_MODE = \(\(\) => \{ try \{ return resolveMode\(unlockMode\(unlockState, loadSave\(\)\.mode\)\);/, 'the saved mode, or the testing toggle\'s own while it is on (depth 32)');
   assert.equal(HTML.split('createSim(level, {respawn: true, relics: startRelics(), mode: RUN_MODE})').length - 1, 2);
 });
 

@@ -54,12 +54,15 @@ const PARTS = {
   saveKeyV1: () => oneLine('const SAVE_KEY_V1 ='),
   saveKey: () => oneLine('const SAVE_KEY ='),
   runMode: () => oneLine('const RUN_MODE ='),
+  // RUN_MODE prefers the testing toggle's own mode while it is on (depth 32): the toggle's state, read as the page reads it
+  unlock: () => [extractDecl('const UNLOCK_CFG = {'), extractDecl('function unlockSanitize('), extractDecl('function unlockLoad('),
+    oneLine('function unlockMode('), oneLine('const unlockStore ='), oneLine('let unlockState =')].join('\n'),
 };
 
 // the script in the order the spec gives: helpers, then the three save constants in page order
 function buildScript({moveSaveKeyAfterRunMode = false} = {}) {
   const head = [PARTS.relics(), PARTS.isRelicId(), PARTS.normalizeRelics(), PARTS.modes(), PARTS.resolveMode(),
-    PARTS.defaultSave(), PARTS.loadSave()].join('\n');
+    PARTS.defaultSave(), PARTS.loadSave(), PARTS.unlock()].join('\n');
   const saveKeyV1 = PARTS.saveKeyV1(), saveKey = PARTS.saveKey(), runMode = PARTS.runMode();
   const tail = moveSaveKeyAfterRunMode
     ? [saveKeyV1, runMode, saveKey]

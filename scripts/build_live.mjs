@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SRC = join(root, 'src');
 const OUT = join(root, 'build', 'tomb_run.html');
-const PROP_NAMES = ['wooden_barrels_01', 'barrel_03', 'wooden_crate_01', 'wooden_crate_02'];   // tomb props (src/props/<name>/<name>.json, glTF with its buffer embedded)
+const PROP_NAMES = ['wooden_barrels_01', 'wooden_crate_01', 'wooden_crate_02'];   // tomb props (src/props/<name>/<name>.json, glTF with its buffer embedded)
 const MODELS = ['walter/walter.json', 'amos/amos.json', 'motions/motions.json', ...PROP_NAMES.map(n => `props/${n}/${n}.json`)];
 
 function embed(path) {

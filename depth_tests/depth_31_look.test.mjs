@@ -134,7 +134,7 @@ test('props: no texture under src/props is over 256 px, and every file reference
     }
     assert.ok(/\.(json|png|jpe?g)$/i.test(f), `${relative(ROOT, f)} is a type the UAT artifact host serves (.json, .png, .jpg)`);
   }
-  assert.ok(imgs >= 12);
+  assert.ok(imgs >= 3 * Object.keys(P.PROPS_CFG.kinds).length);   // three textures per prop (barrel_03 dropped 2026-12-18)
   assert.ok(bytes < 1.5e6, 'props add under 1.5 MB (got ' + bytes + ')');
 });
 
@@ -226,5 +226,5 @@ test('build: the single-file build leaves no L.load, embeds every prop, uses ima
 
 test('credits: CREDITS.md describes the edits and names the other adaptations', () => {
   const c = readFileSync(join(ROOT, 'CREDITS.md'), 'utf8');
-  for (const w of ['barrel_03.bin', 'translation was zeroed', 'three.js (MIT)', 'web/town.js', 'entry 3', '2026-12-17']) assert.ok(c.includes(w), w);
+  for (const w of ['wooden_barrels_01.bin', 'translation was zeroed', 'three.js (MIT)', 'web/town.js', 'entry 3', '2026-12-17']) assert.ok(c.includes(w), w);
 });

@@ -52,10 +52,10 @@ body.photo > *:not(canvas):not(#photobar):not(#camstick):not(#movestick){visibil
 <div id="intro" role="dialog" aria-labelledby="introTitle"><div class="card">
 <h2 id="introTitle">How to play</h2>
 <ul>
-<li>Left stick turns the camera. Push up to look up, down to look down.</li>
+<li>Left stick, or dragging the picture, turns the camera. Push or drag up to look up, down to look down. Pinch or scroll to zoom. The gear button has camera settings.</li>
 <li>Right stick moves the explorer.</li>
 <li>Jump button, or tap the right side to jump.</li>
-<li>Tap anywhere on the screen to throw the boomerang. It returns to you.</li>
+<li>Tap the screen to throw the boomerang. It returns to you.</li>
 <li>Reach the giant ruby to win.</li>
 </ul>
 <button id="introOk" type="button">Got it</button>
@@ -6407,7 +6407,89 @@ document.body.prepend(renderer.domElement);
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x120e0b);
-const cam = new THREE.PerspectiveCamera(55, innerWidth/innerHeight, 0.1, 200);
+// ==== CAMERA CFG BEGIN ====
+// Camera (J's UAT 2026-12-18): ONE config object drives the defaults, slider ranges, presets, stick shaping, drag, pinch and wheel.
+// Everything between these markers is pure (no THREE, no DOM) so depth_tests/depth_31_camera.test.mjs loads it without a browser.
+const CAMERA_CFG = {
+  storageKey: 'tomb_run_camera_v1',
+  defaults: {distance: 10.5, height: 1.2, tilt: 0.95, fov: 55, sensitivity: 1.5, invertX: false, invertY: false},
+  ranges: {
+    distance:    {min: 3,   max: 18,   step: 0.1,  label: 'Distance'},
+    height:      {min: 0,   max: 4,    step: 0.1,  label: 'Height'},
+    tilt:        {min: 0.1, max: 1.45, step: 0.01, label: 'Tilt'},
+    fov:         {min: 40,  max: 80,   step: 1,    label: 'Field of view'},
+    sensitivity: {min: 0.4, max: 3,    step: 0.05, label: 'Sensitivity'},
+  },
+  // presets set distance, height, tilt and field of view; they never touch sensitivity or the invert flags
+  presets: [
+    {id: 'close',   label: 'Close follow', distance: 6,    height: 1.4, tilt: 0.45, fov: 60},
+    {id: 'classic', label: 'Classic',      distance: 10.5, height: 1.2, tilt: 0.95, fov: 55},
+    {id: 'high',    label: 'High',         distance: 13,   height: 1.2, tilt: 1.2,  fov: 55},
+    {id: 'top',     label: 'Top-down-ish', distance: 16,   height: 1,   tilt: 1.4,  fov: 50},
+  ],
+  // the look stick is a rate control. yawRate is pinned by depth_28 as the literal 1.2 in the frame loop; a test keeps the two equal.
+  stick: {yawRate: 1.2, pitchRate: 0.7, deadzone: 0.08, curve: 1.5},
+  // drag on the picture: radians per CSS pixel at sensitivity 1x (CSS pixels, so devicePixelRatio does not matter), and a tap/drag threshold
+  drag: {yawPerPx: 0.006, pitchPerPx: 0.004, thresholdPx: 8, tapMs: 400},
+  wheel: {perUnit: 0.0015, maxUnit: 100},
+  lookAhead: 1.5,
+};
+const camNum = (v, lo, hi, d) => (typeof v === 'number' && Number.isFinite(v)) ? Math.min(hi, Math.max(lo, v)) : d;
+// any stored or typed value becomes a full, valid settings object: missing or bad fields take the default, numbers are clamped
+function cameraSanitize(raw, cfg = CAMERA_CFG){
+  const r = (raw && typeof raw === 'object') ? raw : {}, out = {};
+  for (const k of Object.keys(cfg.ranges)) out[k] = camNum(r[k], cfg.ranges[k].min, cfg.ranges[k].max, cfg.defaults[k]);
+  out.invertX = r.invertX === true; out.invertY = r.invertY === true;
+  return out;
+}
+// storage may be missing, throw, or hold junk: every path ends in a valid object
+function cameraLoad(storage, cfg = CAMERA_CFG){
+  try { const s = storage.getItem(cfg.storageKey); return cameraSanitize(s ? JSON.parse(s) : null, cfg); }
+  catch (e) { return cameraSanitize(null, cfg); }
+}
+function cameraSave(storage, settings, cfg = CAMERA_CFG){
+  try { storage.setItem(cfg.storageKey, JSON.stringify(cameraSanitize(settings, cfg))); return true; }
+  catch (e) { return false; }
+}
+// one stick or arrow-key axis (-1..1, positive = right or up) becomes a signed rate multiplier: deadzone, response curve, sensitivity, invert
+function cameraAxis(v, invert, s, cfg = CAMERA_CFG){
+  const a = Math.min(1, Math.abs(Number.isFinite(v) ? v : 0)), dz = cfg.stick.deadzone;
+  if (a <= dz) return 0;
+  return Math.sign(v) * Math.pow((a - dz) / (1 - dz), cfg.stick.curve) * s.sensitivity * (invert ? -1 : 1);
+}
+// a drag of (dx, dy) CSS pixels: drag right turns the view right (theta falls, as with the stick), drag up looks up (pitch falls)
+function cameraDragDelta(dx, dy, s, cfg = CAMERA_CFG){
+  const k = s.sensitivity / cfg.defaults.sensitivity;
+  return {dTheta: -dx * cfg.drag.yawPerPx * k * (s.invertX ? -1 : 1), dPitch: dy * cfg.drag.pitchPerPx * k * (s.invertY ? -1 : 1)};
+}
+const cameraPitchClamp = (v, cfg = CAMERA_CFG) => Math.min(cfg.ranges.tilt.max, Math.max(cfg.ranges.tilt.min, v));
+const cameraDistClamp = (v, cfg = CAMERA_CFG) => camNum(v, cfg.ranges.distance.min, cfg.ranges.distance.max, cfg.defaults.distance);
+// two fingers spreading (span grows) bring the camera closer; pinching in pulls it back
+function cameraPinchDistance(dist0, span0, span, cfg = CAMERA_CFG){
+  if (!(span0 > 0) || !(span > 0)) return cameraDistClamp(dist0, cfg);
+  return cameraDistClamp(dist0 * span0 / span, cfg);
+}
+// wheel down (positive deltaY) pulls back; the step is proportional so it feels the same near and far
+function cameraWheelDistance(dist, deltaY, cfg = CAMERA_CFG){
+  const u = Math.max(-cfg.wheel.maxUnit, Math.min(cfg.wheel.maxUnit, Number.isFinite(deltaY) ? deltaY : 0));
+  return cameraDistClamp(dist * Math.exp(u * cfg.wheel.perUnit), cfg);
+}
+function cameraApplyPreset(s, id, cfg = CAMERA_CFG){
+  const p = cfg.presets.find(q => q.id === id);
+  return p ? cameraSanitize({...s, distance: p.distance, height: p.height, tilt: p.tilt, fov: p.fov}, cfg) : cameraSanitize(s, cfg);
+}
+const cameraPresetOf = (s, cfg = CAMERA_CFG) => (cfg.presets.find(p => ['distance', 'height', 'tilt', 'fov'].every(k => Math.abs(p[k] - s[k]) < 1e-6)) || {}).id || null;
+// STEP 1 of the camera update: where the camera wants to be and look. Pure, so a later "pull in before a wall" step can hook between this and cameraApply.
+// p: the player, (fx, fz): the view heading, R: distance, pitch: elevation angle, h: look height above the feet
+function cameraDesired(p, fx, fz, R, pitch, h, cfg = CAMERA_CFG){
+  const cp = Math.cos(pitch), sn = Math.sin(pitch);
+  return {pos: {x: p.x - fx*R*cp, y: p.y + h + R*sn, z: p.z - fz*R*cp}, look: {x: p.x + fx*cfg.lookAhead, y: p.y + h, z: p.z + fz*cfg.lookAhead}};
+}
+// ==== CAMERA CFG END ====
+let camSet = cameraLoad((() => { try { return localStorage; } catch (e) { return null; } })());   // the player's per-device settings, validated
+const cam = new THREE.PerspectiveCamera(camSet.fov, innerWidth/innerHeight, 0.1, 200);
+// STEP 2 of the camera update: put the camera there (a wall pull-in step goes between cameraDesired and this)
+function cameraApply(w){ cam.position.set(w.pos.x, w.pos.y, w.pos.z); cam.lookAt(w.look.x, w.look.y, w.look.z); }
 // every light and floor tone lives here so it can be tuned in one place
 const LIGHT = {ambient: 0.9, ambientColor: 0x4a3a2a, torch: 1.0, torchDist: 9, torchDecay: 1.6, torchColor: 0xff9a3c, flicker: 0.12, floorColor: 0x95795a, floorDark: 0.78};
 // level lighting: the band for this level scales the ambient light, adds fog, and sets the hero torch range
@@ -7301,7 +7383,7 @@ function updateWhip(){
   const a = SIM.swing.anchor, pos = whipLine.geometry.attributes.position;
   pos.setXYZ(0, SIM.p.x, SIM.p.y + 1.5, SIM.p.z); pos.setXYZ(1, a.x, a.y, a.z); pos.needsUpdate = true;
 }
-let won = false, theta = 0, pitch = 0.95, t = 0, last = performance.now();
+let won = false, theta = 0, pitch = camSet.tilt, t = 0, last = performance.now();
 let FRAME_DT = 0.016;
 let boom = null, note = "", noteT = 0, shownLabel = "", FRAMES = 0;
 // ghost racing (depth item 22), render side. runRec holds the packed inputs of this run, one per fixed step.
@@ -7540,7 +7622,110 @@ if (window.visualViewport) {
   visualViewport.addEventListener('scroll', fitCanvas);
 }
 fitCanvas();
-renderer.domElement.addEventListener('pointerdown', e => { if (!photo.on) throwBoomerang(e.clientX, e.clientY); });
+// ---- camera input and settings (CAMERA_CFG drives all of it)
+const camDrag = {dx: 0, dy: 0};
+function applyCamSet(opts = {}){
+  camSet = cameraSanitize(camSet);
+  PHOTO_CFG.gameDist = camSet.distance;   // the photo camera starts where the game camera is
+  if (opts.tilt !== false) pitch = camSet.tilt;
+  cam.fov = camSet.fov; cam.updateProjectionMatrix();
+  if (opts.save !== false) { try { cameraSave(localStorage, camSet); } catch (e) {} }
+  syncCamPanel();
+}
+const camPtrs = new Map();
+let camPinch = null;
+const camTouchSpan = () => { const a = [...camPtrs.values()]; return Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y); };
+const camEl = renderer.domElement;
+camEl.addEventListener('pointerdown', e => {
+  camPtrs.set(e.pointerId, {x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t0: performance.now(), drag: false, dead: false});
+  try { camEl.setPointerCapture(e.pointerId); } catch (err) {}
+  if (camPtrs.size === 2) { camPinch = {span0: camTouchSpan(), dist0: photo.on ? photo.dist : camSet.distance}; camPtrs.forEach(q => { q.dead = true; }); }
+});
+camEl.addEventListener('pointermove', e => {
+  const q = camPtrs.get(e.pointerId); if (!q) return;
+  const dx = e.clientX - q.x, dy = e.clientY - q.y; q.x = e.clientX; q.y = e.clientY;
+  if (camPinch && camPtrs.size === 2) {
+    const d = cameraPinchDistance(camPinch.dist0, camPinch.span0, camTouchSpan());
+    if (photo.on) photo.dist = clamp(d, PHOTO_CFG.minDist, PHOTO_CFG.maxDist); else { camSet.distance = d; PHOTO_CFG.gameDist = d; syncCamPanel(); }
+    return;
+  }
+  if (q.dead) return;
+  if (!q.drag && Math.hypot(q.x - q.x0, q.y - q.y0) > CAMERA_CFG.drag.thresholdPx) q.drag = true;
+  if (q.drag) { camDrag.dx += dx; camDrag.dy += dy; }
+});
+const camUp = e => {
+  const q = camPtrs.get(e.pointerId); if (!q) return;
+  camPtrs.delete(e.pointerId);
+  const wasPinch = !!camPinch;
+  if (camPtrs.size < 2) camPinch = null;
+  if (wasPinch && !camPinch && !photo.on) applyCamSet({tilt: false});   // save the pinched distance once, on release
+  // a short, still touch is a tap: throw the boomerang (a drag turns the view and a pinch zooms, so neither throws)
+  if (e.type === 'pointerup' && !q.drag && !q.dead && performance.now() - q.t0 < CAMERA_CFG.drag.tapMs) { if (!photo.on) throwBoomerang(e.clientX, e.clientY); }
+};
+camEl.addEventListener('pointerup', camUp); camEl.addEventListener('pointercancel', camUp);
+// mouse wheel zooms on desktop
+camEl.addEventListener('wheel', e => {
+  e.preventDefault();
+  if (photo.on) photo.dist = clamp(cameraWheelDistance(photo.dist, e.deltaY), PHOTO_CFG.minDist, PHOTO_CFG.maxDist);
+  else { camSet.distance = cameraWheelDistance(camSet.distance, e.deltaY); applyCamSet({tilt: false}); }
+}, {passive: false});
+
+// settings panel (gear) and preset button, built from CAMERA_CFG so a new slider or preset is one config line
+const camUI = {sliders: {}};
+(function buildCamPanel(){
+  const css = document.createElement('style');
+  css.textContent = '.camround{position:fixed;right:14px;z-index:4;width:34px;height:34px;border-radius:50%;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.12);color:#e8d9bf;font-size:16px;padding:0}'
+    + '#campanel{display:none;position:fixed;right:10px;top:50px;width:min(300px,calc(100vw - 20px));max-height:calc(100vh - 70px);overflow-y:auto;z-index:12;box-sizing:border-box;padding:12px 14px;border-radius:14px;background:rgba(18,14,11,.95);border:1px solid rgba(217,164,65,.6);color:#e8d9bf;font:14px system-ui,-apple-system,sans-serif}'
+    + '#campanel.open{display:block}#campanel h3{margin:0 0 8px;font-size:15px;color:#d9a441}'
+    + '#campanel .row{display:flex;align-items:center;gap:8px;margin:6px 0}#campanel .row label{width:96px;flex:none}#campanel .row input[type=range]{flex:1;min-width:0}#campanel .row output{width:40px;text-align:right;flex:none}'
+    + '#campanel button{margin:3px 4px 3px 0;padding:7px 10px;border-radius:14px;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.1);color:#e8d9bf;font:13px system-ui,-apple-system,sans-serif}'
+    + '#campanel button.on{border-color:#d9a441;color:#d9a441}';
+  document.head.appendChild(css);
+  const gear = document.createElement('button'); gear.id = 'cambtn'; gear.type = 'button'; gear.className = 'camround'; gear.style.top = '214px'; gear.setAttribute('aria-label', 'camera settings'); gear.textContent = '\u2699';
+  const view = document.createElement('button'); view.id = 'camview'; view.type = 'button'; view.className = 'camround'; view.style.top = '256px'; view.setAttribute('aria-label', 'next camera angle'); view.textContent = '\uD83C\uDFA5';
+  const panel = document.createElement('div'); panel.id = 'campanel'; panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-label', 'Camera settings');
+  const h = document.createElement('h3'); h.textContent = 'Camera'; panel.appendChild(h);
+  const pr = document.createElement('div'); camUI.presets = {};
+  CAMERA_CFG.presets.forEach(p => { const b = document.createElement('button'); b.type = 'button'; b.textContent = p.label; b.addEventListener('click', () => { camSet = cameraApplyPreset(camSet, p.id); applyCamSet(); }); camUI.presets[p.id] = b; pr.appendChild(b); });
+  panel.appendChild(pr);
+  Object.keys(CAMERA_CFG.ranges).forEach(k => {
+    const r = CAMERA_CFG.ranges[k], row = document.createElement('div'); row.className = 'row';
+    const lab = document.createElement('label'); lab.textContent = r.label; lab.htmlFor = 'cam_' + k;
+    const inp = document.createElement('input'); inp.type = 'range'; inp.id = 'cam_' + k; inp.min = r.min; inp.max = r.max; inp.step = r.step;
+    const out = document.createElement('output');
+    inp.addEventListener('input', () => { camSet[k] = parseFloat(inp.value); applyCamSet({tilt: k === 'tilt'}); });
+    row.append(lab, inp, out); panel.appendChild(row); camUI.sliders[k] = {inp, out};
+  });
+  camUI.inv = {};
+  [['invertX', 'Invert X (left/right)'], ['invertY', 'Invert Y (up/down)']].forEach(([k, text]) => {
+    const row = document.createElement('div'); row.className = 'row';
+    const cb = document.createElement('input'); cb.type = 'checkbox'; cb.id = 'cam_' + k;
+    const lab = document.createElement('label'); lab.htmlFor = cb.id; lab.style.width = 'auto'; lab.textContent = text;
+    cb.addEventListener('change', () => { camSet[k] = cb.checked; applyCamSet({tilt: false}); });
+    row.append(cb, lab); panel.appendChild(row); camUI.inv[k] = cb;
+  });
+  const rs = document.createElement('button'); rs.type = 'button'; rs.textContent = 'Reset to default';
+  rs.addEventListener('click', () => { camSet = cameraSanitize(null); applyCamSet(); });
+  const cl = document.createElement('button'); cl.type = 'button'; cl.textContent = 'Close';
+  cl.addEventListener('click', () => panel.classList.remove('open'));
+  panel.append(rs, cl);
+  gear.addEventListener('click', e => { e.stopPropagation(); panel.classList.toggle('open'); });
+  view.addEventListener('click', e => {
+    e.stopPropagation();
+    const i = CAMERA_CFG.presets.findIndex(p => p.id === cameraPresetOf(camSet));
+    const nx = CAMERA_CFG.presets[(i + 1) % CAMERA_CFG.presets.length];
+    camSet = cameraApplyPreset(camSet, nx.id); applyCamSet(); showToast('Camera: ' + nx.label);
+  });
+  document.body.append(gear, view, panel);
+})();
+function syncCamPanel(){
+  if (!camUI.presets) return;
+  for (const k of Object.keys(camUI.sliders)) { const s = camUI.sliders[k], v = camSet[k]; s.inp.value = v; s.out.textContent = String(Math.round(v * 100) / 100); }
+  for (const k of Object.keys(camUI.inv)) camUI.inv[k].checked = camSet[k];
+  const cur = cameraPresetOf(camSet);
+  for (const id of Object.keys(camUI.presets)) camUI.presets[id].classList.toggle('on', id === cur);
+}
+applyCamSet({save: false});
 const overlay = document.getElementById('over');
 function restart(){
   won = false; SIM = createSim(level, {respawn: true, relics: startRelics(), mode: RUN_MODE}); p = SIM.p; SIM.rival = rivalInitSim(level, rivalTimeFor()); SIM.moves = new Set(startMoves());
@@ -8306,9 +8491,11 @@ function frame(now){
 
   const fx = -Math.sin(theta), fz = -Math.cos(theta), rx = -fz, rz = fx;
   if (!won) {
-  const cxIn = clamp(input.cx + (keys.ArrowRight?1:0) - (keys.ArrowLeft?1:0));
+  const cxIn = cameraAxis(clamp(input.cx + (keys.ArrowRight?1:0) - (keys.ArrowLeft?1:0)), camSet.invertX, camSet);
   theta -= cxIn * 1.2 * realDt;
-  pitch = Math.max(0.1, Math.min(1.45, pitch - clamp(input.cy + (keys.ArrowUp?1:0) - (keys.ArrowDown?1:0)) * 0.7 * realDt));
+  const cyIn = cameraAxis(clamp(input.cy + (keys.ArrowUp?1:0) - (keys.ArrowDown?1:0)), camSet.invertY, camSet);
+  pitch = cameraPitchClamp(pitch - cyIn * CAMERA_CFG.stick.pitchRate * realDt);
+  if (camDrag.dx || camDrag.dy) { const d = cameraDragDelta(camDrag.dx, camDrag.dy, camSet); theta += d.dTheta; pitch = cameraPitchClamp(pitch + d.dPitch); camDrag.dx = camDrag.dy = 0; }
   if (photo.on) photoZoom(realDt);
 
   const mx = photo.on ? 0 : clamp(input.mx + (keys.KeyD?1:0) - (keys.KeyA?1:0));
@@ -8382,9 +8569,8 @@ function frame(now){
 
   hero.position.set(p.x,p.y,p.z);
   updateGhost();
-  const R = photo.on ? photo.dist : PHOTO_CFG.gameDist, cp = Math.cos(pitch), sn = Math.sin(pitch);
-  cam.position.set(p.x - fx*R*cp, p.y + 1.2 + R*sn, p.z - fz*R*cp);
-  cam.lookAt(p.x + fx*1.5, p.y + 1.2, p.z + fz*1.5);
+  const R = photo.on ? photo.dist : PHOTO_CFG.gameDist;   // PHOTO_CFG.gameDist follows camSet.distance (applyCamSet)
+  cameraApply(cameraDesired(p, fx, fz, R, pitch, camSet.height));
   updateOcclusion(dt);
 
   if (noteT > 0) noteT -= dt;

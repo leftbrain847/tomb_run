@@ -11,6 +11,12 @@ const T = new Function('const document = undefined, location = undefined, THREE 
 const C = T.TYPE_CFG;
 const STACK = '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, Roboto, "Helvetica Neue", Arial, sans-serif';
 // the game script starts at the generator block; the vendored three.js above it is not ours to style
+// net count of ( minus ) in a string, ignoring nothing: 0 means balanced
+const balance = (t) => [...t].reduce((d, c) => d + (c === '(' ? 1 : c === ')' ? -1 : 0), 0);
+// the page's CSS: every <style> block, and the camera panel css string built in the script
+const STYLES = [...HTML.matchAll(/<style>([\s\S]*?)<\/style>/g)].map(m => m[1]);
+const CAM_START = HTML.indexOf("css.textContent = '.camround");
+const CAM_CSS = CAM_START > 0 ? (new Function('return (' + HTML.slice(CAM_START + 'css.textContent = '.length, HTML.indexOf("#campanel button.on", CAM_START) + HTML.slice(HTML.indexOf("#campanel button.on", CAM_START)).indexOf("';") + 1) + ');'))() : '';
 const GAME = HTML.slice(HTML.indexOf('// ==== LEVEL GEN BEGIN ===='));
 const HEAD = HTML.slice(0, HTML.indexOf('<script>'));
 
@@ -22,11 +28,14 @@ test('no external font, stylesheet or script loads in src/index.html', () => {
 });
 
 test('every font-family and font shorthand in the page uses the one system stack', () => {
-  const uses = [...(HEAD + GAME).matchAll(/font-family\s*:\s*([^;'"}]+)/g)].map(m => m[1]);
+  const uses = [...(HEAD + GAME).matchAll(/font-family\s*:\s*([^;'"\n}]+)/g)].map(m => m[1]);
   assert.ok(uses.length > 0, 'the page declares font-family somewhere');
-  for (const u of uses) assert.match(u, /^var\(--font-ui,/, 'font-family: ' + u);
-  const shorthand = [...(HEAD + GAME).matchAll(/(?<![\w-])font\s*:\s*([^;'"}]+)/g)].map(m => m[1]);
-  for (const u of shorthand) assert.match(u, /var\(--font-ui,/, 'font: ' + u);
+  for (const u of uses) {
+    assert.match(u, /^var\(--font-ui,[^{}]*\)$/, 'font-family must be one var() that closes before any brace: ' + u);
+    assert.equal(balance(u.replace(/var\(--font-ui,|\)$/g, '')), 0, 'font-family parens balance: ' + u);
+  }
+  const shorthand = [...(HEAD + GAME).matchAll(/(?<![\w-])font\s*:\s*([^;'"]+)/g)].map(m => m[1]);
+  for (const u of shorthand) assert.match(u, /var\(--font-ui,[^{}]*\)/, 'font: ' + u);
   assert.ok(!/system-ui,\s*(-apple-system,\s*)?sans-serif/.test(GAME.replace(/var\(--font-ui,[^)]*\)/g, '')), 'no bare system-ui stack left in the game script');
 });
 
@@ -94,4 +103,58 @@ test('the browser check hooks stay as they are', () => {
 test('the score and timer HUD uses tabular numerals; titles use tight tracking', () => {
   assert.match(HTML, /#gems,#keys,#challenge,#endless,\.num\{font-variant-numeric:var\(--num-variant,tabular-nums\)\}/);
   assert.match(HTML, /\.t-title,#intro h2,#campanel h3\{letter-spacing:var\(--ls-title/);
+});
+
+// a CSS block is balanced when braces and parens close, never go negative, and no var( runs past its ) into a brace or semicolon
+function cssProblem(css) {
+  let brace = 0, paren = 0;
+  for (let i = 0; i < css.length; i++) {
+    const c = css[i];
+    if (c === '{') brace++;
+    else if (c === '}') { brace--; if (brace < 0) return 'extra } at ' + i; }
+    else if (c === '(') paren++;
+    else if (c === ')') { paren--; if (paren < 0) return 'extra ) at ' + i; }
+    if (css.startsWith('var(', i)) {
+      let d = 0;
+      for (let j = i + 3; j < css.length; j++) {
+        if (css[j] === '(') d++;
+        else if (css[j] === ')') { d--; if (d === 0) break; }
+        else if (css[j] === '{' || css[j] === '}' || css[j] === ';') return 'brace or semicolon inside var( at ' + i + ': ' + css.slice(i, j + 1);
+      }
+    }
+  }
+  return brace === 0 && paren === 0 ? null : 'unbalanced: braces ' + brace + ', parens ' + paren;
+}
+
+test('every <style> block and the camera panel css string are balanced, and no var( runs past its rule', () => {
+  assert.ok(STYLES.length >= 2, 'found the style blocks');
+  assert.ok(CAM_CSS.includes('#campanel{') && CAM_CSS.includes('#campanel button{'), 'read the camera css string');
+  STYLES.forEach((css, i) => assert.equal(cssProblem(css), null, 'style block ' + i));
+  assert.equal(cssProblem(CAM_CSS), null, 'camera css string');
+  assert.equal(CAM_CSS.split('#campanel{')[1].split('}')[0].includes('font:var(--fs-body,14px)'), true, 'panel font is read from the scale');
+});
+
+test('every var() in the page closes before a brace or semicolon (catches a stray } inside a value)', () => {
+  const bad = [];
+  for (const m of (HEAD + GAME).matchAll(/var\(/g)) {
+    const t = (HEAD + GAME).slice(m.index, m.index + 200);
+    let d = 0, end = -1;
+    for (let j = 0; j < t.length; j++) { if (t[j] === '(') d++; else if (t[j] === ')' && --d === 0) { end = j; break; } }
+    if (end < 0 || /[{};'"\n]/.test(t.slice(0, end))) bad.push(t.slice(0, Math.max(end, 40)));
+  }
+  assert.deepEqual(bad, [], 'var( values with a brace, semicolon or quote inside');
+  assert.ok(!/sans-serif\}\)/.test(HTML), 'no stray brace after a stack');
+});
+
+test('var() size and weight fallbacks match TYPE_CFG', () => {
+  const sizeRe = /var\(--fs-(\w+),(\d+)px\)/g, weightRe = /var\(--fw-(\w+),(\d+)\)/g;
+  let n = 0;
+  for (const m of (HEAD + GAME).matchAll(sizeRe)) { n++; assert.equal(Number(m[2]), C.size[m[1]], 'fallback for ' + m[0]); }
+  for (const m of (HEAD + GAME).matchAll(weightRe)) { n++; assert.equal(Number(m[2]), C.weight[m[1]], 'fallback for ' + m[0]); }
+  assert.ok(n > 40, 'checked the fallbacks: ' + n);
+});
+
+test('the camera panel keeps the button weight (no shorthand reset to 400) and its title uses the title size', () => {
+  assert.ok(!/#campanel button\{[^}]*font:/.test(CAM_CSS), 'panel button has no font shorthand');
+  assert.match(CAM_CSS, /#campanel h3\{margin:0 0 8px;font-size:var\(--fs-title,17px\)/);
 });

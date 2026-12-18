@@ -77,7 +77,7 @@ test('depth 31 stones: the landing catch is no more forgiving than before (0.6 a
 
 test('depth 31 shadow: config is sane', () => {
   const C = T.SHADOW_CFG;
-  assert.ok(C.size > 0 && C.size <= 1.2);
+  assert.ok(C.size > 0 && C.size <= 0.6);
   assert.ok(C.minScale > 0 && C.minScale <= 1);
   assert.ok(C.opacity > 0 && C.opacity <= 1);
   assert.ok(C.fadeHeight > 0);
@@ -86,13 +86,14 @@ test('depth 31 shadow: config is sane', () => {
 
 test('depth 31 shadow: full and sitting just above the ground when standing, smaller and fainter in the air, gone at fade height', () => {
   const C = T.SHADOW_CFG, g = 0.4;
-  const a = T.shadowState(g, g);
+  const a = {...T.shadowState(g, g)};
   assert.equal(a.visible, true);
   assert.ok(Math.abs(a.opacity - C.opacity) < EPS && Math.abs(a.scale - C.size) < EPS);
   assert.ok(a.y > g && a.y - g <= 0.1, 'sits just above the surface');
-  const mid = T.shadowState(g, g + C.fadeHeight/2);
+  const mid = {...T.shadowState(g, g + C.fadeHeight/2)};
   assert.ok(mid.visible && mid.opacity < a.opacity && mid.scale < a.scale && mid.opacity > 0 && mid.scale > 0);
   assert.equal(T.shadowState(g, g + C.fadeHeight).visible, false);
+  assert.ok(C.size <= 0.55, 'default disc is no wider than a stone');
   let prev = Infinity;
   for (let h = 0; h < C.fadeHeight; h += 0.1){ const o = T.shadowState(g, g + h).opacity; assert.ok(o <= prev + EPS); prev = o; }
 });
@@ -111,8 +112,74 @@ test('depth 31 shadow: follows the sim ground, on a stone it sits at the stone t
   assert.equal(off.visible, false);
 });
 
-test('depth 31 render: the page draws stones from stoneDims and places the shadow with shadowState and groundAt', () => {
+// ---- the drawn stone's vertices (stoneGeoPoint is what stoneGeo applies to every BoxGeometry vertex)
+function boxVerts(dm){   // the vertices of a 1x2x1 box of these dims: 4 corners at each of 3 heights
+  const out = [];
+  for (const y of [dm.h/2, 0, -dm.h/2]) for (const sx of [-1, 1]) for (const sz of [-1, 1]) out.push([sx*dm.w/2, y, sz*dm.d/2]);
+  return out;
+}
+test('depth 31 stone geometry: every vertex is inside the footprint and at or below the top; the top ring is exactly the footprint corners (generated levels and hand-built level 1)', () => {
+  const slabs = stoneSlabs().map(x => x.s).concat(T.HANDMADE.slabs.filter(s => s.stone));
+  assert.ok(T.HANDMADE.slabs.filter(s => s.stone).length >= 8);
+  for (const s of slabs){
+    const dm = T.stoneDims(s);
+    for (const seed of [0.4, 1.77, 5.1]) for (const [x, y, z] of boxVerts(dm)){
+      const q = T.stoneGeoPoint(dm, seed, x, y, z);
+      assert.ok(Math.abs(q.x) <= dm.w/2 + EPS && Math.abs(q.z) <= dm.d/2 + EPS, 'inside footprint');
+      assert.ok(q.y <= dm.h/2 + EPS, 'at or below the top');
+      assert.ok(dm.cy + q.y <= s.y + EPS, 'world y at or below slab y');
+      if (y > dm.h/2 - 1e-9){ assert.equal(q.x, x); assert.equal(q.z, z); assert.equal(q.y, y); assert.ok(Math.abs(dm.cy + q.y - s.y) < EPS); }
+    }
+  }
+});
+
+test('depth 31 stone geometry: vertices that share a position move identically (no slits at corners), whatever their index', () => {
+  const dm = T.stoneDims({x0: 0, x1: 0.7, z0: 0, z1: 0.7, y: 0.2});
+  for (const [x, y, z] of boxVerts(dm)){
+    const a = T.stoneGeoPoint(dm, 1.37, x, y, z), b = T.stoneGeoPoint(dm, 1.37, x, y, z);
+    assert.deepEqual(a, b);
+  }
+  // lower rings really are tucked in
+  const low = T.stoneGeoPoint(dm, 1.37, dm.w/2, -dm.h/2, dm.d/2);
+  assert.ok(low.x < dm.w/2 && low.z < dm.d/2);
+});
+
+test('depth 31 hero animation: the root lock leaves y at the rest height and z at the first frame for every keyframe, and keeps x', () => {
+  const vals = [0.01, 0.885, 0.12, 0.02, 1.1, 0.2, -0.03, 1.339, 0.31, 0, 0.9, 0.05];
+  const out = T.lockRootValues(vals, 0.975);
+  assert.equal(out.length, vals.length);
+  for (let i = 0; i < vals.length; i += 3){
+    assert.equal(out[i], vals[i]);
+    assert.equal(out[i + 1], 0.975);
+    assert.equal(out[i + 2], vals[2]);
+  }
+  assert.deepEqual(vals.slice(0, 3), [0.01, 0.885, 0.12], 'input is not modified');
+  assert.ok(T.HERO_ANIM.lockClips.includes('hurdle'));
+  assert.ok(T.HERO_ANIM.landFade > 0 && T.HERO_ANIM.landFade < T.HERO_ANIM.fade);
+});
+
+test('depth 31 shadow: the disc is clamped to the slab under the hero and never hangs past an edge', () => {
+  const slab = {x0: 0, x1: 0.7, z0: 0, z1: 0.7};
+  assert.ok(Math.abs(T.shadowClamp(slab, 0.35, 0.35, 0.5) - 0.5) < EPS, 'centre of the stone: full size');
+  const edge = T.shadowClamp(slab, 0.1, 0.35, 0.5);
+  assert.ok(edge < 0.5 && edge <= 0.2 + EPS + T.SHADOW_CFG.minClamp, 'near an edge it shrinks');
+  assert.ok(Math.abs(T.shadowClamp(slab, 0.15, 0.35, 0.5) - 0.3) < EPS);
+  for (let x = 0.01; x < 0.7; x += 0.07) for (let z = 0.01; z < 0.7; z += 0.07){
+    const d = T.shadowClamp(slab, x, z, 0.5);
+    assert.ok(d <= 0.5 + EPS);
+    assert.ok(d/2 <= Math.min(x, 0.7 - x, z, 0.7 - z) + T.SHADOW_CFG.minClamp/2 + EPS, 'inside the slab except for the minimum size');
+  }
+  assert.equal(T.shadowClamp(null, 1, 1, 0.5), 0.5, 'no slab (stairs, none): unchanged');
+});
+
+test('depth 31 shadow: shadowState reuses one object (no per-frame allocation)', () => {
+  assert.equal(T.shadowState(0, 0), T.shadowState(0, 1));
+});
+
+test('depth 31 render: the page draws stones with stoneGeo/stoneDims and places the shadow with shadowState, groundAt and shadowClamp', () => {
   const src = readFileSync(SRC, 'utf8');
   assert.match(src, /function rockMesh\(st, mat, seed\)\{\s*const dm = stoneDims\(st\)/);
   assert.match(src, /shadowState\(groundAt\(p\.x, p\.z\), p\.y\)/);
+  assert.match(src, /shadowClamp\(/);
+  assert.match(src, /lockRootValues\(tr\.values/);
 });

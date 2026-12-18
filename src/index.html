@@ -77,6 +77,8 @@ body.photo > *:not(canvas):not(#photobar):not(#camstick):not(#movestick){visibil
 #movestick{right:24px}
 #jump{position:fixed;left:50px;bottom:172px;width:72px;height:72px;border-radius:50%;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.3);color:var(--ink,#e8d9bf);font-size:var(--fs-small,12px)}
 #slide{position:fixed;left:140px;bottom:172px;width:72px;height:72px;border-radius:50%;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.3);color:var(--ink,#e8d9bf);font-size:var(--fs-small,12px)}
+#slide.sliding{background:var(--slide-active-bg);transform:scale(var(--slide-active-scale))}
+#slide.cooling{opacity:var(--slide-cool-opacity)}
 #whip{position:fixed;left:220px;bottom:172px;width:72px;height:72px;border-radius:50%;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.3);color:var(--ink,#e8d9bf);font-size:var(--fs-small,12px)}
 #banner{position:fixed;z-index:4;top:42%;left:50%;transform:translate(-50%,-50%);background:#2a211a;color:var(--ink,#e8d9bf);border:3px solid #d9a441;border-radius:14px;padding:12px 20px;font-weight:var(--fw-semibold,600);font-size:var(--fs-title,17px);text-align:center;pointer-events:none;transition:opacity .4s;white-space:nowrap}
 #banner.hide{opacity:0}
@@ -7870,34 +7872,37 @@ function playHero(name){
   a.reset().play(); if (heroCur) heroCur.crossFadeTo(a, landing ? HERO_ANIM.landFade : HERO_ANIM.fade, false); heroCur = a;
 }
 // ==== SLIDE LOOK BEGIN ====
-// J's UAT 2026-12-18 "slide doesn't work": the sim slid (slideT, p.h) but nothing drew it. The hero leans back and sinks while
-// SIM.slideT > 0 (lean in radians, sink in world units, ease = how fast the pose follows, per second), and the #slide button shows
-// pressed while sliding and dimmed while the cooldown runs.
-const SLIDE_LOOK = {lean: 1.15, sink: 0.45, ease: 14, activeBg: 'rgba(217,164,65,.55)', idleBg: 'rgba(255,255,255,.12)', coolOpacity: 0.45, activeScale: 0.92};
+// J's UAT 2026-12-18 "slide doesn't work": the sim slid (slideT, p.h) but nothing drew it. While SIM.slideT > 0 the hero leans back about
+// his feet (lean, radians) and is lifted by `lift` world units so the back of the body (about backThick behind the pivot) stays on the
+// floor: the head ends near the sim's slide height. ease = how fast the pose follows, per second. The #slide button gets the classes
+// .sliding (pressed) and .cooling (dimmed); their colours come from the CSS variables set from this config.
+const SLIDE_LOOK = {lean: 1.15, lift: 0.16, backThick: 0.18, ease: 14, activeBg: 'rgba(217,164,65,.55)', coolOpacity: 0.45, activeScale: 0.92};
 function slideAmount(sliding, cur, dt, cfg = SLIDE_LOOK){
   const goal = sliding ? 1 : 0, k = Math.min(1, cfg.ease * Math.max(0, dt));
   const v = cur + (goal - cur) * k;
   return Math.abs(goal - v) < 1e-3 ? goal : v;
 }
-function slidePose(amount, cfg = SLIDE_LOOK){ return {leanX: -cfg.lean * amount, dropY: -cfg.sink * amount}; }
-function slideButtonState(slideT, slideCool, cfg = SLIDE_LOOK){
-  const active = slideT > 0, cooling = !active && slideCool > 0;
-  return {active, cooling, bg: active ? cfg.activeBg : cfg.idleBg, opacity: cooling ? cfg.coolOpacity : 1, scale: active ? cfg.activeScale : 1};
-}
+function slidePose(amount, cfg = SLIDE_LOOK){ return {leanX: -cfg.lean * amount, liftY: cfg.lift * amount}; }
+function slideButtonState(slideT, slideCool){ const active = slideT > 0; return {active, cooling: !active && slideCool > 0}; }
 // ==== SLIDE LOOK END ====
-let slideAmt = 0;
-function applySlideLook(dt){
-  slideAmt = slideAmount(SIM.slideT > 0, slideAmt, dt);
+let slideAmt = 0, slideBtnKey = '';
+(function(){ const st = document.documentElement.style; st.setProperty('--slide-active-bg', SLIDE_LOOK.activeBg); st.setProperty('--slide-cool-opacity', SLIDE_LOOK.coolOpacity); st.setProperty('--slide-active-scale', SLIDE_LOOK.activeScale); })();
+// snap = true drops the pose at once (a win, a respawn, a new level), otherwise it eases
+function applySlideLook(dt, snap){
+  slideAmt = snap ? 0 : slideAmount(SIM.slideT > 0, slideAmt, dt);
   const po = slidePose(slideAmt);
-  if (heroGltf){ heroGltf.rotation.x = po.leanX; heroGltf.position.y = po.dropY; }
-  if (heroRig.root.visible){ heroRig.root.rotation.x = po.leanX; heroRig.root.position.y += po.dropY; }   // animateBody sets the bob each frame, so this runs after it
-  const b = slideButtonState(SIM.slideT, SIM.slideCool), el = document.getElementById('slide');
-  el.style.background = b.bg; el.style.opacity = b.opacity; el.style.transform = b.scale === 1 ? '' : 'scale(' + b.scale + ')';
+  if (heroGltf){
+    const base = heroGltf.userData.slideBase || (heroGltf.userData.slideBase = {x: heroGltf.rotation.x, y: heroGltf.position.y});
+    heroGltf.rotation.x = base.x + po.leanX; heroGltf.position.y = base.y + po.liftY;
+  }
+  if (heroRig.root.visible){ heroRig.root.rotation.x = po.leanX; heroRig.root.position.y += po.liftY; }   // animateBody sets the bob each frame, so this runs after it
+  const b = slideButtonState(snap ? 0 : SIM.slideT, snap ? 0 : SIM.slideCool), key = b.active ? 'sliding' : b.cooling ? 'cooling' : '';
+  if (key !== slideBtnKey){ slideBtnKey = key; const cl = document.getElementById('slide').classList; cl.toggle('sliding', key === 'sliding'); cl.toggle('cooling', key === 'cooling'); }
 }
 function updateHero(m, dt){
   if (heroMixer) { playHero(!p.grounded ? 'hurdle' : (m > 0.1 ? 'jog' : 'idle')); heroMixer.update(dt); }   // pick the clip first, so the first grounded frame is not the hurdle pose
   else animateBody(heroRig, m, !p.grounded, dt);
-  applySlideLook(dt);
+  applySlideLook(dt, false);
 }
 (function loadHero(){
   const L = new THREE.GLTFLoader();
@@ -8406,7 +8411,7 @@ applyCamSet({save: false});
 const overlay = document.getElementById('over');
 function restart(){
   if (unlockRestartReloads(RUN_UNLOCKED, unlockLoad(unlockStore))){ location.reload(); return; }   // toggle off since load: the next run is a fresh page
-  won = false; SIM = createSim(level, {respawn: true, relics: startRelics(), mode: RUN_MODE}); p = SIM.p; SIM.rival = rivalInitSim(level, rivalTimeFor()); SIM.moves = new Set(startMoves());
+  won = false; applySlideLook(0, true); SIM = createSim(level, {respawn: true, relics: startRelics(), mode: RUN_MODE}); p = SIM.p; SIM.rival = rivalInitSim(level, rivalTimeFor()); SIM.moves = new Set(startMoves());
   syncSlideButton(); syncWhipButton();
   beginRun();
   attacker.alive = true; attacker.grp.visible = true;
@@ -9219,8 +9224,8 @@ function frame(now){
   // curse pickups from this step show first, so a death on the same frame cannot hide their toast
   const curseEvs = SIM.curseEvents.splice(0);
   curseEvs.forEach(id => cursePickup(id));
-  if (SIM.event) { const r = SIM.event; SIM.event = null; recordDeath(SIM.lastKill); respawn(r); }
-  if (SIM.won && !won) { won = true; overlay.style.display = 'flex'; onWin(); }
+  if (SIM.event) { const r = SIM.event; SIM.event = null; applySlideLook(0, true); recordDeath(SIM.lastKill); respawn(r); }
+  if (SIM.won && !won) { won = true; applySlideLook(0, true); overlay.style.display = 'flex'; onWin(); }
   if (SIM.lost && !lostShown) { lostShown = true; onRivalWon(); }   // depth item 19: the rival took the ruby
   }
 

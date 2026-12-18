@@ -6431,6 +6431,10 @@ const CAMERA_CFG = {
   stick: {yawRate: 1.2, pitchRate: 0.7, deadzone: 0.08, curve: 1.5},
   // drag on the picture: radians per CSS pixel at sensitivity 1x (CSS pixels, so devicePixelRatio does not matter), and a tap/drag threshold
   drag: {yawPerPx: 0.006, pitchPerPx: 0.004, thresholdPx: 8, tapMs: 400},
+  // a pinch needs both fingers down within pinchWindowMs of each other and neither already dragging; a pointer unheard of for staleMs is dropped
+  gesture: {pinchWindowMs: 150, staleMs: 4000, wheelSaveMs: 300},
+  // button spots (px from the top-right corner), in the top row beside the help button so they never cover either stick, portrait or landscape
+  ui: {gear: {top: 14, right: 56}, view: {top: 14, right: 98}},
   wheel: {perUnit: 0.0015, maxUnit: 100},
   lookAhead: 1.5,
 };
@@ -6479,6 +6483,13 @@ function cameraApplyPreset(s, id, cfg = CAMERA_CFG){
   return p ? cameraSanitize({...s, distance: p.distance, height: p.height, tilt: p.tilt, fov: p.fov}, cfg) : cameraSanitize(s, cfg);
 }
 const cameraPresetOf = (s, cfg = CAMERA_CFG) => (cfg.presets.find(p => ['distance', 'height', 'tilt', 'fov'].every(k => Math.abs(p[k] - s[k]) < 1e-6)) || {}).id || null;
+// gesture decisions, pure so they are tested: q = {x, y, x0, y0, t0, drag, dead}
+const cameraIsDrag = (q, cfg = CAMERA_CFG) => Math.hypot(q.x - q.x0, q.y - q.y0) > cfg.drag.thresholdPx;
+// a release is a tap (throws the boomerang) only if it stayed put, was short, was never a drag, and was never cancelled or part of a pinch
+const cameraIsTap = (q, now, released = true, cfg = CAMERA_CFG) => released && !q.dead && !q.drag && !cameraIsDrag(q, cfg) && now - q.t0 < cfg.drag.tapMs;
+// the second finger starts a pinch only if it landed close in time to the first and the first is not mid-drag or cancelled
+const cameraCanPinch = (first, second, cfg = CAMERA_CFG) => !first.dead && !first.drag && !cameraIsDrag(first, cfg) && Math.abs(second.t0 - first.t0) <= cfg.gesture.pinchWindowMs;
+const cameraStale = (q, now, cfg = CAMERA_CFG) => now - q.t0 > cfg.gesture.staleMs;
 // STEP 1 of the camera update: where the camera wants to be and look. Pure, so a later "pull in before a wall" step can hook between this and cameraApply.
 // p: the player, (fx, fz): the view heading, R: distance, pitch: elevation angle, h: look height above the feet
 function cameraDesired(p, fx, fz, R, pitch, h, cfg = CAMERA_CFG){
@@ -7624,6 +7635,7 @@ if (window.visualViewport) {
 fitCanvas();
 // ---- camera input and settings (CAMERA_CFG drives all of it)
 const camDrag = {dx: 0, dy: 0};
+let camWheelSaved = 0;
 function applyCamSet(opts = {}){
   camSet = cameraSanitize(camSet);
   PHOTO_CFG.gameDist = camSet.distance;   // the photo camera starts where the game camera is
@@ -7637,9 +7649,13 @@ let camPinch = null;
 const camTouchSpan = () => { const a = [...camPtrs.values()]; return Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y); };
 const camEl = renderer.domElement;
 camEl.addEventListener('pointerdown', e => {
-  camPtrs.set(e.pointerId, {x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t0: performance.now(), drag: false, dead: false});
+  const now = performance.now();
+  for (const [id, q] of camPtrs) if (cameraStale(q, now)) camPtrs.delete(id);   // a missed pointerup must not block throws for good
+  const q = {x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, t0: now, drag: false, dead: false};
+  const first = camPtrs.size === 1 ? [...camPtrs.values()][0] : null;
+  camPtrs.set(e.pointerId, q);
   try { camEl.setPointerCapture(e.pointerId); } catch (err) {}
-  if (camPtrs.size === 2) { camPinch = {span0: camTouchSpan(), dist0: photo.on ? photo.dist : camSet.distance}; camPtrs.forEach(q => { q.dead = true; }); }
+  if (first && cameraCanPinch(first, q)) { camPinch = {span0: camTouchSpan(), dist0: photo.on ? photo.dist : camSet.distance}; first.dead = q.dead = true; }
 });
 camEl.addEventListener('pointermove', e => {
   const q = camPtrs.get(e.pointerId); if (!q) return;
@@ -7650,7 +7666,7 @@ camEl.addEventListener('pointermove', e => {
     return;
   }
   if (q.dead) return;
-  if (!q.drag && Math.hypot(q.x - q.x0, q.y - q.y0) > CAMERA_CFG.drag.thresholdPx) q.drag = true;
+  if (!q.drag && cameraIsDrag(q)) q.drag = true;
   if (q.drag) { camDrag.dx += dx; camDrag.dy += dy; }
 });
 const camUp = e => {
@@ -7660,14 +7676,14 @@ const camUp = e => {
   if (camPtrs.size < 2) camPinch = null;
   if (wasPinch && !camPinch && !photo.on) applyCamSet({tilt: false});   // save the pinched distance once, on release
   // a short, still touch is a tap: throw the boomerang (a drag turns the view and a pinch zooms, so neither throws)
-  if (e.type === 'pointerup' && !q.drag && !q.dead && performance.now() - q.t0 < CAMERA_CFG.drag.tapMs) { if (!photo.on) throwBoomerang(e.clientX, e.clientY); }
+  if (cameraIsTap(q, performance.now(), e.type === 'pointerup')) { if (!photo.on) throwBoomerang(e.clientX, e.clientY); }
 };
-camEl.addEventListener('pointerup', camUp); camEl.addEventListener('pointercancel', camUp);
+camEl.addEventListener('pointerup', camUp); camEl.addEventListener('pointercancel', camUp); camEl.addEventListener('lostpointercapture', camUp);
 // mouse wheel zooms on desktop
 camEl.addEventListener('wheel', e => {
   e.preventDefault();
   if (photo.on) photo.dist = clamp(cameraWheelDistance(photo.dist, e.deltaY), PHOTO_CFG.minDist, PHOTO_CFG.maxDist);
-  else { camSet.distance = cameraWheelDistance(camSet.distance, e.deltaY); applyCamSet({tilt: false}); }
+  else { camSet.distance = cameraWheelDistance(camSet.distance, e.deltaY); const n = performance.now(), sv = n - camWheelSaved > CAMERA_CFG.gesture.wheelSaveMs; if (sv) camWheelSaved = n; applyCamSet({tilt: false, save: sv}); }
 }, {passive: false});
 
 // settings panel (gear) and preset button, built from CAMERA_CFG so a new slider or preset is one config line
@@ -7681,8 +7697,8 @@ const camUI = {sliders: {}};
     + '#campanel button{margin:3px 4px 3px 0;padding:7px 10px;border-radius:14px;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.1);color:#e8d9bf;font:13px system-ui,-apple-system,sans-serif}'
     + '#campanel button.on{border-color:#d9a441;color:#d9a441}';
   document.head.appendChild(css);
-  const gear = document.createElement('button'); gear.id = 'cambtn'; gear.type = 'button'; gear.className = 'camround'; gear.style.top = '214px'; gear.setAttribute('aria-label', 'camera settings'); gear.textContent = '\u2699';
-  const view = document.createElement('button'); view.id = 'camview'; view.type = 'button'; view.className = 'camround'; view.style.top = '256px'; view.setAttribute('aria-label', 'next camera angle'); view.textContent = '\uD83C\uDFA5';
+  const gear = document.createElement('button'); gear.id = 'cambtn'; gear.type = 'button'; gear.className = 'camround'; gear.style.top = CAMERA_CFG.ui.gear.top + 'px'; gear.style.right = CAMERA_CFG.ui.gear.right + 'px'; gear.setAttribute('aria-label', 'camera settings'); gear.textContent = '\u2699';
+  const view = document.createElement('button'); view.id = 'camview'; view.type = 'button'; view.className = 'camround'; view.style.top = CAMERA_CFG.ui.view.top + 'px'; view.style.right = CAMERA_CFG.ui.view.right + 'px'; view.setAttribute('aria-label', 'next camera angle'); view.textContent = '\uD83C\uDFA5';
   const panel = document.createElement('div'); panel.id = 'campanel'; panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-label', 'Camera settings');
   const h = document.createElement('h3'); h.textContent = 'Camera'; panel.appendChild(h);
   const pr = document.createElement('div'); camUI.presets = {};
@@ -8490,6 +8506,7 @@ function frame(now){
   const dt = photo.on ? 0 : realDt; t += dt; FRAME_DT = dt;
 
   const fx = -Math.sin(theta), fz = -Math.cos(theta), rx = -fz, rz = fx;
+  if (won) camDrag.dx = camDrag.dy = 0;   // no stale drag after a restart
   if (!won) {
   const cxIn = cameraAxis(clamp(input.cx + (keys.ArrowRight?1:0) - (keys.ArrowLeft?1:0)), camSet.invertX, camSet);
   theta -= cxIn * 1.2 * realDt;

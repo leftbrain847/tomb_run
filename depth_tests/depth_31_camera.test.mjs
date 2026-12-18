@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 const HTML = readFileSync(new URL('../src/index.html', import.meta.url), 'utf8');
 const a = HTML.indexOf('// ==== CAMERA CFG BEGIN ===='), b = HTML.indexOf('// ==== CAMERA CFG END ====');
 assert.ok(a > 0 && b > a, 'camera block markers found');
-const names = 'CAMERA_CFG cameraSanitize cameraLoad cameraSave cameraAxis cameraDragDelta cameraPitchClamp cameraPinchDistance cameraWheelDistance cameraApplyPreset cameraPresetOf cameraDesired'.split(' ');
+const names = 'CAMERA_CFG cameraSanitize cameraLoad cameraSave cameraAxis cameraDragDelta cameraPitchClamp cameraPinchDistance cameraWheelDistance cameraApplyPreset cameraPresetOf cameraDesired cameraIsDrag cameraIsTap cameraCanPinch cameraStale'.split(' ');
 const C = new Function('const document = undefined, window = undefined, localStorage = undefined, THREE = undefined;\n' + HTML.slice(a, b) + '\nreturn {' + names.join(',') + '};')();
 const CFG = C.CAMERA_CFG, D = CFG.defaults;
 const mem = (init = {}) => { const m = {...init}; return { getItem: k => (k in m ? m[k] : null), setItem: (k, v) => { m[k] = String(v); }, m }; };
@@ -136,4 +136,47 @@ test('wiring: two-step update, pinch routed to the camera while page zoom stays 
   assert.match(HTML, /cameraSave\(localStorage, camSet\)/);
   const blk = HTML.slice(a, b);
   assert.ok(!/googleapis|https?:\/\//.test(blk), 'no external loads');
+});
+
+const ptr = (o = {}) => ({ x: 100, y: 100, x0: 100, y0: 100, t0: 1000, drag: false, dead: false, ...o });
+
+test('gesture: a short still touch is a tap; a drag, a long press, a cancel or a pinch finger is not', () => {
+  assert.equal(C.cameraIsTap(ptr(), 1100), true);
+  assert.equal(C.cameraIsTap(ptr({ x: 100 + CFG.drag.thresholdPx }), 1100), true);
+  assert.equal(C.cameraIsTap(ptr({ x: 100 + CFG.drag.thresholdPx + 1 }), 1100), false, 'moved past the threshold');
+  assert.equal(C.cameraIsTap(ptr({ drag: true }), 1100), false);
+  assert.equal(C.cameraIsTap(ptr(), 1000 + CFG.drag.tapMs), false, 'held too long');
+  assert.equal(C.cameraIsTap(ptr({ dead: true }), 1100), false, 'was part of a pinch');
+  assert.equal(C.cameraIsTap(ptr(), 1100, false), false, 'a cancelled pointer never throws');
+  assert.equal(C.cameraIsDrag(ptr({ y: 150 })), true);
+});
+
+test('gesture: two fingers close in time pinch; a late second finger or a mid-drag first does not', () => {
+  const w = CFG.gesture.pinchWindowMs;
+  assert.equal(C.cameraCanPinch(ptr(), ptr({ t0: 1000 + w })), true);
+  assert.equal(C.cameraCanPinch(ptr(), ptr({ t0: 1000 + w + 1 })), false);
+  assert.equal(C.cameraCanPinch(ptr({ drag: true }), ptr({ t0: 1010 })), false);
+  assert.equal(C.cameraCanPinch(ptr({ x: 200 }), ptr({ t0: 1010 })), false, 'first finger already moved past the threshold');
+  assert.equal(C.cameraCanPinch(ptr({ dead: true }), ptr({ t0: 1010 })), false);
+});
+
+test('gesture: stale pointers are dropped after the configured time', () => {
+  assert.equal(C.cameraStale(ptr(), 1000 + CFG.gesture.staleMs), false);
+  assert.equal(C.cameraStale(ptr(), 1000 + CFG.gesture.staleMs + 1), true);
+});
+
+test('buttons: positions are config values and sit in the top row, clear of the sticks', () => {
+  for (const k of ['gear', 'view']) assert.ok(CFG.ui[k].top < 60 && CFG.ui[k].right > 14 && CFG.ui[k].right < 200);
+  assert.match(HTML, /gear\.style\.top = CAMERA_CFG\.ui\.gear\.top/);
+});
+
+test('wiring: frame loop uses invertY, pitchRate, the drag delta, fov from settings; lostpointercapture and won drain', () => {
+  assert.match(HTML, /cameraAxis\(clamp\(input\.cy[^\n]*camSet\.invertY, camSet\)/);
+  assert.match(HTML, /pitch - cyIn \* CAMERA_CFG\.stick\.pitchRate \* realDt/);
+  assert.match(HTML, /cameraDragDelta\(camDrag\.dx, camDrag\.dy, camSet\)/);
+  assert.match(HTML, /cam\.fov = camSet\.fov; cam\.updateProjectionMatrix\(\)/);
+  assert.match(HTML, /new THREE\.PerspectiveCamera\(camSet\.fov/);
+  assert.match(HTML, /'lostpointercapture', camUp/);
+  assert.match(HTML, /if \(won\) camDrag\.dx = camDrag\.dy = 0;/);
+  assert.match(HTML, /CAMERA_CFG\.gesture\.wheelSaveMs/);
 });

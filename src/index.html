@@ -22,7 +22,7 @@ const TYPE_CFG = {
     caption: {size: 12, weight: 'medium',   leading: 1.3,  track: '0.02em',  family: 'ui',    use: ['.t-caption', '#journal th', '#campanel output', '#unlock_note', '#startotal', '#lore .hint', '#stars .cap', '#stars-assist']}
   },
   // text colours (solid, so the contrast table is exact), and the surfaces they sit on
-  color: {ink: '#f4e9d3', inkSoft: '#cdbfa5', muted: '#a89c88', accent: '#e8b64e', gold: '#ffd98a', info: '#a9d8ff', curse: '#e6c9ff', boss: '#ffe9d6'},
+  color: {ink: '#f4e9d3', inkSoft: '#cdbfa5', muted: '#b8ac98', accent: '#e8b64e', gold: '#ffd98a', info: '#a9d8ff', curse: '#e6c9ff', boss: '#ffe9d6'},
   // surfaces: solid hex, or hex with alpha (chip, toast, boss bar sit over the 3D scene, so they are checked over every scene sample)
   surface: {
     page:  {hex: '#120e0b'},
@@ -31,18 +31,33 @@ const TYPE_CFG = {
     chip:  {hex: '#120e0b', alpha: 0.7},                                    // HUD text and the move buttons over the scene
     toast: {hex: '#120e0b', alpha: 0.9},
     boss:  {hex: '#280808', alpha: 0.78},
-    button: {hex: '#ffffff', alpha: 0.12, over: 'page'},                    // menu buttons: white tint over the page background
-    slide: {hex: '#d9a441', alpha: 0.3, over: 'chip'}                      // the slide button while sliding
+    over:  {hex: '#120e0b', alpha: 0.85},                                   // win and game over screens
+    intro: {hex: '#120e0b', alpha: 0.82},                                   // how-to backdrop
+    introBtn: {hex: '#3a2c20'},                                             // how-to button
+    button: {hex: '#ffffff', alpha: 0.12, over: 'veil'},                    // buttons on panels: white tint over the panel (worst case: a veil over the scene)
+    buttonPage: {hex: '#ffffff', alpha: 0.12, over: 'page'},                // menu buttons on the level select
+    slide: {hex: '#d9a441', alpha: 0.3, over: 'chip'}                       // the slide button while sliding: this tint over the chip (SLIDE_LOOK.activeBg is built from it)
   },
   scene: {light: '#bfe4f2', mid: '#7a7468', dark: '#120e0b'},               // 3D view samples: lightest biome floor (ice), a mid tone, the scene background
   // every (text colour, surface, role) the page uses; the test computes each ratio from the tokens above
   pairs: [
     ['ink', 'page', 'body'], ['ink', 'page', 'display'], ['ink', 'card', 'body'], ['accent', 'card', 'title'], ['ink', 'veil', 'body'], ['ink', 'veil', 'label'],
     ['inkSoft', 'page', 'body'], ['inkSoft', 'veil', 'caption'], ['inkSoft', 'card', 'caption'], ['muted', 'page', 'body'], ['muted', 'veil', 'label'], ['accent', 'veil', 'title'],
-    ['ink', 'button', 'label'], ['ink', 'chip', 'body'], ['ink', 'chip', 'label'], ['gold', 'chip', 'body'], ['gold', 'chip', 'label'], ['info', 'chip', 'label'], ['curse', 'chip', 'label'],
+    ['ink', 'button', 'label'], ['muted', 'button', 'label'], ['ink', 'buttonPage', 'label'], ['muted', 'buttonPage', 'label'], ['ink', 'over', 'body'], ['inkSoft', 'over', 'body'], ['ink', 'introBtn', 'label'], ['accent', 'button', 'label'], ['gold', 'veil', 'label'], ['ink', 'intro', 'body'], ['ink', 'chip', 'body'], ['ink', 'chip', 'label'], ['gold', 'chip', 'body'], ['gold', 'chip', 'label'], ['info', 'chip', 'label'], ['curse', 'chip', 'label'],
     ['gold', 'toast', 'body'], ['ink', 'toast', 'body'], ['ink', 'card', 'title'], ['gold', 'card', 'label'], ['boss', 'boss', 'label'], ['accent', 'card', 'label'], ['ink', 'slide', 'label'], ['inkSoft', 'chip', 'label'], ['accent', 'page', 'label']
   ],
+  // surfaces for text whose own CSS rule or inline style has no background (it sits on its parent): selector or id -> surface.
+  // The test reads every color:var(--c-*) in the page and needs each one here or in the same rule as a background.
+  onSurface: {
+    '#room': 'chip', '#gems': 'chip', '#keys': 'chip', '#challenge': 'chip', '#endless': 'chip', '#curses': 'chip',
+    '#jump,#slide,#whip': 'chip', '#whip.noreach': 'chip', '#banner': 'card', '#intro h2': 'card', '#intro .card': 'card', '#campanel h3': 'veil', '#campanel button.on': 'button',
+    '#journal': 'veil', '#journal th': 'veil', '#journal .unknown': 'veil', '#journal .tabs button': 'button', '#wardrobe': 'veil', '#relics': 'veil', '#worldmap': 'page', '#campanel': 'veil',
+    'button': 'button', 'button:disabled': 'button', '#help': 'card', '#over': 'over', '#levels': 'page', 'body': 'page', 'html,body': 'page',
+    '#campbtn': 'veil', '#lore': 'veil', '#badge-toast': 'toast', '#bossbar': 'boss', '.camround': 'chip', '#journalbtn': 'chip', '#photobtn': 'chip', '#mute': 'chip',
+    '.t-soft': 'veil', '.t-muted': 'veil', '#slide.sliding': 'slide', '#unlock_note': 'veil', '#panels': 'veil'
+  },
   shadow: '0 1px 2px rgba(0,0,0,.55)',                                      // extra edge on text with no chip behind it
+  svgRefWidth: 362,                                                          // px the map SVG is drawn at on a 390 px phone (before it is measured)
   chipPad: '2px 9px', chipRadius: '10px',
   hudMaxWidth: 'calc(100vw - 170px)'                                         // left-hand HUD text stops before the top-right controls
 };
@@ -95,6 +110,8 @@ function typeContrast(c){
     return {text, on, role, ratio: Math.round(worst * 100) / 100};
   });
 }
+// a message that starts a sentence: first letter capital (death notes are built from lower-case reasons)
+function typeSentence(s){ s = String(s); return s.charAt(0).toUpperCase() + s.slice(1); }
 // size of a role in an SVG whose viewBox is `box` units wide and is drawn `px` pixels wide (map labels), so SVG text keeps the page scale
 function typeSvgSize(c, role, px, box){ return Math.round(c.roles[role].size * box / px * 100) / 100; }
 // debug labels are on only for labels: true or for the debug parameter set to its on value
@@ -118,7 +135,8 @@ button{color:var(--c-ink);background:var(--s-button);border:1px solid rgba(255,2
 button:disabled{color:var(--c-muted)}
 #room,#gems,#keys,#challenge,#curses{pointer-events:none}
 #gems,#keys,#challenge,#endless,.num{font-variant-numeric:var(--num-variant,tabular-nums)}
-#room{position:fixed;top:40px;left:14px;max-width:var(--hud-max-w);color:var(--c-ink)}
+#hudleft{position:fixed;top:8px;left:14px;z-index:3;display:flex;flex-direction:column;align-items:flex-start;gap:6px;max-width:var(--hud-max-w);pointer-events:none}
+#room{color:var(--c-ink)}
 #gems{position:fixed;top:56px;right:14px;color:var(--c-ink)}
 #keys{position:fixed;top:56px;right:84px;color:var(--c-gold)}
 #keys[hidden]{display:none}
@@ -142,26 +160,26 @@ body.photo > *:not(canvas):not(#photobar):not(#movestick){visibility:hidden !imp
 #jump,#slide,#whip{position:fixed;bottom:172px;width:72px;height:72px;border-radius:50%;background:var(--s-chip);border:1px solid rgba(255,255,255,.3);color:var(--c-ink);padding:0}
 #jump{left:50px}
 #slide{left:140px}
-#slide.sliding{background:var(--slide-active-bg);transform:scale(var(--slide-active-scale))}
+#slide.sliding{background:linear-gradient(var(--slide-active-bg),var(--slide-active-bg)),var(--s-chip);transform:scale(var(--slide-active-scale))}
 #slide.cooling{opacity:var(--slide-cool-opacity)}
 #whip{left:220px}
-#whip.noreach{opacity:.9;color:var(--c-inkSoft);border-style:dashed}
+#whip.noreach{color:var(--c-inkSoft);border-style:dashed}
 #banner{position:fixed;z-index:4;top:42%;left:50%;transform:translate(-50%,-50%);background:var(--s-card);color:var(--c-ink);border:3px solid var(--c-accent);border-radius:14px;padding:12px 20px;text-align:center;pointer-events:none;transition:opacity .4s;white-space:nowrap}
 #banner.hide{opacity:0}
 #help{position:fixed;z-index:6;top:14px;right:14px;width:34px;height:34px;border-radius:50%;border:1px solid rgba(217,164,65,.6);background:var(--s-card);color:var(--c-accent);padding:0}
-#intro{display:none;position:fixed;inset:0;z-index:5;background:rgba(18,14,11,.82);align-items:center;justify-content:center;padding:20px;box-sizing:border-box}
+#intro{display:none;position:fixed;inset:0;z-index:5;background:var(--s-intro);align-items:center;justify-content:center;padding:20px;box-sizing:border-box}
 #intro .card{max-width:340px;background:var(--s-card);border:2px solid var(--c-accent);border-radius:16px;color:var(--c-ink);padding:20px 22px}
 #intro h2{margin:0 0 10px;color:var(--c-accent)}
 #intro ul{margin:0 0 14px;padding-left:18px}
-#intro button{width:100%;padding:11px;border-radius:22px;border:1px solid var(--c-accent);background:#3a2c20}
+#intro button{width:100%;padding:11px;border-radius:22px;border:1px solid var(--c-accent);background:var(--s-introBtn)}
 </style></head><body>
-<div id="room" class="t-chip"></div>
+<div id="hudleft"><div id="room" class="t-chip"></div>
 <div id="gems" class="t-chip t-num t-strong">💎 0</div>
 <div id="keys" class="t-chip t-num" hidden>🗝 key</div>
 <div id="challenge" class="t-chip" hidden></div>
-<div id="endless" class="t-chip t-num" hidden style="position:fixed;top:96px;left:14px;z-index:3;max-width:var(--hud-max-w);color:var(--c-gold)"></div>
+<div id="endless" class="t-chip t-num" hidden style="color:var(--c-gold)"></div></div>
 <button id="campbtn" type="button" hidden style="position:fixed;left:50%;bottom:150px;transform:translateX(-50%);z-index:8;padding:10px 16px;border-radius:14px;border:1px solid rgba(255,255,255,.4);background:var(--s-veil);color:var(--c-gold)"></button>
-<div id="lore" hidden style="position:fixed;left:12px;right:12px;bottom:70px;z-index:9;padding:12px 14px;border-radius:14px;background:var(--s-veil);color:var(--c-ink)"></div>
+<div id="lore" hidden style="position:fixed;left:12px;right:12px;bottom:54px;max-height:112px;overflow-y:auto;pointer-events:none;z-index:9;padding:12px 14px;border-radius:14px;background:var(--s-veil);color:var(--c-ink)"></div>
 <button id="mute" type="button" aria-label="sound on or off">🔊</button>
 <button id="journalbtn" type="button" aria-label="explorer journal">📖</button>
 <button id="photobtn" type="button" aria-label="photo mode">📷</button>
@@ -182,7 +200,7 @@ body.photo > *:not(canvas):not(#photobar):not(#movestick){visibility:hidden !imp
 
 <div id="levels" style="position:fixed;inset:0;background:var(--s-page);color:var(--c-ink);z-index:10;display:flex;flex-direction:column;align-items:center;justify-content:center;justify-content:safe center;overflow-y:auto;overflow-x:hidden;gap:12px;padding:24px;font-family:var(--font-ui);text-align:center"><div class="t-display">Next level</div><div id="lvlinfo" class="t-soft" style="max-width:320px;min-height:60px"></div><button id="lvlplay" type="button" class="lvlbtn">Play</button><button id="lvlreplay" type="button" class="lvlbtn" style="display:none">Replay</button><button id="lvldaily" type="button" class="lvlbtn">Daily tomb</button><button id="lvlrelics" type="button" class="lvlbtn">Relics</button>
 <button id="lvlwardrobe" type="button" class="lvlbtn">Wardrobe</button><button id="lvlcamp" type="button" class="lvlbtn">Camp</button><button id="lvlmap" type="button" class="lvlbtn">World map</button><button id="lvlendless" type="button" class="lvlbtn">Endless</button><button id="lvlweekly" type="button" class="lvlbtn">Weekly expedition</button><button id="lvlmode" type="button" class="lvlbtn">Mode</button><button id="lvltrials" type="button" class="lvlbtn">Trials</button><div id="trialbox" style="display:none;flex-direction:column;gap:6px;max-height:50vh;overflow:auto;width:min(92vw,360px)"></div><button id="lvljournal" type="button" class="lvlbtn">Journal</button></div>
-<div id="over" style="display:none;position:fixed;inset:0;background:rgba(18,14,11,.85);color:var(--c-ink);flex-direction:column;align-items:center;justify-content:center;gap:16px;z-index:5"><div class="t-display">Game over</div><div class="sub t-soft">You reached the ruby</div><button id="restart" style="padding:12px 28px;border-radius:24px">Restart</button><div id="lvlbtns" style="display:none;gap:10px;flex-wrap:wrap;justify-content:center"><button id="nextlvl" type="button" class="lvlbtn">Next level</button><button id="replay" type="button" class="lvlbtn">Replay</button><button id="levelsback" type="button" class="lvlbtn">Level select</button></div></div><style>.lvlbtn{padding:10px 18px;border-radius:24px}</style>
+<div id="over" style="display:none;position:fixed;inset:0;background:var(--s-over);color:var(--c-ink);flex-direction:column;align-items:center;justify-content:center;gap:16px;z-index:5"><div class="t-display">Game over</div><div class="sub t-soft">You reached the ruby</div><button id="restart" style="padding:12px 28px;border-radius:24px">Restart</button><div id="lvlbtns" style="display:none;gap:10px;flex-wrap:wrap;justify-content:center"><button id="nextlvl" type="button" class="lvlbtn">Next level</button><button id="replay" type="button" class="lvlbtn">Replay</button><button id="levelsback" type="button" class="lvlbtn">Level select</button></div></div><style>.lvlbtn{padding:10px 18px;border-radius:24px}</style>
 <div id="movestick" class="stick"><div class="knob"></div></div>
 <button id="jump">Jump</button>
 <button id="slide" hidden>Slide</button>
@@ -8525,7 +8543,7 @@ function openWorldMap(){
     c.addEventListener('click', e => { e.stopPropagation(); showNode(n); });
     svg.appendChild(c);
     const t = document.createElementNS(NS, 'text');
-    t.setAttribute('x', n.x); t.setAttribute('y', n.y + 7); t.setAttribute('text-anchor', 'middle'); t.style.fontSize = typeSvgSize(TYPE_CFG, 'caption', 362, 100) + 'px'; t.style.fontWeight = 'var(--fw-caption)'; t.style.letterSpacing = 'var(--ls-caption)'; t.style.fill = 'var(--c-ink)'; t.style.fontFamily = 'var(--font-ui)';
+    t.setAttribute('x', n.x); t.setAttribute('y', n.y + 7); t.setAttribute('text-anchor', 'middle'); t.style.fontSize = typeSvgSize(TYPE_CFG, 'caption', TYPE_CFG.svgRefWidth, 100) + 'px'; t.style.fontWeight = 'var(--fw-caption)'; t.style.letterSpacing = 'var(--ls-caption)'; t.style.fill = 'var(--c-ink)'; t.style.fontFamily = 'var(--font-ui)';
     t.textContent = on ? '★ ' + nodeStars(sv, n) + ' of ' + (n.levels[1] - n.levels[0] + 1) * STARS.list.length : '?';
     svg.appendChild(t);
   }
@@ -8552,7 +8570,7 @@ heroRig.head.add(hatGroup); hatGroup.position.set(0, HAT_FIT.box.y, 0); hatGroup
 //             (a 50/50 blend of a jog and the low slide pose puts the shoes about 30 cm into the floor without it).
 // The box explorer (no model) crouches instead: its height scales by SLIDE_LOOK.crouch, about its feet. ease = how fast, per second.
 // The #slide button gets the classes .sliding (pressed) and .cooling (dimmed); their looks come from CSS variables set from SLIDE_LOOK.
-const SLIDE_LOOK = {crouch: 0.5, ease: 14, activeBg: 'rgba(217,164,65,.3)', coolOpacity: 0.45, activeScale: 0.92};
+const SLIDE_LOOK = {crouch: 0.5, ease: 14, activeBg: typeRgba(TYPE_CFG.surface.slide.hex, TYPE_CFG.surface.slide.alpha), coolOpacity: 0.45, activeScale: 0.92};
 const SLIDE_CLIP_CFG = {clip: 'slide', startAt: 0.2, timeScale: 1.5, holdAt: 0.75, fadeIn: 0.08, fadeOut: 0.18, lockRoot: true, groundY: 0,
   groundPts: {
     LeftToeBase: [[0.003,-0.059,-0.036],[-0.004,-0.06,-0.036],[0.026,-0.071,-0.03],[-0.053,-0.043,0.016],[0.049,-0.038,-0.018],[0.06,-0.053,0.002],[-0.031,-0.052,0.052],[-0.038,-0.006,0.059],[-0.001,-0.065,0.062],[-0.017,-0.018,0.07],[0.025,0.049,0.001],[-0.029,0.053,0.047],[0.055,-0.088,-0.002],[0.059,-0.088,0.007],[-0.019,0.056,0.006],[0.001,0.059,0.0],[-0.001,0.068,0.019],[0.012,0.064,0.019],[0.025,0.055,0.01],[-0.034,-0.048,-0.017],[0.05,-0.088,0.024],[-0.033,0.056,0.03],[-0.02,0.058,0.047]],
@@ -8953,7 +8971,7 @@ function respawn(reason){
   cameraAutoSnapNext(camAuto);   // back at a checkpoint: the view snaps along the route there
   attacker.aggro = false; attacker.x = level.attacker.x; attacker.z = level.attacker.z;
   if (boom) { scene.remove(boom.mesh); boom = null; }
-  note = (reason ? reason + " \u2014 " : "") + "back to " + checkpointLabel(cp.name); noteT = 2.5;
+  note = typeSentence((reason ? reason + " \u2014 " : "") + "back to " + checkpointLabel(cp.name)); noteT = 2.5;
 }
 
 function updateAttacker(dt){
@@ -9407,9 +9425,9 @@ let lostShown = false;
 // boss bar (depth item 21): the guardian's name, the phase and how far through it the hero is; the beaten note once
 const bossBar = document.createElement('div');
 bossBar.id = 'bossbar';
-bossBar.style.cssText = 'position:fixed;top:128px;left:14px;width:var(--hud-max-w);box-sizing:border-box;z-index:20;padding:6px 12px;border-radius:8px;background:var(--s-boss);color:var(--c-boss);text-align:center;display:none';
+bossBar.style.cssText = 'align-self:stretch;box-sizing:border-box;padding:6px 12px;border-radius:8px;background:var(--s-boss);color:var(--c-boss);text-align:center;display:none';
 bossBar.innerHTML = '<div id="bossname"></div><div style="height:6px;margin-top:5px;border-radius:3px;background:#5a2a2a"><div id="bossfill" style="height:6px;width:0;border-radius:3px;background:#e0703a"></div></div>';
-document.body.appendChild(bossBar);
+document.getElementById('hudleft').appendChild(bossBar);
 let bossBeatenShown = false;
 function updateBoss(){
   const B = SIM.boss, bo = level.boss;
@@ -9503,7 +9521,7 @@ function showLore(id){
   const f = LORE.find(x => x.id === id);
   if (!f || !loreBox) return;
   loreBox.textContent = f.text;
-  const hint = document.createElement('div'); hint.textContent = 'Tap to close'; hint.className = 'hint t-soft'; hint.style.cssText = 'margin-top:6px';
+  const hint = document.createElement('div'); hint.textContent = 'Tap to close'; hint.className = 'hint t-soft'; hint.style.cssText = 'margin-top:6px;display:inline-block;pointer-events:auto;padding:4px 0';
   loreBox.appendChild(hint);
   loreBox.hidden = false; clearTimeout(loreTimer);
   loreTimer = setTimeout(() => { loreBox.hidden = true; }, LORE_LOOK.shownMs);
@@ -9781,7 +9799,7 @@ function journalTab(name){
       const day = bv[b.id], tr = document.createElement('tr');
       tr.innerHTML = '<td></td><td></td>';
       if (day){ tr.children[0].textContent = b.name + ' \u2014 ' + b.desc; tr.children[1].textContent = day; }
-      else { tr.children[0].className = 'unknown'; tr.children[0].textContent = '???'; tr.children[1].className = 'unknown'; tr.children[1].textContent = 'locked'; }
+      else { tr.children[0].className = 'unknown'; tr.children[0].textContent = '???'; tr.children[1].className = 'unknown'; tr.children[1].textContent = 'Locked'; }
       t.appendChild(tr);
     }
     box.appendChild(t);
@@ -9934,8 +9952,8 @@ const cursedMeshes = (level.cursed || []).map(c => {
 // the curse list in the HUD, top left
 const cursesEl = document.createElement('div');
 cursesEl.id = 'curses';
-cursesEl.className = 't-chip t-strong'; cursesEl.style.cssText = 'position:fixed;top:8px;left:14px;max-width:var(--hud-max-w);color:var(--c-curse);pointer-events:none';
-document.body.appendChild(cursesEl);
+cursesEl.className = 't-chip t-strong'; cursesEl.style.cssText = 'color:var(--c-curse);pointer-events:none';
+document.getElementById('hudleft').insertBefore(cursesEl, document.getElementById('hudleft').firstChild);
 function cursePickup(id){
   const c = ownCurse(id);
   if (!c) return;

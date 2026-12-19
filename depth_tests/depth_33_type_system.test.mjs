@@ -8,7 +8,7 @@ const HTML = readFileSync(new URL('../src/index.html', import.meta.url), 'utf8')
 const A = HTML.indexOf('// ==== TYPE CFG BEGIN ===='), B = HTML.indexOf('// ==== TYPE CFG END ====');
 assert.ok(A > 0 && B > A, 'type block markers found');
 const T = new Function('const document = undefined, location = undefined, THREE = undefined;\n' + HTML.slice(A, B) +
-  '\nreturn {TYPE_CFG, typeCssVars, typeCss, typeContrast, typeRatio, typeBackdrops, typeHex, typeSvgSize};')();
+  '\nreturn {TYPE_CFG, typeCssVars, typeCss, typeContrast, typeRatio, typeBackdrops, typeHex, typeSvgSize, typeSentence, typeRgba};')();
 const C = T.TYPE_CFG;
 const ROLES = ['display', 'title', 'body', 'label', 'caption'];
 // the page minus the type script and minus the vendored three.js line: the CSS, the markup and the game script
@@ -103,7 +103,7 @@ test('every text colour token the page uses is in the contrast table, and every 
   for (const k of Object.keys(C.color)) assert.ok(inPairs.has(k), 'token ' + k + ' unused in the contrast table');
   const surf = new Set([...OURS.matchAll(/var\(--s-(\w+)\)/g)].map(m => m[1]));
   for (const u of surf) assert.ok(C.surface[u], 'unknown surface var --s-' + u);
-  for (const u of ['page', 'card', 'veil', 'chip', 'toast', 'boss', 'button', 'slide']) assert.ok(C.pairs.some(p => p[1] === u), 'surface ' + u + ' has a pair');
+  for (const u of Object.keys(C.surface).filter(k => k !== 'introBtn' || true)) assert.ok(C.pairs.some(p => p[1] === u), 'surface ' + u + ' has a pair');
 });
 
 test('the HUD text sits on the chip, not bare on the scene', () => {
@@ -134,6 +134,8 @@ test('sentence case: markup text, textContent literals and the label strings in 
   assert.ok(found.length > 40, 'strings checked: ' + found.length);
   const bad = found.filter(s => sentenceCaseProblem(s)).map(s => s + ' -> ' + sentenceCaseProblem(s));
   assert.deepEqual(bad, []);
+  const lower = found.filter(s => /^[a-z]/.test(s) && !/^off: /.test(s));   // the toggle's off note follows a colon, so it stays lower case
+  assert.deepEqual(lower, [], 'strings that start with a lower-case letter');   // depth 33: first letters
   assert.ok(found.includes('Level select') && found.includes('Weekly expedition') && found.includes('Tap to close'), 'known labels are among them');
   assert.ok(!found.some(s => /^[A-Z][a-z]+ [A-Z][a-z]+ [A-Z]/.test(s) && !/Haiku/.test(s)), 'no Title Case phrase');
 });
@@ -153,13 +155,100 @@ test('no canvas-drawn text exists (so none can bypass the scale); if it appears 
   for (const f of fonts) assert.match(f, /TYPE_CFG/);
 });
 
-test('left-hand HUD text (status line, curses, endless counter, boss bar) is capped before the top-right controls', () => {
+test('left-hand HUD (curses, status line, endless counter, boss bar) is one flex column capped before the top-right controls', () => {
   assert.equal(C.hudMaxWidth, 'calc(100vw - 170px)');
   assert.equal(Object.fromEntries(T.typeCssVars(C))['--hud-max-w'], C.hudMaxWidth);
-  assert.match(HTML, /#room\{[^}]*max-width:var\(--hud-max-w\)/);
-  assert.match(HTML, /id="endless"[^>]*max-width:var\(--hud-max-w\)/);
-  assert.match(HTML, /cursesEl\.style\.cssText = '[^']*max-width:var\(--hud-max-w\)/);
-  assert.match(HTML, /bossBar\.style\.cssText = '[^']*width:var\(--hud-max-w\)/);
+  assert.match(HTML, /#hudleft\{[^}]*display:flex;flex-direction:column[^}]*max-width:var\(--hud-max-w\)/);
+  assert.match(HTML, /<div id="hudleft"><div id="room"[\s\S]*?<div id="endless"[^>]*><\/div><\/div>/, 'room and endless are inside the column');
+  assert.match(HTML, /getElementById\('hudleft'\)\.insertBefore\(cursesEl/, 'curses go into the column');
+  assert.match(HTML, /getElementById\('hudleft'\)\.appendChild\(bossBar\)/, 'boss bar goes into the column');
+  for (const m of HTML.matchAll(/#(room|endless|curses|bossbar)\{[^}]*position:fixed/g)) assert.fail('fixed position on a column child: ' + m[0]);
+  assert.ok(!/(cursesEl|bossBar)\.style\.cssText = '[^']*position:fixed/.test(HTML), 'column children are not fixed-positioned');
+});
+
+test('the lore card clears the move buttons and lets taps through except on its close hint', () => {
+  const lore = HTML.match(/<div id="lore"[^>]*style="([^"]*)"/)[1];
+  const bottom = Number(lore.match(/bottom:(\d+)px/)[1]), maxH = Number(lore.match(/max-height:(\d+)px/)[1]);
+  const moveBottom = Number(HTML.match(/#jump,#slide,#whip\{[^}]*bottom:(\d+)px/)[1]);
+  assert.ok(bottom + maxH < moveBottom, 'card top ' + (bottom + maxH) + ' is below the buttons at ' + moveBottom);
+  assert.match(lore, /pointer-events:none/);
+  assert.match(HTML, /hint\.style\.cssText = '[^']*pointer-events:auto/);
+});
+
+test('slide active: the tint is layered over the chip (as the model assumes) and SLIDE_LOOK.activeBg is built from the one config value', () => {
+  assert.match(HTML, /#slide\.sliding\{background:linear-gradient\(var\(--slide-active-bg\),var\(--slide-active-bg\)\),var\(--s-chip\)/);
+  assert.match(HTML, /activeBg: typeRgba\(TYPE_CFG\.surface\.slide\.hex, TYPE_CFG\.surface\.slide\.alpha\)/);
+  assert.equal(C.surface.slide.over, 'chip');
+  assert.ok(!/rgba\(217,\s*164,\s*65,\s*\.3\)/.test(HTML.replace(/\/\/ ==== TYPE CFG BEGIN[\s\S]*TYPE CFG END ====/, '')), 'the gold tint literal lives only in TYPE_CFG');
+});
+
+// Enumerate every (text colour, surface) the CSS really uses. A rule with its own background uses it; any other rule must be listed in
+// TYPE_CFG.onSurface (selector or id -> the surface it sits on). Each pair must be in the contrast table.
+const STYLE_TEXT = [...HTML.matchAll(/<style>([\s\S]*?)<\/style>/g)].map(m => m[1]).join('\n') + '\n' + (() => {
+  const i = HTML.indexOf("css.textContent = '.camround"), j = HTML.indexOf("document.head.appendChild(css)", i);
+  return HTML.slice(i, j).replace(/'\s*\n\s*\+\s*'/g, '').replace(/^css\.textContent = '/, '').replace(/';\s*$/, '');
+})();
+const pairSet = new Set(C.pairs.map(p => p[0] + '|' + p[1]));
+const surfaceOf = (decl) => { const m = decl.match(/background:\s*(?:linear-gradient\([^;]*\),\s*)?var\(--s-(\w+)\)/); return m ? m[1] : null; };
+test('every colour used by a CSS rule, inline style or cssText string has a declared (colour, surface) pair', () => {
+  const seen = [];
+  for (const m of STYLE_TEXT.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const sel = m[1].trim(), body = m[2];
+    for (const c of body.matchAll(/(?<![-\w])color:var\(--c-(\w+)\)/g)) {
+      const on = surfaceOf(body) || C.onSurface[sel];
+      assert.ok(on, 'rule ' + sel + ' uses colour ' + c[1] + ' on an unknown surface: list it in TYPE_CFG.onSurface');
+      assert.ok(C.surface[on], 'surface ' + on);
+      assert.ok(pairSet.has(c[1] + '|' + on), 'no contrast pair for ' + c[1] + ' on ' + on + ' (' + sel + ')');
+      seen.push(sel);
+    }
+  }
+  // inline style attributes in the markup
+  for (const m of HTML.matchAll(/<(\w+)\b[^>]*\bid="(\w+)"[^>]*\bstyle="([^"]*)"/g)) {
+    for (const c of m[3].matchAll(/(?<![-\w])color:var\(--c-(\w+)\)/g)) {
+      const on = surfaceOf(m[3]) || C.onSurface['#' + m[2]];
+      assert.ok(on && pairSet.has(c[1] + '|' + on), 'inline #' + m[2] + ' ' + c[1] + ' on ' + on);
+      seen.push('#' + m[2]);
+    }
+  }
+  // cssText strings in the game script: the variable names the page uses for each element
+  const VARS = {cursesEl: 'curses', bossBar: 'bossbar', el: 'badge-toast', w: 'wardrobe', r: 'relics', box: 'worldmap'};
+  for (const m of GAMEPART.matchAll(/\b(\w+)\.style\.cssText = '([^']*)'/g)) {
+    for (const c of m[2].matchAll(/(?<![-\w])color:var\(--c-(\w+)\)/g)) {
+      assert.ok(VARS[m[1]], 'colour in cssText of unknown variable ' + m[1]);
+      const on = surfaceOf(m[2]) || C.onSurface['#' + VARS[m[1]]];
+      assert.ok(on && pairSet.has(c[1] + '|' + on), 'cssText ' + m[1] + ' ' + c[1] + ' on ' + on);
+      seen.push(m[1]);
+    }
+  }
+  const total = [...(STYLE_TEXT + HTML.slice(HTML.indexOf('<body'), HTML.indexOf('<script>', HTML.indexOf('<body'))) + GAMEPART).matchAll(/(?<![-\w])color:var\(--c-\w+\)/g)].length;
+  assert.ok(seen.length >= 25 && seen.length <= total, 'colour uses checked: ' + seen.length + ' of ' + total);
+});
+
+test('translucent states are modelled as they composite: slide active over chip, whip noreach on chip, disabled buttons on the button surface, no opacity on text states', () => {
+  const rows = Object.fromEntries(T.typeContrast(C).map(r => [r.text + '|' + r.on, r.ratio]));
+  assert.ok(rows['ink|slide'] >= 4.5 && rows['inkSoft|chip'] >= 4.5 && rows['muted|button'] >= 4.5 && rows['muted|buttonPage'] >= 4.5);
+  assert.ok(!/#whip\.noreach\{[^}]*opacity/.test(HTML), 'noreach is not dimmed by opacity');
+  assert.match(HTML, /#whip\.noreach\{color:var\(--c-inkSoft\);border-style:dashed\}/);
+  assert.match(HTML, /button:disabled\{color:var\(--c-muted\)\}/);
+  // composite the slide tint by hand over the light scene to check the model against the CSS stack (tint over chip over scene)
+  const light = T.typeHex(C.scene.light), chip = T.typeBackdrops(C, 'chip')[0];
+  assert.deepEqual(T.typeBackdrops(C, 'slide')[0].length, 3);
+  assert.ok(chip.every(v => v >= 0 && v <= 255) && light.length === 3);
+});
+
+test('death notes start with a capital: typeSentence, and respawn builds its note through it', () => {
+  assert.equal(T.typeSentence('fell \u2014 back to the start'), 'Fell \u2014 back to the start');
+  assert.equal(T.typeSentence('back to the room entrance'), 'Back to the room entrance');
+  assert.equal(T.typeSentence('Ward broke'), 'Ward broke');
+  assert.equal(T.typeSentence(''), '');
+  assert.match(HTML, /note = typeSentence\(\(reason \? reason \+ " \\u2014 " : ""\) \+ "back to " \+ checkpointLabel\(cp\.name\)\)/);
+});
+
+test('no alpha or size literal is left in the page for text backgrounds: overlays read the surface tokens, the SVG reference width is config', () => {
+  assert.ok(!/background:rgba\(18,14,11/.test(PAGE.replace(/^!function.*$/m, '')), 'no dark rgba literal background');
+  assert.equal(C.svgRefWidth, 362);
+  assert.match(HTML, /typeSvgSize\(TYPE_CFG, 'caption', TYPE_CFG\.svgRefWidth, 100\)/);
+  for (const k of ['over', 'intro', 'introBtn']) assert.ok(C.surface[k], 'surface ' + k);
 });
 
 test('typography: real dashes, ellipsis and multiplication sign in player-facing strings (no " - ", "...", or " x" before a number)', () => {

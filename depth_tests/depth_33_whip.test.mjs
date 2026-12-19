@@ -41,7 +41,7 @@ test('whipHint says blocked when an anchor is in range but a wall stops the swin
 
 test('the page shows the reason on a dead press, dims the button, and draws a bigger anchor', () => {
   assert.match(HTML, /whipHint\(level, SIM, wx, wz\); if \(h !== 'ready' && !whipNearSecret\(level, SIM\)\) showToast\(WHIP_CFG\.msg\[h\]\)/);
-    assert.match(HTML, /#whip\.noreach\{opacity:/);
+    assert.match(HTML, /#whip\.noreach\{color:var\(--c-inkSoft\);border-style:dashed\}/);   // depth 33 type system: dimmed by the soft ink token and a dashed border, not opacity (opacity broke AA contrast)
   assert.match(HTML, /SphereGeometry\(WHIP_CFG\.anchorRadius/);
   assert.ok(T.WHIP_CFG.anchorRadius > 0.14);
   for (const k of ['no_anchor', 'out_of_reach', 'blocked']) assert.ok(T.WHIP_CFG.msg[k], k);

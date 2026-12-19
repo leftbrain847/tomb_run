@@ -172,7 +172,9 @@ test('the lore card (border-box, padding counted) clears the move buttons and le
   const bottom = Number(lore.match(/bottom:(\d+)px/)[1]), maxH = Number(lore.match(/max-height:(\d+)px/)[1]);
   const moveBottom = Number(HTML.match(/#jump,#slide,#whip\{[^}]*bottom:(\d+)px/)[1]);
   assert.ok(bottom + maxH < moveBottom, 'card top ' + (bottom + maxH) + ' is below the buttons at ' + moveBottom);
-  const pad = lore.match(/padding:(\d+)px (\d+)px/), padV = 2 * Number(pad[1]);
+  const pad = lore.match(/padding:(\d+)px (\d+)px/);
+  assert.ok(pad, 'lore padding must be written as two values (vertical horizontal) so the test can count it: ' + lore);
+  const padV = 2 * Number(pad[1]);
   const lh = Math.ceil(C.roles.body.size * C.roles.body.leading) * 3 + 6 + Math.ceil(C.roles.caption.size * C.roles.caption.leading) + 8;   // three lines, hint margin, hint line, hint padding
   assert.ok(lh + padV <= maxH, 'three lore lines plus the hint fit without scrolling: ' + (lh + padV) + ' <= ' + maxH);
   assert.match(lore, /pointer-events:none/);
@@ -183,7 +185,7 @@ test('slide active: the tint is layered over the chip (as the model assumes) and
   assert.match(HTML, /#slide\.sliding\{background:linear-gradient\(var\(--slide-active-bg\),var\(--slide-active-bg\)\),var\(--s-chip\)/);
   assert.match(HTML, /activeBg: typeRgba\(TYPE_CFG\.surface\.slide\.hex, TYPE_CFG\.surface\.slide\.alpha\)/);
   assert.equal(C.surface.slide.over, 'chip');
-  const rules = sel => [...STYLE_TEXT.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(m => m[1].split(',').some(x => x.trim().startsWith(sel))).map(m => m[2]);
+  const rules = sel => [...STYLE_TEXT.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(m => m[1].includes(sel)).map(m => m[2]);   // the target anywhere in the selector
   const sliding = rules('#slide.sliding'), noreach = rules('#whip.noreach');
   assert.equal(sliding.length, 1, 'exactly one #slide.sliding rule'); assert.equal(noreach.length, 1, 'exactly one #whip.noreach rule');
   assert.ok(!/opacity|color:/.test(sliding[0].replace(/background:[^;]*/, '')), 'sliding sets only its background and scale');
@@ -288,5 +290,21 @@ test('everything that sits directly over the 3D scene maps to a scene-composited
   }
   // the photo bar buttons really take the chip in CSS, and the generic button tint is not what they get
   assert.match(STYLE_TEXT, /#photobar button\{background:var\(--s-chip\)\}/);
+  for (const m of STYLE_TEXT.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    if (!/#photobar|#shutter|#photoexit/.test(m[1])) continue;
+    if (!/background|color|opacity/.test(m[2])) continue;
+    assert.equal(m[1].trim(), '#photobar button', 'only #photobar button may set colour, background or opacity for the photo bar: ' + m[1].trim() + '{' + m[2] + '}');
+    assert.equal(m[2], 'background:var(--s-chip)');
+  }
   assert.ok(C.pairs.some(p => p[1] === 'chip' && p[0] === 'ink'), 'ink on chip is in the table');
+});
+
+test('the toast is centred, as wide as its text up to the screen, and stacks above the lore card while it is open', () => {
+  const toast = HTML.match(/el\.style\.cssText = '(position:fixed;left:50%;[^']*)'/)[1];
+  assert.match(toast, /width:max-content/); assert.match(toast, /max-width:calc\(100vw - 24px\)/); assert.match(toast, /translateX\(-50%\)/);
+  assert.ok(!/bottom:/.test(toast), 'bottom is set from the config in showToast');
+  assert.match(HTML, /el\.style\.bottom = \(lore && !lore\.hidden \? TYPE_CFG\.layout\.loreBottom \+ lore\.offsetHeight \+ TYPE_CFG\.layout\.stackGap : TYPE_CFG\.layout\.toastBottom\) \+ 'px'/);
+  const lore = HTML.match(/<div id="lore"[^>]*style="([^"]*)"/)[1];
+  assert.equal(Number(lore.match(/bottom:(\d+)px/)[1]), C.layout.loreBottom, 'the lore card bottom is the configured one');
+  assert.ok(C.layout.toastBottom < C.layout.loreBottom + C.layout.stackGap);
 });

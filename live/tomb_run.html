@@ -79,6 +79,7 @@ body.photo > *:not(canvas):not(#photobar):not(#movestick){visibility:hidden !imp
 #slide{position:fixed;left:140px;bottom:172px;width:72px;height:72px;border-radius:50%;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.3);color:var(--ink,#e8d9bf);font-size:var(--fs-small,12px)}
 #slide.sliding{background:var(--slide-active-bg);transform:scale(var(--slide-active-scale))}
 #slide.cooling{opacity:var(--slide-cool-opacity)}
+#whip.noreach{opacity:.45}
 #whip{position:fixed;left:220px;bottom:172px;width:72px;height:72px;border-radius:50%;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.3);color:var(--ink,#e8d9bf);font-size:var(--fs-small,12px)}
 #banner{position:fixed;z-index:4;top:42%;left:50%;transform:translate(-50%,-50%);background:#2a211a;color:var(--ink,#e8d9bf);border:3px solid #d9a441;border-radius:14px;padding:12px 20px;font-weight:var(--fw-semibold,600);font-size:var(--fs-title,17px);text-align:center;pointer-events:none;transition:opacity .4s;white-space:nowrap}
 #banner.hide{opacity:0}
@@ -6301,6 +6302,24 @@ function startSwingSim(lv, sim, mx, mz){
   sim.swing = {anchor: best, t0: sim.t, dur: W.swingT, from: {x: p.x, y: p.y, z: p.z}, to: bestTo};
   return true;
 }
+// whip feedback (J's UAT 2026-12-19: "the whip doesn't show up at all, clicking does nothing"): a press with no target used to do
+// nothing, silently. whipHint says what a press would do now, using the very same startSwingSim (its swing is undone), so the
+// page can dim the button and say why. Pure; never changes the sim.
+const WHIP_CFG = {
+  anchorRadius: 0.35,      // the gold ball over a pit (was 0.14, too small to see from the follow camera)
+  msg: {no_anchor: 'No anchor here', out_of_reach: 'Anchor out of reach', blocked: 'Wall in the way'}   // short: the toast is narrow on a phone
+};
+// a cracked wall in reach that a whip press would open: that press does something, so no hint toast
+function whipNearSecret(lv, sim){ return (lv.secrets || []).some(s => !sim.opened.has(s.id) && segDistPt(sim.p.x, sim.p.z, s.a, s.b) <= SECRETS.reach); }
+function whipHint(lv, sim, mx = 0, mz = 0){
+  const W = MOVES.whip, p = sim.p, as = lv.anchors || [];
+  if (!as.length) return 'no_anchor';
+  if (!as.some(a => Math.hypot(a.x - p.x, a.z - p.z) <= W.range && a.y > p.y + 0.5)) return 'out_of_reach';
+  const keep = sim.swing;
+  const ok = startSwingSim(lv, sim, mx, mz);
+  sim.swing = keep;
+  return ok ? 'ready' : 'blocked';
+}
 // wall jump (depth item 13, PR d): the normal of a wall the body touches (pointing into the room), or null.
 // A wall is the edge of the bounds or a hazard that blocks movement, felt at MOVES.walljump.probe from the centre.
 function wallNormalSim(lv, sim, p){
@@ -6730,7 +6749,7 @@ const TOMB = {GHOST_CFG, fixedSteps, packInput, unpackInput, encodeGhost, decode
   assemble, genLayout, slabIndexAt, groundAtSim, canMoveSim, STONE_LOOK, stoneDims, stoneGeoPoint, SHADOW_CFG, shadowState, shadowClamp, HERO_ANIM, lockRootValues, RW, worldRect,
   BIOMES, biomeOf, biomeWeight, biomeDecor, DECOR, BIOME_DECOR, MOVES, unlockedMoves,
   pickPuzzleRoom, buildPuzzleRoom, puzzleInitSim, puzzleFrameSim, puzzleCell, puzzleStepSim, puzzleBlockedSim,
-  BEAM, beamReflect, beamTrace, beamMove, solveBeams, beamPath, makeBeams, pickBeamRoom, buildBeamRoom, beamInitSim, beamFrameSim, beamCellSim, beamBlockedSim, beamStepSim, resolveMode, modeCredits, dailyCredit, trialRecordAfter, creditSetFor, gemsToCredit, badgeHaves, endStarsFor, isRelicId, normalizeRelics, FINDABLE_GEM_KINDS, journalGemKinds, hzPhase};
+  BEAM, beamReflect, beamTrace, beamMove, solveBeams, beamPath, makeBeams, pickBeamRoom, buildBeamRoom, beamInitSim, beamFrameSim, beamCellSim, beamBlockedSim, beamStepSim, resolveMode, modeCredits, dailyCredit, trialRecordAfter, creditSetFor, gemsToCredit, badgeHaves, endStarsFor, isRelicId, normalizeRelics, FINDABLE_GEM_KINDS, journalGemKinds, hzPhase, whipHint, whipNearSecret, WHIP_CFG};
 
 // ==== LEVEL GEN END ====
 // ==== UNLOCK ALL BEGIN ====
@@ -8702,16 +8721,18 @@ document.getElementById('whip').hidden = !SIM.moves.has('whip');
 // whip anchors (depth item 13): a gold ball over each pit once the whip is unlocked, and a line from the hand to the
 // anchor while swinging. Both are drawn from the sim, so the page only shows what the sim does.
 const anchorMeshes = (level.anchors || []).map(a => {
-  const m = new THREE.Mesh(new THREE.SphereGeometry(0.14, 10, 8), new THREE.MeshBasicMaterial({color: 0xf0d080}));
+  const m = new THREE.Mesh(new THREE.SphereGeometry(WHIP_CFG.anchorRadius, 12, 10), new THREE.MeshBasicMaterial({color: 0xf0d080}));
   m.position.set(a.x, a.y, a.z); scene.add(m); return m;
 });
 const whipLine = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]),
   new THREE.LineBasicMaterial({color: 0xf0d080}));
 whipLine.frustumCulled = false; whipLine.visible = false; scene.add(whipLine);
+let whipAim = {x: 0, z: 0};   // the stick aim of the last frame, for the dim check (the press uses the same)
 function updateWhip(){
   const on = SIM.moves.has('whip');
   anchorMeshes.forEach(m => { m.visible = on; });
   whipLine.visible = !!SIM.swing;
+  if (on && !SIM.swing) document.getElementById('whip').classList.toggle('noreach', whipHint(level, SIM, whipAim.x, whipAim.z) !== 'ready');
   if (!SIM.swing) return;
   const a = SIM.swing.anchor, pos = whipLine.geometry.attributes.position;
   pos.setXYZ(0, SIM.p.x, SIM.p.y + 1.5, SIM.p.z); pos.setXYZ(1, a.x, a.y, a.z); pos.needsUpdate = true;
@@ -9904,8 +9925,10 @@ function frame(now){
   const jump = input.jump; input.jump = false;
   const slide = input.slide; input.slide = false;
   if (slide && !photo.on) SIM.slideReq = true;   // a slide press; simStep consumes it
+  whipAim = {x: wx, z: wz};
   const whip = input.whip; input.whip = false;
   if (whip && !photo.on) SIM.whipReq = true;     // a whip press; simStep consumes it
+  if (whip && !photo.on && SIM.moves.has('whip') && !SIM.swing){ const h = whipHint(level, SIM, wx, wz); if (h !== 'ready' && !whipNearSecret(level, SIM)) showToast(WHIP_CFG.msg[h]); }   // say why a press does nothing
   if (!photo.on){
     // fixed steps (depth item 22): the frame's dt is split into whole sim steps; each step's input is recorded for the ghost.
     // A jump press waits for the first step it can use, so a short frame does not drop it.

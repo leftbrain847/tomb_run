@@ -25,17 +25,12 @@ function runFrom(lv, x, z, rnd, steps, moves, mode, tag){
   sim.p.x = x; sim.p.z = z; sim.p.y = g; sim.p.grounded = true; sim.p.vy = 0;
   const ang = rnd() * Math.PI * 2;
   let mx = Math.cos(ang), mz = Math.sin(ang), n = 0;
-  const hasAlc = true;
   for (let i = 0; i < steps && !sim.dead && !sim.won; i++){
     if (i % 12 === 0 && rnd() < 0.5){ const t = rnd() * Math.PI * 2; mx = Math.cos(t); mz = Math.sin(t); }
     const input = {mx, mz, jump: mode !== 'walk' && rnd() < 0.12, slide: mode !== 'walk' && rnd() < 0.1, whip: mode === 'all' && rnd() < 0.05};
     if (mode === 'all' && rnd() < 0.04) sim.kick = {x: (rnd() - 0.5) * 12, z: (rnd() - 0.5) * 12, t: 0.3};   // a knockback push
     T.simStep(lv, sim, input, DT);
     const d = nearest(lv, sim, sim.p.x, sim.p.z);
-    if (hasAlc){
-      let dAll = Infinity; for (const w of lv.walls) if (!(sim.opened.size && T.wallSecretPieceSim(lv, w))) dAll = Math.min(dAll, T.wallDistSim(w, sim.p.x, sim.p.z));   // an opened cracked wall is a way through
-      if (dAll < R - 1e-6) assert.ok(lv.bounds.some(b => b.name === 'alcove' && sim.p.x > b.x0 - 1.5 && sim.p.x < b.x1 + 1.5 && sim.p.z > b.z0 - 1.5 && sim.p.z < b.z1 + 1.5), `${tag}: on a wall away from every alcove`);
-    }
     assert.ok(d >= R - 1e-6, `${tag}: body ${d.toFixed(3)} from a wall at step ${i} (x ${sim.p.x.toFixed(2)}, z ${sim.p.z.toFixed(2)})`);
     n++;
   }
@@ -124,16 +119,11 @@ test('cracked-wall pieces are identified (the page never lowers them before they
   assert.ok(found > 0);
   assert.ok(/wallSkipCut = i => wallSkipOpen\(i\) \|\| wallSecret\[i\]/.test(HTML));
 });
-test("every 'alcove'-flagged wall piece touches an alcove (levels 2..40 x seeds 1..10)", () => {
-  let flagged = 0;
+test("no wall piece is flagged 'alcove': the side walls and mouth pieces are ordinary walls (levels 2..40 x seeds 1..10)", () => {
+  let pieces = 0;
   for (let N = 2; N <= 40; N++) for (let seed = 1; seed <= 10; seed++){
-    const lv = T.generateLevel(N, seed), alc = lv.bounds.filter(b => b.name === 'alcove');
-    for (const w of lv.walls){
-      if (w[6] !== 'alcove') continue;
-      flagged++;
-      const near = (x, z) => alc.some(b => x >= b.x0 - 1e-6 && x <= b.x1 + 1e-6 && z >= b.z0 - 1e-6 && z <= b.z1 + 1e-6);
-      assert.ok(near(w[0], w[1]) || near(w[2], w[3]), `N${N} s${seed}: flagged piece touches no alcove`);
-    }
+    const lv = T.generateLevel(N, seed);
+    for (const w of lv.walls){ pieces++; assert.equal(w.length, 6, `N${N} s${seed}: wall piece has a 7th entry`); }
   }
-  assert.ok(flagged > 0);
+  assert.ok(pieces > 1000);
 });

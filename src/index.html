@@ -4392,6 +4392,9 @@ OBSTACLES.sliding_wall = {
 };
 
 // ---- rolling boulder (halls only): spans the hall, so it cannot be jumped or sidestepped
+// boulder alcove (side niche) size; the width is pinned in docs/obstacle_rules.md (1.7 since 2026-12-19: the straight run between
+// alcoves clears both mouth corners by the body radius)
+const BOULDER_CFG = { alcoveWidth: 1.7, alcoveDepth: 1.0 };
 OBSTACLES.boulder = {
   name: 'boulder', minLevel: 9, roomTypes: ['hall'],
   harder: {speed: 1},
@@ -4408,7 +4411,7 @@ OBSTACLES.boulder = {
     const sv = R.w/2 + 0.5, leg = Math.hypot(d, 2*sv), band = 2*(radius + PHYS.BODY_R);
     const period = opts.boss ? d*(1/S + 1/vb) + 0.45 : leg/S + (d + band)/vb + 0.45;
     const alcoves = [];
-    for (let k=1; k<=n; k++) alcoves.push({u: 0.25 + k*d, side: opts.boss || k % 2 ? 1 : -1, depth: 1.0, width: 1.4});
+    for (let k=1; k<=n; k++) alcoves.push({u: 0.25 + k*d, side: opts.boss || k % 2 ? 1 : -1, depth: BOULDER_CFG.alcoveDepth, width: BOULDER_CFG.alcoveWidth});
     const hz = {kind:'boulder', group:'boulder', room:-1, zs: 0, u0: uEnd, u1: uStart, v0: -R.w/2, v1: R.w/2,
       uStart, uEnd, speed: vb, radius, period, phase: rng()*period, alcoves, y: R.base, frame: frameOf(R),
       stations: alcoves.map(a => ({u: a.u, v: a.side*(R.w/2 + 0.5)}))};
@@ -4578,11 +4581,9 @@ function assemble(N, rng, rooms, opts = {}){
         const back = [RW(R, a.u - a.width/2, v1), RW(R, a.u + a.width/2, v1)];
         const sideA = [RW(R, a.u - a.width/2, v0), RW(R, a.u - a.width/2, v1)];
         const sideB = [RW(R, a.u + a.width/2, v0), RW(R, a.u + a.width/2, v1)];
-        // the two side walls carry a 7th entry 'alcove': the hero's wall clearance (WALL_CFG) skips them, because the doc's 1.4 wide
-        // niche and boulder period assume a straight run through the mouth, which a 0.3 clearance from the side-wall ends would slow
-        // (see the PR: needs J's call). The back wall keeps the clearance.
+        // the side walls are ordinary wall pieces: the hero keeps WALL_CFG.radius from them like from any wall
         walls.push([back[0].x, back[0].z, back[1].x, back[1].z, R.base, 4]);
-        for (const [p, q] of [sideA, sideB]) walls.push([p.x, p.z, q.x, q.z, R.base, 4, 'alcove']);
+        for (const [p, q] of [sideA, sideB]) walls.push([p.x, p.z, q.x, q.z, R.base, 4]);
       });
     });
   });
@@ -4623,13 +4624,12 @@ function assemble(N, rng, rooms, opts = {}){
       const span = alongX ? sd.b.x - sd.a.x : sd.b.z - sd.a.z, from = alongX ? sd.a.x : sd.a.z;
       const ts = [];
       for (let k=0; k<=PIECES; k++) ts.push(k/PIECES);
-      const mouthTs = [];   // where an alcove mouth edge falls on this side
       const line = alongX ? sd.a.z : sd.a.x;   // the side's own coordinate across its run
       for (const r of [...rooms.filter(o => o !== R).map(footprint), ...alcoveRects]){
         const isAlc = alcoveRects.includes(r), lo = alongX ? r.z0 : r.x0, hi = alongX ? r.z1 : r.x1;
         // only a rect that reaches this side matters (a room across the side, within the 0.3 probe; an alcove opening onto it)
         if (isAlc ? !(Math.abs(lo - line) < 1e-6 || Math.abs(hi - line) < 1e-6) : !(line >= lo - 0.31 && line <= hi + 0.01)) continue;
-        for (const e of (alongX ? [r.x0, r.x1] : [r.z0, r.z1])){ const t = (e - from)/span; if (t > 1e-6 && t < 1 - 1e-6){ ts.push(t); if (isAlc) mouthTs.push(t); } }
+        for (const e of (alongX ? [r.x0, r.x1] : [r.z0, r.z1])){ const t = (e - from)/span; if (t > 1e-6 && t < 1 - 1e-6){ ts.push(t); } }
       }
       ts.sort((u, v) => u - v);
       for (let k=0; k+1<ts.length; k++){
@@ -4641,9 +4641,7 @@ function assemble(N, rng, rooms, opts = {}){
         const probe = {x: m.x + sd.n.x*0.3, z: m.z + sd.n.z*0.3};
         if (rooms.some(o => o !== R && inside(footprint(o), probe.x, probe.z))) continue;
         if (alcoveRects.some(a => inside(a, m.x + sd.n.x*0.05, m.z + sd.n.z*0.05))) continue;   // the mouth lies on the alcove's edge: look just into it
-        // a piece ending at an alcove mouth is flagged like the alcove's side walls (see there)
-        const atMouth = mouthTs.some(t => Math.abs(t - t0) < 1e-9 || Math.abs(t - t1) < 1e-9);
-        walls.push(atMouth ? [pa.x, pa.z, pb.x, pb.z, R.base, 4, 'alcove'] : [pa.x, pa.z, pb.x, pb.z, R.base, 4]);
+        walls.push([pa.x, pa.z, pb.x, pb.z, R.base, 4]);
       }
     }
   });
@@ -6120,7 +6118,6 @@ function wallNearestSim(lv, sim, x, z, within){
   const walls = lv.walls || [], side = wallSidesSim(lv), pad = WALL_CFG.thickMid/2;
   for (let i = 0; i < walls.length; i++){
     const w = walls[i];
-    if (w[6] === 'alcove') continue;
     const pd = side[i] === 0 ? pad : 0, wi = within + pd;   // the quick box test widens by the pad too
     if (x < Math.min(w[0], w[2]) - wi || x > Math.max(w[0], w[2]) + wi || z < Math.min(w[1], w[3]) - wi || z > Math.max(w[1], w[3]) + wi) continue;
     const d = wallDistSim(w, x, z) - pd;
@@ -6134,7 +6131,6 @@ function wallClearSim(lv, sim, x, z, ox, oz, radius0 = WALL_CFG.radius){
   const walls = lv.walls || [], side = wallSidesSim(lv), pad = WALL_CFG.thickMid/2;
   for (let i = 0; i < walls.length; i++){
     const w = walls[i];
-    if (w[6] === 'alcove') continue;
     const radius = radius0 + (side[i] === 0 ? pad : 0);
     const lo = Math.min(w[0], w[2]) - radius, hi = Math.max(w[0], w[2]) + radius, lz = Math.min(w[1], w[3]) - radius, hz = Math.max(w[1], w[3]) + radius;
     if (x < lo || x > hi || z < lz || z > hz) { if (ox === undefined || (Math.max(ox, x) < lo || Math.min(ox, x) > hi || Math.max(oz, z) < lz || Math.min(oz, z) > hz)) continue; }
@@ -6152,7 +6148,7 @@ function wallPathNearestSim(lv, sim, x0, z0, x1, z1){
   const walls = lv.walls || [], side = wallSidesSim(lv), pad = WALL_CFG.thickMid/2;
   for (let i = 0; i < walls.length; i++){
     const w = walls[i];
-    if (w[6] === 'alcove' || wallOpenSim(lv, sim, w)) continue;
+    if (wallOpenSim(lv, sim, w)) continue;
     const d = segCrossSim(x0, z0, x1, z1, w[0], w[1], w[2], w[3]) ? 0 : Math.min(wallDistSim(w, x0, z0), wallDistSim(w, x1, z1),
       segDistPt(w[0], w[1], {x: x0, z: z0}, {x: x1, z: z1}), segDistPt(w[2], w[3], {x: x0, z: z0}, {x: x1, z: z1})) - (side[i] === 0 ? pad : 0);
     if (d < best) best = d;

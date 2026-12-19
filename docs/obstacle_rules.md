@@ -91,9 +91,10 @@ The existing **stones** (stepping-stone pit) and **blades** (pendulum gate) keep
 
 ### Rolling boulder (halls only)
 - **Build:** the boulder's diameter is the hall width minus 0.2, so it can't be jumped or sidestepped. It rolls from the far end toward the entry and drains into a slot 1 u before the entry, then a new one comes every P seconds.
-- **Alcoves:** side niches 1.0 deep by 1.4 wide are added to the room bounds and cut into the walls, spaced d apart along the hall, on **alternate sides**, so the run from one alcove to the next crosses the hall diagonally (length `leg = hypot(d, w + 1)`). The period fits that run with the boulder's whole hit band: `P = leg/SPEED + (d + 2·(radius + BODY_R))/vb + 0.45`. This always satisfies `d/SPEED + 0.4 ≤ (vb·P − d)/vb`, so the player can always run from one alcove to the next between boulders. Speed `vb = min(5, 3 + 0.1N)`.
+- **Alcoves:** side niches 1.0 deep by 1.7 wide are added to the room bounds and cut into the walls, spaced d apart along the hall, on **alternate sides**, so the run from one alcove to the next crosses the hall diagonally (length `leg = hypot(d, w + 1)`). The period fits that run with the boulder's whole hit band: `P = leg/SPEED + (d + 2·(radius + BODY_R))/vb + 0.45`. This always satisfies `d/SPEED + 0.4 ≤ (vb·P − d)/vb`, so the player can always run from one alcove to the next between boulders. Speed `vb = min(5, 3 + 0.1N)`.
 - **Boss arenas** keep the old layout (one side, `P = d·(1/SPEED + 1/vb) + 0.45`) until J tunes boss difficulty (question 25).
 - **Changed 2026-12-17 (J's OK, question 7):** all alcoves were on one side and the period was `d·(1/SPEED + 1/vb) + 0.45`. The run between same-side alcoves left the hall (it ran behind the wall), and the period treated the boulder as a point although its hit band is about 2·radius wide.
+- **Changed 2026-12-19 (J's OK):** the hero's body now keeps its clearance (`BODY_R`) from an alcove's side walls like from every other wall; the earlier exemption is gone. The niche was widened from 1.4 to 1.7 so the straight alcove-to-alcove run clears both mouth corners. The period formula is unchanged.
 - **Tests:** alcoves don't overlap other rooms; the alcove-to-alcove run works from every alcove; the entry and checkpoint are never hit.
 
 ## 3. Tests that run without J

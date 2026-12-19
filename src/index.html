@@ -9521,7 +9521,7 @@ function showLore(id){
   const f = LORE.find(x => x.id === id);
   if (!f || !loreBox) return;
   loreBox.textContent = f.text;
-  const hint = document.createElement('div'); hint.textContent = 'Tap to close'; hint.className = 'hint t-soft'; hint.style.cssText = 'margin-top:6px;display:inline-block;pointer-events:auto;padding:4px 0';
+  const hint = document.createElement('div'); hint.textContent = 'Tap to close'; hint.className = 'hint t-soft'; hint.style.cssText = 'margin-top:6px;display:block;width:max-content;pointer-events:auto;padding:4px 0';
   loreBox.appendChild(hint);
   loreBox.hidden = false; clearTimeout(loreTimer);
   loreTimer = setTimeout(() => { loreBox.hidden = true; }, LORE_LOOK.shownMs);

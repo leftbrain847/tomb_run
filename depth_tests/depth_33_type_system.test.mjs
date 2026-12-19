@@ -154,7 +154,7 @@ test('no canvas-drawn text exists (so none can bypass the scale); if it appears 
 });
 
 test('left-hand HUD text (status line, curses, endless counter, boss bar) is capped before the top-right controls', () => {
-  assert.equal(C.hudMaxWidth, 'calc(100vw - 150px)');
+  assert.equal(C.hudMaxWidth, 'calc(100vw - 170px)');
   assert.equal(Object.fromEntries(T.typeCssVars(C))['--hud-max-w'], C.hudMaxWidth);
   assert.match(HTML, /#room\{[^}]*max-width:var\(--hud-max-w\)/);
   assert.match(HTML, /id="endless"[^>]*max-width:var\(--hud-max-w\)/);

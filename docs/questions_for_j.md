@@ -101,8 +101,14 @@ PR #15 also carries one line in docs/depth_plan.md. CLAUDE.md wants referee chan
 - Also: pearl is in GEMS.kinds at rarity 0, so it is never placed at random. Each biome's gem is config only; placing it needs a decision (one per level, or a set).
 - Update (Haiku, 2026-12-17 14:12 ET): the shots were retaken with &shot=1 (intro and help hidden) at levels 5, 15, 25, 35, 45, seed 4, saved as build/shots/depth06_{sand,jungle,ice,flooded,volcano}.png (build/ not committed). Sand and volcano show their floor, walls and colour clearly. The ice shot shows the floor and walls, but the pale floor reads cream-yellow under the warm hero torch, not clearly icy. Still option (b) or (c) above; default (a) unchanged.
 
-## 12. Item 13 (whip): swings may cross into other rooms over open space
+## 12. Discuss later: unlimited wall-jump climb (item 13 part d)
+- Wall jumps can be chained up any wall with no limit. A bot flew over a 28-unit pit at height 94 and skipped a whole hazard room. J likes it; keep it.
+- Options to discuss later: (a) keep as is, (b) add a height ceiling just above the tallest wall, (c) limit to one jump per wall face.
+- Default: (a), no code change.
+## 13. Item 13 (whip): swings may cross into other rooms over open space
 - Item: 13 (whip swing, PR c, branch depth_13_whip), review round 1. The swing now skips any anchor whose line of sight is blocked by a wall, and ends (the body falls, no teleport) at the first step that would leave the bounds, enter a pillar or cross a wall.
 - Blocked: nothing. A swing can still cross into another room over open space (no wall in between), so a whip can skip a whole room, as the wall jump does. The rule is the one the sim already uses for walls: walls are the segments in lv.walls, and adjacent rooms share an open edge.
 - Options: (a) keep: whip swings may cross into other rooms over open space; (b) limit swings to the anchor's own room.
 - Default: (a), matching your taste for big moves that skip rooms. Option (b) is one check in startSwingSim and in swingPathOK (compare the room of the body and the landing).
+## 14. Item 13 (wall jump) with spring boots
+With spring boots, the first press in the air beside a wall is now spent as the double jump, not as a wall kick. Climbing without spring boots is unchanged. Options: (a) keep, (b) make the wall kick win for the first press only when the input pushes into the wall. Default: (a).

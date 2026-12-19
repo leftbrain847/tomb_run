@@ -4916,7 +4916,7 @@ function pullGem(q, p, R, dt){
   q.x += (p.x - q.x)*s; q.z += (p.z - q.z)*s;
 }
 // New moves (depth item 13). Each move unlocks from the save: stars total, or the cleared level.
-// Slide (PR a), ledge grab (PR b) and whip swing (PR c) are wired; wall jump is config for its own PR.
+// Slide (PR a), ledge grab (PR b), whip swing (PR c) and wall jump (PR d) are wired.
 // ledge: grace = jump window after leaving an edge (seconds); reach = how far off the slab edge a grab works;
 // band = how far the slab top may sit above the feet when the grab takes hold.
 const MOVES = {
@@ -4924,7 +4924,7 @@ const MOVES = {
   ledge:    {unlock:{level:10}, grace:0.25, reach:0.45, band:0.6},
   whip:     {unlock:{level:15}, range:5.5, swingT:0.9, minPit:3.5, height:3.2, arc:0.9},
   // whip: an anchor sits over every pit at least minPit wide, height above the floor; arc is the swing's lift (units)
-  walljump: {unlock:{level:25}, push:6, up:8.5}
+  walljump: {unlock:{level:25}, push:6, up:8.5, kickT:0.3, probe:0.35}   // probe: how far from the body centre a wall is felt
 };
 // level unlocks follow the trial rule: reaching level N means level N-1 is cleared
 function unlockedMoves(stars, cleared){
@@ -4943,7 +4943,7 @@ function createSim(lv, {respawn = false, relics = [], curses = [], mode = 'norma
     mods, relics: relics.slice(), shieldsLeft: mods.shields, invulnUntil: -Infinity, jumpsLeft: 0, gemPos: {}, notes: [],
     curses: [], payout: 1, cursedGems: new Set(), curseEvents: [], permadeath: M0.permadeath,
     phase: 'run', escT: 0, front: 0, escAt: null, collapsed: lv.slabs.map(() => false),
-    moves: new Set(moves.filter(k => MOVES[k])), slideT: 0, slideCool: 0, slideReq: false, coyoteT: 0, swing: null, whipReq: false};
+    moves: new Set(moves.filter(k => MOVES[k])), slideT: 0, slideCool: 0, slideReq: false, coyoteT: 0, swing: null, whipReq: false, kick: null};
   for (const id of curses) applyCurse(sim, id);
   return sim;
 }
@@ -4955,7 +4955,7 @@ function dieSim(lv, sim, reason, kind = null){
   if (!sim.respawn) { sim.dead = reason; return; }
   const cp = lv.checkpoints[sim.cp];
   Object.assign(sim.p, {x: cp.x, y: cp.y, z: cp.z, vy: 0, grounded: true});
-  sim.shieldsLeft = sim.mods.shields; sim.invulnUntil = -Infinity; sim.jumpsLeft = 0; sim.gemPos = {}; sim.slideT = 0; sim.swing = null;
+  sim.shieldsLeft = sim.mods.shields; sim.invulnUntil = -Infinity; sim.jumpsLeft = 0; sim.gemPos = {}; sim.slideT = 0; sim.swing = null; sim.kick = null;
   sim.event = reason; sim.deaths++;
   if (sim.phase === 'escape') restartEscape(lv, sim);
 }
@@ -5042,6 +5042,16 @@ function startSwingSim(lv, sim, mx, mz){
   sim.swing = {anchor: best, t0: sim.t, dur: W.swingT, from: {x: p.x, y: p.y, z: p.z}, to: bestTo};
   return true;
 }
+// wall jump (depth item 13, PR d): the normal of a wall the body touches (pointing into the room), or null.
+// A wall is the edge of the bounds or a hazard that blocks movement, felt at MOVES.walljump.probe from the centre.
+function wallNormalSim(lv, sim, p){
+  const d = MOVES.walljump.probe, touch = (x, z) => !inBoundsSim(lv, x, z) || blockedSim(lv, sim, x, z);
+  if (touch(p.x - d, p.z)) return {x: 1, z: 0};
+  if (touch(p.x + d, p.z)) return {x: -1, z: 0};
+  if (touch(p.x, p.z - d)) return {x: 0, z: 1};
+  if (touch(p.x, p.z + d)) return {x: 0, z: -1};
+  return null;
+}
 // one step (dt at most 0.05): (mx, mz) is a world direction of length at most 1; jump asks for a jump now
 function simStep(lv, sim, input, dt){
   if (sim.dead || sim.won) return;
@@ -5070,8 +5080,16 @@ function simStep(lv, sim, input, dt){
   let mx = input.mx || 0, mz = input.mz || 0;
   const m = Math.hypot(mx, mz); if (m > 1) { mx /= m; mz /= m; }
   const wasGrounded = p.grounded;
+  const wallN = wasGrounded ? null : wallNormalSim(lv, sim, p);   // the wall the body touches when the step starts
   if (canMoveSim(lv, sim, p.x + mx*sp, p.z, wasGrounded)) p.x += mx*sp;
   if (canMoveSim(lv, sim, p.x, p.z + mz*sp, wasGrounded)) p.z += mz*sp;
+  // the kick after a wall jump pushes the body off the wall for kickT seconds (no ground needed)
+  if (sim.kick){
+    const K = sim.kick; K.t -= dt;
+    if (canMoveSim(lv, sim, p.x + K.x*dt, p.z, false)) p.x += K.x*dt;
+    if (canMoveSim(lv, sim, p.x, p.z + K.z*dt, false)) p.z += K.z*dt;
+    if (K.t <= 0) sim.kick = null;
+  }
   sim.t += dt; sim.ht = sim.t*M.hazardTimeMult;
   const g = groundAtSim(lv, sim, p.x, p.z), gy = g === null ? -1e9 : g;
   // the first jump needs ground, as before; extra jumps (spring boots) come back on landing and are spent in the air
@@ -5080,7 +5098,11 @@ function simStep(lv, sim, input, dt){
   if (p.grounded) sim.coyoteT = MOVES.ledge.grace; else sim.coyoteT = Math.max(0, sim.coyoteT - dt);
   const coyote = sim.moves.has('ledge') && sim.coyoteT > 0;
   if (input.jump && (p.grounded || coyote)) { p.vy = PHYS.JUMP; p.grounded = false; sim.coyoteT = 0; }
-  else if (input.jump && sim.jumpsLeft > 0) { p.vy = PHYS.JUMP; sim.jumpsLeft--; }
+  else if (input.jump && sim.jumpsLeft > 0) { p.vy = PHYS.JUMP; sim.jumpsLeft--; }   // spring boots: the double jump is spent before a wall kick
+  else if (input.jump && wallN && sim.moves.has('walljump')){
+    const W = MOVES.walljump;
+    p.vy = W.up; sim.kick = {x: wallN.x*W.push, z: wallN.z*W.push, t: W.kickT};
+  }
   p.vy -= PHYS.G*M.gravityMult*dt; p.y += p.vy*dt;
   if (p.vy <= 0 && p.y <= gy + 0.6) { p.y = gy; p.vy = 0; p.grounded = true; } else p.grounded = false;
   if (sim.swing){   // the swing sets the body's place: a smooth slide from the start to the far floor, with a lift
@@ -5837,8 +5859,8 @@ function takePhoto(){
   document.body.appendChild(a); a.click(); a.remove();
   showToast('Photo saved');
 }
-addEventListener('keydown', e => { if(e.repeat && e.code==='ShiftLeft') return;   // holding Shift auto-repeats keydown: one press, one slide
-  keys[e.code]=true; if(e.code==='Space'){ input.jump=true; e.preventDefault(); } if(e.code==='ShiftLeft'){ input.slide=true; } if(e.code==='KeyE'){ input.whip=true; } });
+// holding Shift auto-repeats keydown: one press, one slide (the Shift guard returns before keys is set)
+addEventListener('keydown', e => { if(e.repeat && e.code==='ShiftLeft') return; keys[e.code]=true; if(e.code==='Space'){ if(!e.repeat) input.jump=true; e.preventDefault(); } if(e.code==='ShiftLeft'){ input.slide=true; } if(e.code==='KeyE'){ input.whip=true; } });
 addEventListener('keyup', e => { keys[e.code]=false; });
 
 function makeStick(el, setter){

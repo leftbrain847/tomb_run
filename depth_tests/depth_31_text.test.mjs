@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 const HTML = readFileSync(new URL('../src/index.html', import.meta.url), 'utf8');
 const a = HTML.indexOf('// ==== TYPE CFG BEGIN ===='), b = HTML.indexOf('// ==== TYPE CFG END ====');
 assert.ok(a > 0 && b > a, 'type block markers found');
-const names = 'TYPE_CFG DEBUG_CFG typeCssVars typeApply debugLabelsOn checkpointLabel'.split(' ');
+const names = 'TYPE_CFG DEBUG_CFG typeCssVars typeApply typeCss debugLabelsOn checkpointLabel'.split(' ');   // depth 33: typeCss added
 const T = new Function('const document = undefined, location = undefined, THREE = undefined;\n' + HTML.slice(a, b) + '\nreturn {' + names.join(',') + '};')();
 const C = T.TYPE_CFG;
 // two system stacks since the 0.0.04 font change: New York for titles, SF for body and UI (depth_32_fonts pins the rest)
@@ -51,13 +51,13 @@ test('the TYPE_CFG families are the two system stacks, and the CSS vars are set 
 });
 
 test('type scale is increasing, weights and tracking come from the config', () => {
-  const s = Object.values(C.size);
+  // depth 33: the scale is five roles (C.roles), not C.size; depth_33_type_system pins the scale itself
+  const s = Object.values(C.roles).map(r => r.size).reverse();
   assert.deepEqual(s, [...s].sort((x, y) => x - y));
   assert.equal(new Set(s).size, s.length, 'no two steps share a size');
   assert.deepEqual(C.weight, { regular: 400, medium: 500, semibold: 600 });
-  assert.equal(C.track.title, '-0.01em');
-  assert.equal(C.track.caps, '0.04em');
-  assert.ok(C.color.primary && C.color.secondary && C.shadow, 'colours and shadow are set');
+  assert.equal(C.roles.title.track, '-0.01em');
+  assert.ok(C.color.ink && C.color.inkSoft && C.shadow, 'colours and shadow are set');
 });
 
 test('no hard-coded font sizes or weights are left in the game script or the page head', () => {
@@ -82,7 +82,7 @@ test('debug labels are off by default and on only with the debug flag (pure func
 test('the room HUD shows a name only behind the flag; the placeholder text is gone', () => {
   assert.match(HTML, /const DEBUG_LABELS = debugLabelsOn\(location\.search\);/);
   assert.match(HTML, /\(noteT > 0 \|\| won\) \? note : \(DEBUG_LABELS \? roomName\(p\.x,p\.z\) : ''\)/);
-  assert.match(HTML, /<div id="room"><\/div>/);
+  assert.match(HTML, /<div id="room" class="t-chip"><\/div>/);   // depth 33: the HUD chip class
   assert.ok(!/id="room">room_/.test(HTML), 'no room_1 placeholder in the markup');
 });
 
@@ -104,7 +104,7 @@ test('the browser check hooks stay as they are', () => {
 
 test('the score and timer HUD uses tabular numerals; titles use tight tracking', () => {
   assert.match(HTML, /#gems,#keys,#challenge,#endless,\.num\{font-variant-numeric:var\(--num-variant,tabular-nums\)\}/);
-  assert.match(HTML, /\.t-title,#intro h2,#campanel h3\{letter-spacing:var\(--ls-title/);
+  assert.match(T.typeCss(C), /\.t-title,[^{]*\{[^}]*letter-spacing:var\(--ls-title\)/);   // depth 33: the title rule is generated from TYPE_CFG
 });
 
 // a CSS block is balanced when braces and parens close, never go negative, and no var( runs past its ) into a brace or semicolon
@@ -133,7 +133,7 @@ test('every <style> block and the camera panel css string are balanced, and no v
   assert.ok(CAM_CSS.includes('#campanel{') && CAM_CSS.includes('#campanel button{'), 'read the camera css string');
   STYLES.forEach((css, i) => assert.equal(cssProblem(css), null, 'style block ' + i));
   assert.equal(cssProblem(CAM_CSS), null, 'camera css string');
-  assert.equal(CAM_CSS.split('#campanel{')[1].split('}')[0].includes('font:var(--fs-body,14px)'), true, 'panel font is read from the scale');
+  assert.ok(!/font/.test(CAM_CSS.split('#campanel{')[1].split('}')[0]), 'panel font comes from the TYPE_CFG role rules (depth 33)');
 });
 
 test('every var() in the page closes before a brace or semicolon (catches a stray } inside a value)', () => {
@@ -148,15 +148,13 @@ test('every var() in the page closes before a brace or semicolon (catches a stra
   assert.ok(!/sans-serif\}\)/.test(HTML), 'no stray brace after a stack');
 });
 
-test('var() size and weight fallbacks match TYPE_CFG', () => {
-  const sizeRe = /var\(--fs-(\w+),(\d+)px\)/g, weightRe = /var\(--fw-(\w+),(\d+)\)/g;
+test('every var(--fs-*) and var(--fw-*) in the page names a TYPE_CFG role or weight (depth 33: no px fallbacks)', () => {
   let n = 0;
-  for (const m of (HEAD + GAME).matchAll(sizeRe)) { n++; assert.equal(Number(m[2]), C.size[m[1]], 'fallback for ' + m[0]); }
-  for (const m of (HEAD + GAME).matchAll(weightRe)) { n++; assert.equal(Number(m[2]), C.weight[m[1]], 'fallback for ' + m[0]); }
-  assert.ok(n > 40, 'checked the fallbacks: ' + n);
+  for (const m of (HEAD + GAME).matchAll(/var\(--(fs|fw)-(\w+)/g)) { n++; assert.ok(m[1] === 'fs' ? C.roles[m[2]] : (C.weight[m[2]] || C.roles[m[2]]), 'unknown scale var ' + m[0]); }
+  assert.ok(n >= 1, 'checked the scale vars: ' + n);
 });
 
-test('the camera panel keeps the button weight (no shorthand reset to 400) and its title uses the title size', () => {
-  assert.ok(!/#campanel button\{[^}]*font:/.test(CAM_CSS), 'panel button has no font shorthand');
-  assert.match(CAM_CSS, /#campanel h3\{margin:0 0 8px;font-size:var\(--fs-title,17px\)/);
+test('the camera panel button and title come from the type roles', () => {
+  assert.ok(!/#campanel button\{[^}]*font/.test(CAM_CSS), 'panel button has no font declaration');
+  assert.ok(C.roles.title.use.includes('#campanel h3') && C.roles.label.use.includes('#campanel'), 'panel title and body are role selectors');
 });

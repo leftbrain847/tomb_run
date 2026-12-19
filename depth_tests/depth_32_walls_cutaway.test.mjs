@@ -419,7 +419,7 @@ test('drawn walls: inside every opened hidden room no legal body point overlaps 
         pts++;
         boxes.forEach((b, i) => {
           const w = lv.walls[i];
-          if (w[6] === 'alcove' || T.wallOpenSim(lv, sim, w)) return;
+          if (T.wallOpenSim(lv, sim, w)) return;
           assert.ok(rectDist(b, x, z) >= R - 1e-3, `N${N} s${seed}: legal point (${x.toFixed(2)}, ${z.toFixed(2)}) in the hidden room is ${rectDist(b, x, z).toFixed(3)} from box ${i}`);
         });
       }
@@ -444,7 +444,7 @@ test('drawn walls: a bot that opens the hidden room and walks around inside it n
       T.simStep(lv, sim, {mx: Math.cos(ang), mz: Math.sin(ang), jump: rnd() < 0.05}, DT);
       boxes.forEach((b, j) => {
         const w = lv.walls[j];
-        if (w[6] === 'alcove' || T.wallOpenSim(lv, sim, w)) return;
+        if (T.wallOpenSim(lv, sim, w)) return;
         assert.ok(rectDist(b, sim.p.x, sim.p.z) >= R - 1e-6, `N${N} s${seed} step ${i}: body ${rectDist(b, sim.p.x, sim.p.z).toFixed(3)} from box ${j}`);
       });
       frames++;
@@ -453,14 +453,10 @@ test('drawn walls: a bot that opens the hidden room and walks around inside it n
   assert.ok(frames > 10000, 'frames: ' + frames);
 });
 // distance from the body centre to the nearest drawn box (its surface), over boxes that count
-// A body that the 'alcove' exemption lets sink into an alcove side wall (it is within the body radius of an 'alcove'-flagged
-// piece) is exempt too: the neighbouring hall piece's box corner sits just behind that side wall. Both go once J changes the doc.
 function faceGap(lv, sim, boxes, x, z){
   let best = Infinity, which = -1;
-  if (lv.walls.some(w => w[6] === 'alcove' && C.ptSegD(x, z, w[0], w[1], w[2], w[3]) < R)) return {d: Infinity, i: -1};
   boxes.forEach((b, i) => {
     const w = lv.walls[i];
-    if (w[6] === 'alcove') return;   // exempt until J changes docs/obstacle_rules.md (see #75 / this PR)
     if (sim.opened && sim.opened.size && T.wallSecretPieceSim(lv, w)) return;   // an opened cracked wall is gone
     const d = rectDist(b, x, z);
     if (d < best) { best = d; which = i; }

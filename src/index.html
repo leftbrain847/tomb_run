@@ -10,13 +10,62 @@ const TYPE_CFG = {
     title: 'ui-serif, "New York", Georgia, "Times New Roman", serif',
     ui: 'system-ui, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif'
   },
-  numeric: 'tabular-nums',                                                  // scores, timers, gem counts
-  size: {caption: 11, small: 12, body: 14, title: 17, display: 22},        // px, increasing
+  numeric: 'tabular-nums',                                                  // scores, timers, gem counts (the .t-num class)
   weight: {regular: 400, medium: 500, semibold: 600},
-  track: {title: '-0.01em', caps: '0.04em'},                               // letter-spacing
-  leading: {tight: 1.2, body: 1.45},
-  color: {primary: '#e8d9bf', secondary: 'rgba(232,217,191,.72)', accent: '#d9a441'},
-  shadow: '0 1px 2px rgba(0,0,0,.55)'                                      // legibility over the 3D view
+  // Five roles, five sizes (px at phone size). Titles are New York (serif), everything else SF. Every label and button is sentence case:
+  // no all-caps anywhere (sizes this small read worse in caps). Large sizes track tighter, small sizes slightly looser.
+  roles: {
+    display: {size: 28, weight: 'semibold', leading: 1.15, track: '-0.02em', family: 'title', use: ['.t-display']},
+    title:   {size: 20, weight: 'semibold', leading: 1.2,  track: '-0.01em', family: 'title', use: ['.t-title', '#help', '#banner', '#intro h2', '#campanel h3']},
+    body:    {size: 16, weight: 'regular',  leading: 1.4,  track: '0em',     family: 'ui',    use: ['.t-body', '#room', '#gems', '#keys', '#endless', '#lvlinfo', '#intro .card', '#lore', '#badge-toast', '#journal', '#wardrobe', '#relics', '#worldmap', '#dailybox', '#over .sub']},
+    label:   {size: 14, weight: 'medium',   leading: 1.3,  track: '0.01em',  family: 'ui',    use: ['.t-label', 'button', 'input', 'select', '#challenge', '#curses', '#bossbar', '#campanel', '#campanel label', '#journal table', '#journal .tabs button', '#stars']},
+    caption: {size: 12, weight: 'medium',   leading: 1.3,  track: '0.02em',  family: 'ui',    use: ['.t-caption', '#journal th', '#campanel output', '#unlock_note', '#startotal', '#lore .hint', '#stars .cap', '#stars-assist']}
+  },
+  // text colours (solid, so the contrast table is exact), and the surfaces they sit on
+  color: {ink: '#f4e9d3', inkSoft: '#cdbfa5', muted: '#b8ac98', accent: '#e8b64e', gold: '#ffd98a', info: '#a9d8ff', curse: '#e6c9ff', boss: '#ffe9d6'},
+  // surfaces: solid hex, or hex with alpha (chip, toast, boss bar sit over the 3D scene, so they are checked over every scene sample)
+  surface: {
+    page:  {hex: '#120e0b'},
+    card:  {hex: '#2a211a'},
+    veil:  {hex: '#120e0b', alpha: 0.94},                                   // full-screen panels (journal, wardrobe, relics, camera panel)
+    chip:  {hex: '#120e0b', alpha: 0.7},                                    // HUD text and the move buttons over the scene
+    toast: {hex: '#120e0b', alpha: 0.9},
+    boss:  {hex: '#280808', alpha: 0.78},
+    over:  {hex: '#120e0b', alpha: 0.85},                                   // win and game over screens
+    intro: {hex: '#120e0b', alpha: 0.82},                                   // how-to backdrop
+    introBtn: {hex: '#3a2c20'},                                             // how-to button
+    button: {hex: '#ffffff', alpha: 0.12, over: 'veil'},                    // buttons on panels: white tint over the panel (worst case: a veil over the scene)
+    buttonPage: {hex: '#ffffff', alpha: 0.12, over: 'page'},                // menu buttons on the level select
+    buttonOver: {hex: '#ffffff', alpha: 0.12, over: 'over'},                // buttons on the win and game over screens
+    slide: {hex: '#d9a441', alpha: 0.3, over: 'chip'}                       // the slide button while sliding: this tint over the chip (SLIDE_LOOK.activeBg is built from it)
+  },
+  scene: {light: '#bfe4f2', mid: '#7a7468', dark: '#120e0b'},               // 3D view samples: lightest biome floor (ice), a mid tone, the scene background
+  // every (text colour, surface, role) the page uses; the test computes each ratio from the tokens above
+  pairs: [
+    ['ink', 'page', 'body'], ['ink', 'page', 'display'], ['ink', 'card', 'body'], ['accent', 'card', 'title'], ['ink', 'veil', 'body'], ['ink', 'veil', 'label'],
+    ['inkSoft', 'page', 'body'], ['inkSoft', 'veil', 'caption'], ['inkSoft', 'card', 'caption'], ['muted', 'page', 'body'], ['muted', 'veil', 'label'], ['accent', 'veil', 'title'],
+    ['ink', 'button', 'label'], ['ink', 'buttonOver', 'label'], ['muted', 'button', 'label'], ['ink', 'buttonPage', 'label'], ['muted', 'buttonPage', 'label'], ['ink', 'over', 'body'], ['inkSoft', 'over', 'body'], ['ink', 'introBtn', 'label'], ['accent', 'button', 'label'], ['gold', 'veil', 'label'], ['ink', 'intro', 'body'], ['ink', 'chip', 'body'], ['ink', 'chip', 'label'], ['gold', 'chip', 'body'], ['gold', 'chip', 'label'], ['info', 'chip', 'label'], ['curse', 'chip', 'label'],
+    ['gold', 'toast', 'body'], ['ink', 'toast', 'body'], ['ink', 'card', 'title'], ['gold', 'card', 'label'], ['boss', 'boss', 'label'], ['accent', 'card', 'label'], ['ink', 'slide', 'label'], ['inkSoft', 'chip', 'label'], ['accent', 'page', 'label']
+  ],
+  // containers and controls that sit directly over the 3D scene (not inside an opaque panel): each must map to a surface that is
+  // composited over the scene samples (chip, toast, boss, veil, card, over), never to page or to a plain button tint
+  sceneBacked: ['#room', '#gems', '#keys', '#challenge', '#endless', '#curses', '#jump,#slide,#whip', '#whip.noreach', '#slide.sliding', '#photobar button',
+    '#lore', '#badge-toast', '#bossbar', '#banner', '#campbtn', '.camround', '#journalbtn', '#photobtn', '#mute', '#help', '#campanel'],
+  // surfaces for text whose own CSS rule or inline style has no background (it sits on its parent): selector or id -> surface.
+  // The test reads every color:var(--c-*) in the page and needs each one here or in the same rule as a background.
+  onSurface: {
+    '#room': 'chip', '#gems': 'chip', '#keys': 'chip', '#challenge': 'chip', '#endless': 'chip', '#curses': 'chip',
+    '#jump,#slide,#whip': 'chip', '#photobar button': 'chip', '#whip.noreach': 'chip', '#banner': 'card', '#intro h2': 'card', '#intro .card': 'card', '#campanel h3': 'veil', '#campanel button.on': 'button',
+    '#journal': 'veil', '#journal th': 'veil', '#journal .unknown': 'veil', '#journal .tabs button': 'button', '#wardrobe': 'veil', '#relics': 'veil', '#worldmap': 'page', '#campanel': 'veil',
+    'button': 'button', 'button:disabled': 'button', '#help': 'card', '#over': 'over', '#levels': 'page', 'body': 'page', 'html,body': 'page',
+    '#campbtn': 'veil', '#lore': 'veil', '#badge-toast': 'toast', '#bossbar': 'boss', '.camround': 'chip', '#journalbtn': 'chip', '#photobtn': 'chip', '#mute': 'chip',
+    '.t-soft': 'veil', '.t-muted': 'veil', '#slide.sliding': 'slide', '#unlock_note': 'veil', '#panels': 'veil'
+  },
+  shadow: '0 1px 2px rgba(0,0,0,.55)',                                      // extra edge on text with no chip behind it
+  layout: {toastBottom: 24, loreBottom: 48, stackGap: 8},                   // px: the toast sits above the lore card when both are open
+  svgRefWidth: 362,                                                          // px the map SVG is drawn at on a 390 px phone (before it is measured)
+  chipPad: '2px 9px', chipRadius: '10px',
+  hudMaxWidth: 'calc(100vw - 170px)'                                         // left-hand HUD text stops before the top-right controls
 };
 // dev-only labels (room and checkpoint names) are hidden unless labels is true or the page is opened with ?debug=1
 const DEBUG_CFG = {labels: false, param: 'debug', on: '1'};
@@ -24,14 +73,53 @@ const DEBUG_CFG = {labels: false, param: 'debug', on: '1'};
 // the CSS custom properties, as [name, value] pairs
 function typeCssVars(c){
   const v = [['--font-title', c.family.title], ['--font-ui', c.family.ui], ['--num-variant', c.numeric], ['--text-shadow', c.shadow],
-    ['--lh-tight', String(c.leading.tight)], ['--lh-body', String(c.leading.body)],
-    ['--ls-title', c.track.title], ['--ls-caps', c.track.caps],
-    ['--ink', c.color.primary], ['--ink-2', c.color.secondary], ['--accent', c.color.accent]];
-  for (const k of Object.keys(c.size)) v.push(['--fs-' + k, c.size[k] + 'px']);
+    ['--chip-pad', c.chipPad], ['--chip-radius', c.chipRadius], ['--hud-max-w', c.hudMaxWidth]];
+  for (const k of Object.keys(c.color)) v.push(['--c-' + k, c.color[k]]);
+  for (const k of Object.keys(c.surface)) { const s = c.surface[k]; v.push(['--s-' + k, s.alpha === undefined ? s.hex : typeRgba(s.hex, s.alpha)]); }
   for (const k of Object.keys(c.weight)) v.push(['--fw-' + k, String(c.weight[k])]);
+  for (const k of Object.keys(c.roles)) {
+    const r = c.roles[k];
+    v.push(['--fs-' + k, r.size + 'px'], ['--lh-' + k, String(r.leading)], ['--ls-' + k, r.track], ['--fw-' + k, String(c.weight[r.weight])]);
+  }
   return v;
 }
 function typeApply(el, c){ for (const [k, v] of typeCssVars(c)) el.style.setProperty(k, v); return el; }
+function typeRgba(hex, a){ const n = parseInt(hex.slice(1), 16); return 'rgba(' + (n >> 16 & 255) + ',' + (n >> 8 & 255) + ',' + (n & 255) + ',' + a + ')'; }
+// the stylesheet every text rule comes from: one rule per role (its class and the page selectors that use it), plus the modifiers
+function typeCss(c){
+  let css = '';
+  for (const k of Object.keys(c.roles)) {
+    const r = c.roles[k];
+    css += r.use.join(',') + '{font-family:var(--font-' + r.family + ');font-size:var(--fs-' + k + ');font-weight:var(--fw-' + k + ');line-height:var(--lh-' + k + ');letter-spacing:var(--ls-' + k + ')}\n';
+  }
+  css += '.t-num{font-variant-numeric:var(--num-variant)}\n.t-strong{font-weight:var(--fw-semibold)}\n.t-soft{color:var(--c-inkSoft)}\n.t-muted{color:var(--c-muted)}\n';
+  css += '.t-chip{background:var(--s-chip);padding:var(--chip-pad);border-radius:var(--chip-radius);text-shadow:var(--text-shadow)}\n.t-chip:empty{display:none}\n';
+  return css;
+}
+// pure colour maths for the contrast table (WCAG 2.x relative luminance)
+function typeHex(hex){ const n = parseInt(hex.slice(1), 16); return [n >> 16 & 255, n >> 8 & 255, n & 255]; }
+function typeLum(rgb){ const f = x => { x /= 255; return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); }; return 0.2126 * f(rgb[0]) + 0.7152 * f(rgb[1]) + 0.0722 * f(rgb[2]); }
+function typeRatio(a, b){ const x = typeLum(a), y = typeLum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); }
+function typeBlend(top, alpha, under){ return top.map((v, i) => Math.round(v * alpha + under[i] * (1 - alpha))); }
+// the backgrounds a surface can really show: opaque ones as they are, translucent ones over each scene sample (or over their own 'over' surface)
+function typeBackdrops(c, name){
+  const s = c.surface[name], top = typeHex(s.hex);
+  if (s.alpha === undefined) return [top];
+  if (s.over) return typeBackdrops(c, s.over).map(u => typeBlend(top, s.alpha, u));
+  return Object.keys(c.scene).map(k => typeBlend(top, s.alpha, typeHex(c.scene[k])));
+}
+// the worst contrast ratio for each declared pair
+function typeContrast(c){
+  return c.pairs.map(([text, on, role]) => {
+    const fg = typeHex(c.color[text]);
+    const worst = Math.min(...typeBackdrops(c, on).map(bg => typeRatio(fg, bg)));
+    return {text, on, role, ratio: Math.round(worst * 100) / 100};
+  });
+}
+// a message that starts a sentence: first letter capital (death notes are built from lower-case reasons)
+function typeSentence(s){ s = String(s); return s.charAt(0).toUpperCase() + s.slice(1); }
+// size of a role in an SVG whose viewBox is `box` units wide and is drawn `px` pixels wide (map labels), so SVG text keeps the page scale
+function typeSvgSize(c, role, px, box){ return Math.round(c.roles[role].size * box / px * 100) / 100; }
 // debug labels are on only for labels: true or for the debug parameter set to its on value
 function debugLabelsOn(search, c = DEBUG_CFG){ return c.labels === true || new URLSearchParams(search || '').get(c.param) === c.on; }
 // player-facing names for checkpoints, so a death message never shows a dev name
@@ -44,58 +132,61 @@ function checkpointLabel(name){
 }
 // ==== TYPE CFG END ====
 typeApply(document.documentElement, TYPE_CFG);
+{ const st = document.createElement('style'); st.id = 'type-css'; st.textContent = typeCss(TYPE_CFG); document.head.appendChild(st); }
 </script><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><title>tomb_run</title>
 <style>
-html,body{margin:0;height:100%;overflow:hidden;background:#120e0b;touch-action:none;user-select:none;-webkit-user-select:none;font-family:var(--font-ui)}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--s-page);touch-action:none;user-select:none;-webkit-user-select:none;font-family:var(--font-ui);color:var(--c-ink)}
 canvas{display:block}
-button,input,select{font-family:var(--font-ui);font-weight:var(--fw-medium,500)}
-#room,#gems,#keys,#challenge,#endless{text-shadow:var(--text-shadow,0 1px 2px rgba(0,0,0,.55))}
+button{color:var(--c-ink);background:var(--s-button);border:1px solid rgba(255,255,255,.3);border-radius:18px;padding:8px 14px}
+button:disabled{color:var(--c-muted)}
+#room,#gems,#keys,#challenge,#curses{pointer-events:none}
 #gems,#keys,#challenge,#endless,.num{font-variant-numeric:var(--num-variant,tabular-nums)}
-.t-display{margin:0;font-size:var(--fs-display,22px);font-weight:var(--fw-semibold,600);letter-spacing:var(--ls-title,-0.01em);line-height:var(--lh-tight,1.2);font-family:var(--font-title)}
-.t-title,#intro h2,#campanel h3{letter-spacing:var(--ls-title,-0.01em);font-weight:var(--fw-semibold,600);font-family:var(--font-title)}
-.t-caps{font-size:var(--fs-caption,11px);text-transform:uppercase;letter-spacing:var(--ls-caps,0.04em)}
-#room{position:fixed;top:14px;left:14px;color:var(--ink,#e8d9bf);font-size:var(--fs-body,14px);pointer-events:none}
-#gems{position:fixed;top:56px;right:14px;color:var(--ink,#e8d9bf);font-size:var(--fs-body,14px);pointer-events:none}
-#keys{position:fixed;top:78px;right:14px;color:#e8c27a;font-size:var(--fs-body,14px);pointer-events:none}
+#hudleft{position:fixed;top:8px;left:14px;z-index:3;display:flex;flex-direction:column;align-items:flex-start;gap:6px;max-width:var(--hud-max-w);pointer-events:none}
+#room{color:var(--c-ink)}
+#gems{position:fixed;top:56px;right:14px;color:var(--c-ink)}
+#keys{position:fixed;top:56px;right:84px;color:var(--c-gold)}
 #keys[hidden]{display:none}
-#challenge{position:fixed;top:104px;right:14px;color:#9fd3ff;font-size:var(--fs-small,12px);pointer-events:none}
+#challenge{position:fixed;top:92px;right:56px;color:var(--c-info)}
 #challenge[hidden]{display:none}
-#journalbtn{position:fixed;top:130px;right:14px;z-index:4;width:34px;height:34px;border-radius:50%;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.12);font-size:var(--fs-body,14px);padding:0}
-#journal{display:none;position:fixed;inset:0;z-index:11;background:rgba(18,14,11,.94);color:var(--ink,#e8d9bf);font-family:var(--font-ui);padding:18px;box-sizing:border-box;overflow-y:auto}
-#journal .tabs button{margin-right:6px;padding:8px 12px;border-radius:18px;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.1);color:var(--ink,#e8d9bf);font-size:var(--fs-body,14px)}
-#journal table{border-collapse:collapse;width:100%;font-size:var(--fs-body,14px);margin-top:12px}
+#journalbtn{position:fixed;top:130px;right:14px;z-index:4;width:34px;height:34px;border-radius:50%;border:1px solid rgba(255,255,255,.3);background:var(--s-chip);padding:0}
+#journal{display:none;position:fixed;inset:0;z-index:11;background:var(--s-veil);color:var(--c-ink);padding:18px;box-sizing:border-box;overflow-y:auto}
+#journal .tabs button{margin-right:6px;padding:8px 12px;border-radius:18px}
+#journal table{border-collapse:collapse;width:100%;margin-top:12px}
 #journal td,#journal th{border-bottom:1px solid rgba(255,255,255,.12);padding:6px 4px;text-align:left}
-#journal .unknown{color:#6b6257}
-#photobtn{position:fixed;top:172px;right:14px;z-index:4;width:34px;height:34px;border-radius:50%;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.12);font-size:var(--fs-body,14px);padding:0}
+#journal th{color:var(--c-inkSoft)}
+#journal .unknown{color:var(--c-muted)}
+#photobtn{position:fixed;top:172px;right:14px;z-index:4;width:34px;height:34px;border-radius:50%;border:1px solid rgba(255,255,255,.3);background:var(--s-chip);padding:0}
 #photobar{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:4;display:none;gap:12px}
+#photobar button{background:var(--s-chip)}
 body.photo #photobar{display:flex}
 body.photo > *:not(canvas):not(#photobar):not(#movestick){visibility:hidden !important}
-#mute{position:fixed;top:88px;right:14px;z-index:4;width:34px;height:34px;border-radius:50%;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.12);font-size:var(--fs-body,14px);padding:0}
+#mute{position:fixed;top:88px;right:14px;z-index:4;width:34px;height:34px;border-radius:50%;border:1px solid rgba(255,255,255,.3);background:var(--s-chip);padding:0}
 .stick{position:fixed;bottom:28px;width:124px;height:124px;border-radius:50%;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.22)}
 .knob{position:absolute;left:50%;top:50%;width:50px;height:50px;margin:-25px 0 0 -25px;border-radius:50%;background:rgba(255,255,255,.3)}
 #movestick{right:24px}
-#jump{position:fixed;left:50px;bottom:172px;width:72px;height:72px;border-radius:50%;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.3);color:var(--ink,#e8d9bf);font-size:var(--fs-small,12px)}
-#slide{position:fixed;left:140px;bottom:172px;width:72px;height:72px;border-radius:50%;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.3);color:var(--ink,#e8d9bf);font-size:var(--fs-small,12px)}
-#slide.sliding{background:var(--slide-active-bg);transform:scale(var(--slide-active-scale))}
+#jump,#slide,#whip{position:fixed;bottom:172px;width:72px;height:72px;border-radius:50%;background:var(--s-chip);border:1px solid rgba(255,255,255,.3);color:var(--c-ink);padding:0}
+#jump{left:50px}
+#slide{left:140px}
+#slide.sliding{background:linear-gradient(var(--slide-active-bg),var(--slide-active-bg)),var(--s-chip);transform:scale(var(--slide-active-scale))}
 #slide.cooling{opacity:var(--slide-cool-opacity)}
-#whip.noreach{opacity:.45}
-#whip{position:fixed;left:220px;bottom:172px;width:72px;height:72px;border-radius:50%;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.3);color:var(--ink,#e8d9bf);font-size:var(--fs-small,12px)}
-#banner{position:fixed;z-index:4;top:42%;left:50%;transform:translate(-50%,-50%);background:#2a211a;color:var(--ink,#e8d9bf);border:3px solid #d9a441;border-radius:14px;padding:12px 20px;font-weight:var(--fw-semibold,600);font-size:var(--fs-title,17px);text-align:center;pointer-events:none;transition:opacity .4s;white-space:nowrap}
+#whip{left:220px}
+#whip.noreach{color:var(--c-inkSoft);border-style:dashed}
+#banner{position:fixed;z-index:4;top:42%;left:50%;transform:translate(-50%,-50%);background:var(--s-card);color:var(--c-ink);border:3px solid var(--c-accent);border-radius:14px;padding:12px 20px;text-align:center;pointer-events:none;transition:opacity .4s;white-space:nowrap}
 #banner.hide{opacity:0}
-#help{position:fixed;z-index:6;top:14px;right:14px;width:34px;height:34px;border-radius:50%;border:1px solid rgba(217,164,65,.6);background:rgba(42,33,26,.85);color:#d9a441;font-size:var(--fs-title,17px);font-weight:var(--fw-semibold,600)}
-#intro{display:none;position:fixed;inset:0;z-index:5;background:rgba(18,14,11,.82);align-items:center;justify-content:center;padding:20px;box-sizing:border-box}
-#intro .card{max-width:340px;background:#2a211a;border:2px solid #d9a441;border-radius:16px;color:var(--ink,#e8d9bf);padding:20px 22px;font-size:var(--fs-body,14px);line-height:var(--lh-body,1.45)}
-#intro h2{margin:0 0 10px;font-size:var(--fs-title,17px);color:#d9a441}
+#help{position:fixed;z-index:6;top:14px;right:14px;width:34px;height:34px;border-radius:50%;border:1px solid rgba(217,164,65,.6);background:var(--s-card);color:var(--c-accent);padding:0}
+#intro{display:none;position:fixed;inset:0;z-index:5;background:var(--s-intro);align-items:center;justify-content:center;padding:20px;box-sizing:border-box}
+#intro .card{max-width:340px;background:var(--s-card);border:2px solid var(--c-accent);border-radius:16px;color:var(--c-ink);padding:20px 22px}
+#intro h2{margin:0 0 10px;color:var(--c-accent)}
 #intro ul{margin:0 0 14px;padding-left:18px}
-#intro button{width:100%;padding:11px;border-radius:22px;border:1px solid #d9a441;background:#3a2c20;color:var(--ink,#e8d9bf);font-size:var(--fs-body,14px)}
+#intro button{width:100%;padding:11px;border-radius:22px;border:1px solid var(--c-accent);background:var(--s-introBtn)}
 </style></head><body>
-<div id="room"></div>
-<div id="gems">💎 0</div>
-<div id="keys" hidden>🗝 key</div>
-<div id="challenge" hidden></div>
-<div id="endless" hidden style="position:fixed;top:44px;left:12px;z-index:3;font-size:var(--fs-body,14px);color:#ffd98a;font-family:var(--font-ui)"></div>
-<button id="campbtn" type="button" hidden style="position:fixed;left:50%;bottom:150px;transform:translateX(-50%);z-index:8;padding:10px 16px;border-radius:14px;border:1px solid rgba(255,255,255,.4);background:rgba(18,14,11,.9);color:#ffd98a;font-size:var(--fs-body,14px)"></button>
-<div id="lore" hidden style="position:fixed;left:12px;right:12px;bottom:70px;z-index:9;padding:12px 14px;border-radius:14px;background:rgba(18,14,11,.92);color:#f1e3c6;font-family:var(--font-ui);font-size:var(--fs-body,14px);line-height:1.4"></div>
+<div id="hudleft"><div id="room" class="t-chip"></div>
+<div id="gems" class="t-chip t-num t-strong">💎 0</div>
+<div id="keys" class="t-chip t-num" hidden>🗝 key</div>
+<div id="challenge" class="t-chip" hidden></div>
+<div id="endless" class="t-chip t-num" hidden style="color:var(--c-gold)"></div></div>
+<button id="campbtn" type="button" hidden style="position:fixed;left:50%;bottom:150px;transform:translateX(-50%);z-index:8;padding:10px 16px;border-radius:14px;border:1px solid rgba(255,255,255,.4);background:var(--s-veil);color:var(--c-gold)"></button>
+<div id="lore" hidden style="position:fixed;left:12px;right:12px;bottom:48px;max-height:120px;box-sizing:border-box;overflow-y:auto;pointer-events:none;z-index:9;padding:10px 14px;border-radius:14px;background:var(--s-veil);color:var(--c-ink)"></div>
 <button id="mute" type="button" aria-label="sound on or off">🔊</button>
 <button id="journalbtn" type="button" aria-label="explorer journal">📖</button>
 <button id="photobtn" type="button" aria-label="photo mode">📷</button>
@@ -105,7 +196,7 @@ body.photo > *:not(canvas):not(#photobar):not(#movestick){visibility:hidden !imp
 <div id="intro" role="dialog" aria-labelledby="introTitle"><div class="card">
 <h2 id="introTitle">How to play</h2>
 <ul>
-<li>The camera follows the tomb's route by itself. Drag the picture to look around; it eases back after a couple of seconds. Pinch or scroll to zoom. The gear button has camera settings.</li>
+<li>The camera follows the tomb’s route by itself. Drag the picture to look around; it eases back after a couple of seconds. Pinch or scroll to zoom. The gear button has camera settings.</li>
 <li>The stick moves the explorer.</li>
 <li>Jump button, or tap the right side to jump.</li>
 <li>Tap the screen to throw the boomerang. It returns to you.</li>
@@ -114,9 +205,9 @@ body.photo > *:not(canvas):not(#photobar):not(#movestick){visibility:hidden !imp
 <button id="introOk" type="button">Got it</button>
 </div></div>
 
-<div id="levels" style="position:fixed;inset:0;background:#120e0b;color:var(--ink,#e8d9bf);z-index:10;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;font-family:var(--font-ui);text-align:center"><div class="t-display">Next level</div><div id="lvlinfo" style="font-size:var(--fs-body,14px);opacity:.85;max-width:320px;min-height:60px"></div><button id="lvlplay" type="button" class="lvlbtn">Play</button><button id="lvlreplay" type="button" class="lvlbtn" style="display:none">Replay</button><button id="lvldaily" type="button" class="lvlbtn">Daily tomb</button><button id="lvlrelics" type="button" class="lvlbtn">Relics</button>
+<div id="levels" style="position:fixed;inset:0;background:var(--s-page);color:var(--c-ink);z-index:10;display:flex;flex-direction:column;align-items:center;justify-content:center;justify-content:safe center;overflow-y:auto;overflow-x:hidden;gap:12px;padding:24px;font-family:var(--font-ui);text-align:center"><div class="t-display">Next level</div><div id="lvlinfo" class="t-soft" style="max-width:320px;min-height:60px"></div><button id="lvlplay" type="button" class="lvlbtn">Play</button><button id="lvlreplay" type="button" class="lvlbtn" style="display:none">Replay</button><button id="lvldaily" type="button" class="lvlbtn">Daily tomb</button><button id="lvlrelics" type="button" class="lvlbtn">Relics</button>
 <button id="lvlwardrobe" type="button" class="lvlbtn">Wardrobe</button><button id="lvlcamp" type="button" class="lvlbtn">Camp</button><button id="lvlmap" type="button" class="lvlbtn">World map</button><button id="lvlendless" type="button" class="lvlbtn">Endless</button><button id="lvlweekly" type="button" class="lvlbtn">Weekly expedition</button><button id="lvlmode" type="button" class="lvlbtn">Mode</button><button id="lvltrials" type="button" class="lvlbtn">Trials</button><div id="trialbox" style="display:none;flex-direction:column;gap:6px;max-height:50vh;overflow:auto;width:min(92vw,360px)"></div><button id="lvljournal" type="button" class="lvlbtn">Journal</button></div>
-<div id="over" style="display:none;position:fixed;inset:0;background:rgba(18,14,11,.85);color:var(--ink,#e8d9bf);flex-direction:column;align-items:center;justify-content:center;gap:16px;z-index:5"><div class="t-display">Game over</div><div style="font-size:var(--fs-body,14px);opacity:.7">You reached the ruby</div><button id="restart" style="padding:12px 28px;border-radius:24px;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.12);color:var(--ink,#e8d9bf);font-size:var(--fs-body,14px)">Restart</button><div id="lvlbtns" style="display:none;gap:10px;flex-wrap:wrap;justify-content:center"><button id="nextlvl" type="button" class="lvlbtn">Next level</button><button id="replay" type="button" class="lvlbtn">Replay</button><button id="levelsback" type="button" class="lvlbtn">Level select</button></div></div><style>.lvlbtn{padding:10px 18px;border-radius:24px;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.12);color:var(--ink,#e8d9bf);font-size:var(--fs-body,14px)}</style>
+<div id="over" style="display:none;position:fixed;inset:0;background:var(--s-over);color:var(--c-ink);flex-direction:column;align-items:center;justify-content:center;gap:16px;z-index:5"><div class="t-display">Game over</div><div class="sub t-soft">You reached the ruby</div><button id="restart" style="padding:12px 28px;border-radius:24px">Restart</button><div id="lvlbtns" style="display:none;gap:10px;flex-wrap:wrap;justify-content:center"><button id="nextlvl" type="button" class="lvlbtn">Next level</button><button id="replay" type="button" class="lvlbtn">Replay</button><button id="levelsback" type="button" class="lvlbtn">Level select</button></div></div><style>.lvlbtn{padding:10px 18px;border-radius:24px}</style>
 <div id="movestick" class="stick"><div class="knob"></div></div>
 <button id="jump">Jump</button>
 <button id="slide" hidden>Slide</button>
@@ -8346,15 +8437,15 @@ function renderWardrobe(box){
   const s = unlockView().save;
   box.textContent = '';
   const head = document.createElement('div');
-  head.textContent = 'Wallet: ' + (s.wallet || 0);
+  head.className = 't-body t-num t-soft'; head.textContent = 'Wallet: ' + (s.wallet || 0);
   box.appendChild(head);
   for (const slot of Object.keys(COSMETICS)){
-    const h = document.createElement('div'); h.textContent = slot[0].toUpperCase() + slot.slice(1) + 's';
+    const h = document.createElement('div'); h.className = 't-title'; h.style.margin = '14px 0 6px'; h.textContent = slot[0].toUpperCase() + slot.slice(1) + 's';
     box.appendChild(h);
     for (const id of Object.keys(COSMETICS[slot])){
       const it = COSMETICS[slot][id], owned = cosmeticOwned(s, slot, id), worn = wornCosmetic(s, slot) === id;
       const card = document.createElement('button'); card.type = 'button';
-      card.textContent = it.name + (owned ? '' : ' - ' + it.cost + ' wallet') + (worn ? ' [worn]' : '');
+      card.textContent = it.name + (owned ? '' : ' \u2014 ' + it.cost + ' wallet') + (worn ? ' [worn]' : '');
       card.addEventListener('click', e => {
         e.stopPropagation();
         if (unlockState.on){   // unlock view: wear only; nothing is bought or written to the real save
@@ -8376,7 +8467,7 @@ function openWardrobe(){
   let w = document.getElementById('wardrobe');
   if (!w){
     w = document.createElement('div'); w.id = 'wardrobe';
-    w.style.cssText = 'display:none;position:fixed;inset:0;z-index:12;background:rgba(18,14,11,.94);color:var(--ink,#e8d9bf);font-family:var(--font-ui);padding:18px;box-sizing:border-box;overflow-y:auto';
+    w.style.cssText = 'display:none;position:fixed;inset:0;z-index:12;background:var(--s-veil);color:var(--c-ink);padding:18px;box-sizing:border-box;overflow-y:auto';
     const close = document.createElement('button'); close.type = 'button'; close.textContent = 'Close';
     close.addEventListener('click', e => { e.stopPropagation(); w.style.display = 'none'; });
     const box = document.createElement('div'); box.id = 'wardrobe-body';
@@ -8424,7 +8515,7 @@ function openWorldMap(){
   let box = document.getElementById('worldmap');
   if (!box){
     box = document.createElement('div'); box.id = 'worldmap';
-    box.style.cssText = 'position:fixed;inset:0;z-index:12;background:#120e0b;color:var(--ink,#e8d9bf);font-family:var(--font-ui);padding:14px;box-sizing:border-box;overflow-y:auto;display:none';
+    box.style.cssText = 'position:fixed;inset:0;z-index:12;background:var(--s-page);color:var(--c-ink);padding:14px;box-sizing:border-box;overflow-y:auto;display:none';
     document.body.appendChild(box);
   }
   box.textContent = '';
@@ -8435,13 +8526,13 @@ function openWorldMap(){
   for (const [a, b] of MAP.edges){
     const l = document.createElementNS(NS, 'line');
     l.setAttribute('x1', byId[a].x); l.setAttribute('y1', byId[a].y); l.setAttribute('x2', byId[b].x); l.setAttribute('y2', byId[b].y);
-    l.setAttribute('stroke', '#e8d9bf'); l.setAttribute('stroke-width', '0.6'); l.setAttribute('stroke-dasharray', '1.5 1.5'); l.setAttribute('opacity', '.5');
+    l.setAttribute('stroke', TYPE_CFG.color.ink); l.setAttribute('stroke-width', '0.6'); l.setAttribute('stroke-dasharray', '1.5 1.5'); l.setAttribute('opacity', '.5');
     svg.appendChild(l);
   }
-  const detail = document.createElement('div'); detail.style.cssText = 'margin-top:10px;min-height:3em';
+  const detail = document.createElement('div'); detail.style.cssText = 'margin-top:10px;min-height:3em'; detail.className = 't-body';
   const showNode = n => {
     detail.textContent = '';
-    const title = document.createElement('div'); title.textContent = n.biome + (n.side ? ' side route' : '') + ' - levels ' + n.levels[0] + ' to ' + n.levels[1];
+    const title = document.createElement('div'); title.textContent = n.biome + (n.side ? ' side route' : '') + ' \u2014 levels ' + n.levels[0] + ' to ' + n.levels[1];
     detail.appendChild(title);
     if (!st.unlocked.has(n.id)){ const locked = document.createElement('div'); locked.textContent = n.side ? 'Locked: needs ' + n.stars + ' stars' : 'Locked'; detail.appendChild(locked); return; }
     for (let N = n.levels[0]; N <= n.levels[1]; N++){
@@ -8459,7 +8550,7 @@ function openWorldMap(){
     c.addEventListener('click', e => { e.stopPropagation(); showNode(n); });
     svg.appendChild(c);
     const t = document.createElementNS(NS, 'text');
-    t.setAttribute('x', n.x); t.setAttribute('y', n.y + 7); t.setAttribute('text-anchor', 'middle'); t.setAttribute('font-size', '2.6'); t.setAttribute('fill', '#e8d9bf'); t.style.fontFamily = 'var(--font-ui)';
+    t.setAttribute('x', n.x); t.setAttribute('y', n.y + 7); t.setAttribute('text-anchor', 'middle'); t.style.fontSize = typeSvgSize(TYPE_CFG, 'caption', TYPE_CFG.svgRefWidth, 100) + 'px'; t.style.fontWeight = 'var(--fw-caption)'; t.style.letterSpacing = 'var(--ls-caption)'; t.style.fill = 'var(--c-ink)'; t.style.fontFamily = 'var(--font-ui)';
     t.textContent = on ? '★ ' + nodeStars(sv, n) + ' of ' + (n.levels[1] - n.levels[0] + 1) * STARS.list.length : '?';
     svg.appendChild(t);
   }
@@ -8467,6 +8558,7 @@ function openWorldMap(){
   close.addEventListener('click', e => { e.stopPropagation(); box.style.display = 'none'; });
   box.appendChild(svg); box.appendChild(detail); box.appendChild(close);
   box.style.display = 'block';
+  { const drawn = Math.min(svg.getBoundingClientRect().width, svg.getBoundingClientRect().height); if (drawn > 100) svg.querySelectorAll('text').forEach(t => { t.style.fontSize = typeSvgSize(TYPE_CFG, 'caption', drawn, 100) + 'px'; }); }   // the labels keep the caption size at the size the map is really drawn
 }
 document.getElementById('lvlmap').addEventListener('click', e => { e.stopPropagation(); openWorldMap(); });
 document.getElementById('lvlendless').addEventListener('click', e => { e.stopPropagation(); location.search = '?level=' + ENDLESS.startN + '&seed=' + (Math.floor(Math.random() * 2147483647) >>> 0) + '&endless=1'; });
@@ -8485,7 +8577,7 @@ heroRig.head.add(hatGroup); hatGroup.position.set(0, HAT_FIT.box.y, 0); hatGroup
 //             (a 50/50 blend of a jog and the low slide pose puts the shoes about 30 cm into the floor without it).
 // The box explorer (no model) crouches instead: its height scales by SLIDE_LOOK.crouch, about its feet. ease = how fast, per second.
 // The #slide button gets the classes .sliding (pressed) and .cooling (dimmed); their looks come from CSS variables set from SLIDE_LOOK.
-const SLIDE_LOOK = {crouch: 0.5, ease: 14, activeBg: 'rgba(217,164,65,.55)', coolOpacity: 0.45, activeScale: 0.92};
+const SLIDE_LOOK = {crouch: 0.5, ease: 14, activeBg: typeRgba(TYPE_CFG.surface.slide.hex, TYPE_CFG.surface.slide.alpha), coolOpacity: 0.45, activeScale: 0.92};
 const SLIDE_CLIP_CFG = {clip: 'slide', startAt: 0.2, timeScale: 1.5, holdAt: 0.75, fadeIn: 0.08, fadeOut: 0.18, lockRoot: true, groundY: 0,
   groundPts: {
     LeftToeBase: [[0.003,-0.059,-0.036],[-0.004,-0.06,-0.036],[0.026,-0.071,-0.03],[-0.053,-0.043,0.016],[0.049,-0.038,-0.018],[0.06,-0.053,0.002],[-0.031,-0.052,0.052],[-0.038,-0.006,0.059],[-0.001,-0.065,0.062],[-0.017,-0.018,0.07],[0.025,0.049,0.001],[-0.029,0.053,0.047],[0.055,-0.088,-0.002],[0.059,-0.088,0.007],[-0.019,0.056,0.006],[0.001,0.059,0.0],[-0.001,0.068,0.019],[0.012,0.064,0.019],[0.025,0.055,0.01],[-0.034,-0.048,-0.017],[0.05,-0.088,0.024],[-0.033,0.056,0.03],[-0.02,0.058,0.047]],
@@ -8886,7 +8978,7 @@ function respawn(reason){
   cameraAutoSnapNext(camAuto);   // back at a checkpoint: the view snaps along the route there
   attacker.aggro = false; attacker.x = level.attacker.x; attacker.z = level.attacker.z;
   if (boom) { scene.remove(boom.mesh); boom = null; }
-  note = (reason ? reason + " - " : "") + "back to " + checkpointLabel(cp.name); noteT = 2.5;
+  note = typeSentence((reason ? reason + " \u2014 " : "") + "back to " + checkpointLabel(cp.name)); noteT = 2.5;
 }
 
 function updateAttacker(dt){
@@ -9053,12 +9145,12 @@ camEl.addEventListener('wheel', e => {
 const camUI = {sliders: {}};
 (function buildCamPanel(){
   const css = document.createElement('style');
-  css.textContent = '.camround{position:fixed;right:14px;z-index:4;width:34px;height:34px;border-radius:50%;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.12);color:var(--ink,#e8d9bf);font-size:var(--fs-body,14px);padding:0}'
-    + '#campanel{display:none;position:fixed;right:10px;top:50px;width:min(300px,calc(100vw - 20px));max-height:calc(100vh - 70px);overflow-y:auto;z-index:12;box-sizing:border-box;padding:12px 14px;border-radius:14px;background:rgba(18,14,11,.95);border:1px solid rgba(217,164,65,.6);color:var(--ink,#e8d9bf);font:var(--fs-body,14px) var(--font-ui)}'
-    + '#campanel.open{display:block}#campanel h3{margin:0 0 8px;font-size:var(--fs-title,17px);color:#d9a441}'
+  css.textContent = '.camround{position:fixed;right:14px;z-index:4;width:34px;height:34px;border-radius:50%;border:1px solid rgba(255,255,255,.3);background:var(--s-chip);color:var(--c-ink);padding:0}'
+    + '#campanel{display:none;position:fixed;right:10px;top:50px;width:min(300px,calc(100vw - 20px));max-height:calc(100vh - 70px);overflow-y:auto;z-index:12;box-sizing:border-box;padding:12px 14px;border-radius:14px;background:var(--s-veil);border:1px solid rgba(217,164,65,.6);color:var(--c-ink)}'
+    + '#campanel.open{display:block}#campanel h3{margin:0 0 8px;color:var(--c-accent)}'
     + '#campanel .row{display:flex;align-items:center;gap:8px;margin:6px 0}#campanel .row label{width:96px;flex:none}#campanel .row input[type=range]{flex:1;min-width:0}#campanel .row output{width:40px;text-align:right;flex:none}'
-    + '#campanel button{margin:3px 4px 3px 0;padding:7px 10px;border-radius:14px;border:1px solid rgba(255,255,255,.3);background:rgba(255,255,255,.1);color:var(--ink,#e8d9bf);font-size:var(--fs-small,12px);font-family:var(--font-ui)}'
-    + '#campanel button.on{border-color:#d9a441;color:#d9a441}';
+    + '#campanel button{margin:3px 4px 3px 0;padding:7px 10px;border-radius:14px}'
+    + '#campanel button.on{border-color:var(--c-accent);color:var(--c-accent)}';
   document.head.appendChild(css);
   const gear = document.createElement('button'); gear.id = 'cambtn'; gear.type = 'button'; gear.className = 'camround'; gear.style.top = CAMERA_CFG.ui.gear.top + 'px'; gear.style.right = CAMERA_CFG.ui.gear.right + 'px'; gear.setAttribute('aria-label', 'camera settings'); gear.textContent = '\u2699';
   const view = document.createElement('button'); view.id = 'camview'; view.type = 'button'; view.className = 'camround'; view.style.top = CAMERA_CFG.ui.view.top + 'px'; view.style.right = CAMERA_CFG.ui.view.right + 'px'; view.setAttribute('aria-label', 'next camera angle'); view.textContent = '\uD83C\uDFA5';
@@ -9087,7 +9179,7 @@ const camUI = {sliders: {}};
   const ur = document.createElement('div'); ur.className = 'row';
   const ucb = document.createElement('input'); ucb.type = 'checkbox'; ucb.id = 'unlock_all'; ucb.checked = unlockState.on;
   const ulab = document.createElement('label'); ulab.htmlFor = ucb.id; ulab.style.width = 'auto'; ulab.textContent = UNLOCK_CFG.label;
-  const unote = document.createElement('div'); unote.id = 'unlock_note'; unote.style.cssText = 'font-size:var(--fs-small,12px);opacity:.8;margin:0 0 6px 24px';
+  const unote = document.createElement('div'); unote.id = 'unlock_note'; unote.className = 't-soft'; unote.style.cssText = 'margin:0 0 6px 24px';
   const showUnlockNote = () => { unote.textContent = unlockState.on ? UNLOCK_CFG.note : UNLOCK_CFG.offNote; };
   showUnlockNote();
   ucb.addEventListener('change', () => {
@@ -9237,21 +9329,21 @@ function renderStars(){
   let row = document.getElementById('stars');
   if (!row){
     row = document.createElement('div'); row.id = 'stars';
-    row.style.cssText = 'display:flex;gap:14px;font-size:var(--fs-title,17px);text-align:center';
+    row.className = 't-title'; row.style.cssText = 'display:flex;gap:14px;text-align:center';
     overlay.insertBefore(row, document.getElementById('restart'));
-    const tot = document.createElement('div'); tot.id = 'startotal'; tot.style.cssText = 'font-size:var(--fs-small,12px);opacity:.7';
+    const tot = document.createElement('div'); tot.id = 'startotal'; tot.className = 't-soft';
     overlay.insertBefore(tot, document.getElementById('restart'));
   }
   row.textContent = '';
   for (const k of STARS.list){
     const cell = document.createElement('div');
     cell.textContent = mine[k] ? '★' : '☆';
-    const l = document.createElement('div'); l.className = 't-caps'; l.style.opacity = '.7'; l.textContent = labels[k];
+    const l = document.createElement('div'); l.className = 'cap t-soft'; l.textContent = labels[k];
     cell.appendChild(l); row.appendChild(cell);
   }
   if (shown.assist){
     const a = document.createElement('div'); a.id = 'stars-assist'; a.title = 'Assist run'; a.textContent = 'A';
-    a.style.cssText = 'font-size:var(--fs-body,14px);opacity:.8;align-self:center'; row.appendChild(a);
+    a.className = 't-label t-soft'; a.style.cssText = 'align-self:center'; row.appendChild(a);
   }
   document.getElementById('startotal').textContent = 'Stars across levels: ' + starTotals(s);
 }
@@ -9273,10 +9365,12 @@ function showToast(text){
   let el = document.getElementById('badge-toast');
   if (!el){
     el = document.createElement('div'); el.id = 'badge-toast';
-    el.style.cssText = 'position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:9;padding:10px 16px;border-radius:14px;background:rgba(18,14,11,.9);color:#ffd98a;font-family:var(--font-ui);font-size:var(--fs-body,14px);pointer-events:none;display:none';
+    el.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);width:max-content;max-width:calc(100vw - 24px);box-sizing:border-box;text-align:center;z-index:9;padding:10px 16px;border-radius:14px;background:var(--s-toast);color:var(--c-gold);pointer-events:none;display:none';
     document.body.appendChild(el);
   }
   el.textContent = text;
+  const lore = document.getElementById('lore');   // above the lore card while it is open, so the two never overlap
+  el.style.bottom = (lore && !lore.hidden ? TYPE_CFG.layout.loreBottom + lore.offsetHeight + TYPE_CFG.layout.stackGap : TYPE_CFG.layout.toastBottom) + 'px';
   el.style.display = 'block';
   clearTimeout(showToast.timer);
   showToast.timer = setTimeout(() => { el.style.display = 'none'; }, BADGE_CFG.toastMs);
@@ -9296,14 +9390,14 @@ function showDaily(d){
   let box = document.getElementById('dailybox');
   if (!box){
     box = document.createElement('div'); box.id = 'dailybox';
-    box.style.cssText = 'font-size:var(--fs-body,14px);text-align:center;display:flex;flex-direction:column;gap:8px;align-items:center';
+    box.style.cssText = 'text-align:center;display:flex;flex-direction:column;gap:8px;align-items:center';
     overlay.insertBefore(box, document.getElementById('restart'));
   }
   const stars = STARS.list.filter(k => starsFor(level, SIM)[k]).length, text = dailyShare(d.last, stars, SIM.t, d.streak);
   box.textContent = '';
   const info = document.createElement('div');
   info.textContent = 'Daily tomb ' + d.last + ': time ' + fmtClock(SIM.t) + ', streak ' + d.streak + (d.streak === 1 ? ' day' : ' days');
-  const share = document.createElement('div'); share.style.cssText = 'font-size:var(--fs-small,12px);opacity:.85;user-select:text'; share.textContent = text;
+  const share = document.createElement('div'); share.className = 't-caption t-soft'; share.style.cssText = 'user-select:text'; share.textContent = text;
   const copy = document.createElement('button'); copy.type = 'button'; copy.className = 'lvlbtn'; copy.textContent = 'Copy';
   copy.addEventListener('click', e => {
     e.stopPropagation();
@@ -9340,9 +9434,9 @@ let lostShown = false;
 // boss bar (depth item 21): the guardian's name, the phase and how far through it the hero is; the beaten note once
 const bossBar = document.createElement('div');
 bossBar.id = 'bossbar';
-bossBar.style.cssText = 'position:fixed;top:44px;left:50%;transform:translateX(-50%);z-index:20;min-width:220px;padding:6px 12px;border-radius:8px;background:rgba(40,8,8,0.78);color:#ffe9d6;font:var(--fw-semibold,600) var(--fs-small,12px) var(--font-ui);text-align:center;display:none';
+bossBar.style.cssText = 'align-self:stretch;box-sizing:border-box;padding:6px 12px;border-radius:8px;background:var(--s-boss);color:var(--c-boss);text-align:center;display:none';
 bossBar.innerHTML = '<div id="bossname"></div><div style="height:6px;margin-top:5px;border-radius:3px;background:#5a2a2a"><div id="bossfill" style="height:6px;width:0;border-radius:3px;background:#e0703a"></div></div>';
-document.body.appendChild(bossBar);
+document.getElementById('hudleft').appendChild(bossBar);
 let bossBeatenShown = false;
 function updateBoss(){
   const B = SIM.boss, bo = level.boss;
@@ -9355,7 +9449,7 @@ function updateBoss(){
   if (!B.started){ bossBar.style.display = 'none'; return; }
   const ph = bo.phases[B.phase];
   bossBar.style.display = 'block';
-  document.getElementById('bossname').textContent = bo.name + ' - phase ' + (B.phase + 1) + ' of ' + bo.phases.length + ' (' + ph.kind + ')';
+  document.getElementById('bossname').textContent = bo.name + ' \u2014 phase ' + (B.phase + 1) + ' of ' + bo.phases.length + ' (' + ph.kind + ')';
   document.getElementById('bossfill').style.width = Math.min(100, B.t / ph.dur * 100) + '%';
 }
 function onRivalWon(){
@@ -9374,7 +9468,7 @@ function onWin(){
   if (ENDLESS_MODE){   // endless: straight on to the next depth (depth item 11)
     const adv = endlessAdvance();
     overlay.children[0].textContent = 'Depth ' + LEVEL_NO + ' cleared';
-    overlay.children[1].textContent = 'Going down to depth ' + adv.nx.N + '...';
+    overlay.children[1].textContent = 'Going down to depth ' + adv.nx.N + '\u2026';
     setTimeout(() => { location.search = '?level=' + adv.nx.N + '&seed=' + adv.nx.seed + '&endless=1&lives=' + adv.lives; }, 1200);
     return;
   }
@@ -9383,7 +9477,7 @@ function onWin(){
     if (WEEKLY_RUN.stage + 1 < wk.levels.length){
       const nx = wk.levels[WEEKLY_RUN.stage + 1];
       overlay.children[0].textContent = 'Stage ' + (WEEKLY_RUN.stage + 1) + ' of ' + wk.levels.length + ' cleared';
-      overlay.children[1].textContent = 'Next stage: level ' + nx.N + '...';
+      overlay.children[1].textContent = 'Next stage: level ' + nx.N + '\u2026';
       setTimeout(() => { location.search = '?level=' + nx.N + '&seed=' + nx.seed + '&weekly=1&stage=' + (WEEKLY_RUN.stage + 1) + '&total=' + total.toFixed(2) + '&deaths=' + WEEKLY_RUN.deaths + '&lives=' + WEEKLY_RUN.lives; }, 1200);
     } else {
       const score = weeklyScore(total, WEEKLY_RUN.deaths);
@@ -9436,7 +9530,7 @@ function showLore(id){
   const f = LORE.find(x => x.id === id);
   if (!f || !loreBox) return;
   loreBox.textContent = f.text;
-  const hint = document.createElement('div'); hint.textContent = 'tap to close'; hint.style.cssText = 'font-size:var(--fs-small,12px);opacity:.6;margin-top:6px';
+  const hint = document.createElement('div'); hint.textContent = 'Tap to close'; hint.className = 'hint t-soft'; hint.style.cssText = 'margin-top:6px;display:block;width:max-content;pointer-events:auto;padding:4px 0';
   loreBox.appendChild(hint);
   loreBox.hidden = false; clearTimeout(loreTimer);
   loreTimer = setTimeout(() => { loreBox.hidden = true; }, LORE_LOOK.shownMs);
@@ -9713,8 +9807,8 @@ function journalTab(name){
     for (const b of BADGES){
       const day = bv[b.id], tr = document.createElement('tr');
       tr.innerHTML = '<td></td><td></td>';
-      if (day){ tr.children[0].textContent = b.name + ' - ' + b.desc; tr.children[1].textContent = day; }
-      else { tr.children[0].className = 'unknown'; tr.children[0].textContent = '???'; tr.children[1].className = 'unknown'; tr.children[1].textContent = 'locked'; }
+      if (day){ tr.children[0].textContent = b.name + ' \u2014 ' + b.desc; tr.children[1].textContent = day; }
+      else { tr.children[0].className = 'unknown'; tr.children[0].textContent = '???'; tr.children[1].className = 'unknown'; tr.children[1].textContent = 'Locked'; }
       t.appendChild(tr);
     }
     box.appendChild(t);
@@ -9776,13 +9870,13 @@ function renderRelics(box){
   const eq = equippedRelics(s, stars);
   box.textContent = '';
   const head = document.createElement('div');
-  head.textContent = 'Relic slots: ' + eq.length + ' of ' + slots + ' used (' + stars + ' stars)';
+  head.className = 't-body t-num t-soft'; head.textContent = 'Relic slots: ' + eq.length + ' of ' + slots + ' used (' + stars + ' stars)';
   box.appendChild(head);
   for (const id of Object.keys(RELICS)){
     const r = RELICS[id], on = eq.includes(id), locked = !owned.has(id);
     const card = document.createElement('button'); card.type = 'button';
     const need = RELIC_UNLOCK[id] !== undefined ? ' (unlocks at ' + RELIC_UNLOCK[id] + ' stars)' : ' (not found yet)';
-    card.textContent = r.name + (locked ? ' - locked' + need : '') + ' - ' + r.desc + (on ? ' [equipped]' : '');
+    card.textContent = r.name + (locked ? ' \u2014 locked' + need : '') + ' \u2014 ' + r.desc + (on ? ' [equipped]' : '');
     card.disabled = locked;
     card.addEventListener('click', e => {
       e.stopPropagation();
@@ -9802,7 +9896,7 @@ function openRelics(){
   let r = document.getElementById('relics');
   if (!r){
     r = document.createElement('div'); r.id = 'relics';
-    r.style.cssText = 'display:none;position:fixed;inset:0;z-index:12;background:rgba(18,14,11,.94);color:var(--ink,#e8d9bf);font-family:var(--font-ui);padding:18px;box-sizing:border-box;overflow-y:auto';
+    r.style.cssText = 'display:none;position:fixed;inset:0;z-index:12;background:var(--s-veil);color:var(--c-ink);padding:18px;box-sizing:border-box;overflow-y:auto';
     const close = document.createElement('button'); close.type = 'button'; close.textContent = 'Close';
     close.addEventListener('click', e => { e.stopPropagation(); r.style.display = 'none'; });
     const box = document.createElement('div'); box.id = 'relics-body';
@@ -9867,13 +9961,13 @@ const cursedMeshes = (level.cursed || []).map(c => {
 // the curse list in the HUD, top left
 const cursesEl = document.createElement('div');
 cursesEl.id = 'curses';
-cursesEl.style.cssText = 'position:fixed;top:8px;left:8px;font:var(--fw-semibold,600) var(--fs-small,12px) var(--font-ui);color:#d9b3ff;text-shadow:0 1px 2px #000;pointer-events:none';
-document.body.appendChild(cursesEl);
+cursesEl.className = 't-chip t-strong'; cursesEl.style.cssText = 'color:var(--c-curse);pointer-events:none';
+document.getElementById('hudleft').insertBefore(cursesEl, document.getElementById('hudleft').firstChild);
 function cursePickup(id){
   const c = ownCurse(id);
   if (!c) return;
   tone(SOUNDS.gem);
-  showToast('Cursed: ' + c.name + ' (gems x' + c.payout + ')');
+  showToast('Cursed: ' + c.name + ' (gems \u00d7' + c.payout + ')');
 }
 const sparkles = [];
 function gemPickup(g){
@@ -9959,7 +10053,7 @@ function frame(now){
     const cc = ownCurse(cm.c.curse);
     if (cm.warned || !cc || SIM.cursedGems.has(cm.c.id) || Math.hypot(p.x-cm.c.x, p.z-cm.c.z) > CURSED_LOOK.warnDist) continue;
     cm.warned = true;
-    showToast('Cursed gem: ' + cc.name + ' x' + cc.payout + '. Walk in to accept.');
+    showToast('Cursed gem: ' + cc.name + ' \u00d7' + cc.payout + '. Walk in to accept.');
   }
   const cursesText = SIM.curses.map(id => ownCurse(id)?.name || '').filter(Boolean).join('  |  ');
   if (cursesEl.textContent !== cursesText) cursesEl.textContent = cursesText;

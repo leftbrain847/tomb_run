@@ -48,7 +48,8 @@ const blk = (b, e) => { const i = HTML.indexOf(b), j = HTML.indexOf(e); assert.o
 const PURE = blk('// ==== SLIDE LOOK BEGIN ====', '// ==== SLIDE LOOK END ====');
 const RUN = blk('// ==== HERO CLIP RUNTIME BEGIN ====', '// ==== HERO CLIP RUNTIME END ====');
 const THREE = (() => { const lines = HTML.split('\n'), k = lines.findIndex(l => l.includes('Three.js Authors')); const src = lines.slice(k).find(l => l.startsWith('!function(t,e)')); const o = {}; new Function('exports', 'module', src)(o, {}); return o; })();
-const L = new Function(PURE + '\nreturn {SLIDE_LOOK, SLIDE_CLIP_CFG, HERO_CLIPS, slideAmount, slideLive, slideButtonState, heroClipFor, heroFadeFor, slideRootValues, groundLift};')();
+const TYPE_BLOCK = blk('// ==== TYPE CFG BEGIN ====', '// ==== TYPE CFG END ====');   // depth 33: SLIDE_LOOK.activeBg is built from TYPE_CFG.surface.slide
+const L = new Function(TYPE_BLOCK + '\n' + PURE + '\nreturn {SLIDE_LOOK, SLIDE_CLIP_CFG, HERO_CLIPS, slideAmount, slideLive, slideButtonState, heroClipFor, heroFadeFor, slideRootValues, groundLift};')();
 
 function stubDoc(){
   const vars = {}, cl = new Set(), log = { toggles: 0 };
@@ -60,7 +61,7 @@ function page(env){
   const e = { THREE, SIM: { slideT: 0, slideCool: 0 }, p: { grounded: true }, heroGltf: null, document: stubDoc(), animateBody(){},
     heroRig: { root: { visible: false, scale: { y: 1 }, position: { y: 0 } } }, ...env };
   const R = new Function('THREE', 'SIM', 'p', 'heroRig', 'heroGltf', 'document', 'animateBody', 'HERO_ANIM', 'lockRootValues',
-    PURE + RUN + `\nreturn {playHero, heroLoadClips, heroBindBones, applySlideLook, updateHero, heroActs,
+    TYPE_BLOCK + PURE + RUN + `\nreturn {playHero, heroLoadClips, heroBindBones, applySlideLook, updateHero, heroActs,
       get heroCur(){ return heroCur; }, get heroCurName(){ return heroCurName; }, get slideAmt(){ return slideAmt; }, get heroBones(){ return heroBones; },
       get heroMixer(){ return heroMixer; }, set heroMixer(v){ heroMixer = v; }};`)(e.THREE, e.SIM, e.p, e.heroRig, e.heroGltf, e.document, e.animateBody, T.HERO_ANIM, T.lockRootValues);
   return Object.assign(R, { env: e });

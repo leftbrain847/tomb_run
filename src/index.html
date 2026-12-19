@@ -6302,10 +6302,7 @@ function startSwingSim(lv, sim, mx, mz){
 // page can dim the button and say why. Pure; never changes the sim.
 const WHIP_CFG = {
   anchorRadius: 0.35,      // the gold ball over a pit (was 0.14, too small to see from the follow camera)
-  msg: {no_anchor: 'No anchor on this level yet: whip anchors hang over wide pits.',
-        out_of_reach: 'No anchor in reach: stand within a few steps of a gold ball over a pit.',
-        blocked: 'A wall is in the way of that swing.'},
-  toastMs: 1800
+  msg: {no_anchor: 'No anchor here', out_of_reach: 'Anchor out of reach', blocked: 'Wall in the way'}   // short: the toast is narrow on a phone
 };
 // a cracked wall in reach that a whip press would open: that press does something, so no hint toast
 function whipNearSecret(lv, sim){ return (lv.secrets || []).some(s => !sim.opened.has(s.id) && segDistPt(sim.p.x, sim.p.z, s.a, s.b) <= SECRETS.reach); }
@@ -8725,11 +8722,12 @@ const anchorMeshes = (level.anchors || []).map(a => {
 const whipLine = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]),
   new THREE.LineBasicMaterial({color: 0xf0d080}));
 whipLine.frustumCulled = false; whipLine.visible = false; scene.add(whipLine);
+let whipAim = {x: 0, z: 0};   // the stick aim of the last frame, for the dim check (the press uses the same)
 function updateWhip(){
   const on = SIM.moves.has('whip');
   anchorMeshes.forEach(m => { m.visible = on; });
   whipLine.visible = !!SIM.swing;
-  if (on && !SIM.swing) document.getElementById('whip').classList.toggle('noreach', whipHint(level, SIM) !== 'ready');
+  if (on && !SIM.swing) document.getElementById('whip').classList.toggle('noreach', whipHint(level, SIM, whipAim.x, whipAim.z) !== 'ready');
   if (!SIM.swing) return;
   const a = SIM.swing.anchor, pos = whipLine.geometry.attributes.position;
   pos.setXYZ(0, SIM.p.x, SIM.p.y + 1.5, SIM.p.z); pos.setXYZ(1, a.x, a.y, a.z); pos.needsUpdate = true;
@@ -9922,6 +9920,7 @@ function frame(now){
   const jump = input.jump; input.jump = false;
   const slide = input.slide; input.slide = false;
   if (slide && !photo.on) SIM.slideReq = true;   // a slide press; simStep consumes it
+  whipAim = {x: wx, z: wz};
   const whip = input.whip; input.whip = false;
   if (whip && !photo.on) SIM.whipReq = true;     // a whip press; simStep consumes it
   if (whip && !photo.on && SIM.moves.has('whip') && !SIM.swing){ const h = whipHint(level, SIM, wx, wz); if (h !== 'ready' && !whipNearSecret(level, SIM)) showToast(WHIP_CFG.msg[h]); }   // say why a press does nothing

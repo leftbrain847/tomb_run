@@ -41,9 +41,53 @@ test('whipHint says blocked when an anchor is in range but a wall stops the swin
 
 test('the page shows the reason on a dead press, dims the button, and draws a bigger anchor', () => {
   assert.match(HTML, /whipHint\(level, SIM, wx, wz\); if \(h !== 'ready' && !whipNearSecret\(level, SIM\)\) showToast\(WHIP_CFG\.msg\[h\]\)/);
-  assert.match(HTML, /classList\.toggle\('noreach', whipHint\(level, SIM\) !== 'ready'\)/);
-  assert.match(HTML, /#whip\.noreach\{opacity:/);
+    assert.match(HTML, /#whip\.noreach\{opacity:/);
   assert.match(HTML, /SphereGeometry\(WHIP_CFG\.anchorRadius/);
   assert.ok(T.WHIP_CFG.anchorRadius > 0.14);
   for (const k of ['no_anchor', 'out_of_reach', 'blocked']) assert.ok(T.WHIP_CFG.msg[k], k);
+});
+
+// small seeded rng so the fuzz is repeatable
+const rngOf = seed => () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296;
+
+test('fuzz: whipHint "ready" agrees with a real packed press starting a swing, and the hint changes nothing (levels 1-30)', () => {
+  const rnd = rngOf(88);
+  let n = 0;
+  for (let L = 1; L <= 30; L++) {
+    const lv = T.generateLevel(L, 1);
+    for (const a of lv.anchors) for (let k = 0; k < 30; k++) {
+      const ang = rnd() * 6.2832, r = rnd() * 8, s = mk(lv, a.x + Math.cos(ang) * r, a.z + Math.sin(ang) * r, a.land[0].y);
+      const aim = rnd() * 6.2832, mx = Math.cos(aim), mz = Math.sin(aim);
+      const snap = () => JSON.stringify([s.p, s.t, s.swing, [...s.opened], s.carry, s.whipReq]);
+      const before = snap();
+      const h = T.whipHint(lv, s, mx, mz);
+      assert.equal(snap(), before, 'the hint leaves the sim untouched');
+      T.simStep(lv, s, T.unpackInput(T.packInput({ mx, mz, whip: true })), 0.05);
+      assert.equal(h === 'ready', !!s.swing, `level ${L} anchor ${n}: hint ${h} vs swing ${!!s.swing}`);
+      n++;
+    }
+  }
+  assert.ok(n > 500, 'enough samples: ' + n);
+});
+
+test('whipNearSecret: true beside an unopened cracked wall, false once it is open, and the page skips the toast then', () => {
+  let lv = null, sec = null;
+  for (let L = 2; L <= 40 && !sec; L++) for (const seed of [1, 2, 3, 4, 5]) { const g = T.generateLevel(L, seed); if (g.secrets && g.secrets.length) { lv = g; sec = g.secrets[0]; break; } }
+  assert.ok(sec, 'found a level with a cracked wall');
+  const mid = { x: (sec.a.x + sec.b.x) / 2, z: (sec.a.z + sec.b.z) / 2 };
+  const s = mk(lv, mid.x, mid.z, 0);
+  assert.equal(T.whipNearSecret(lv, s), true);
+  T.simStep(lv, s, { mx: 0, mz: 0, whip: true }, 0.05);
+  assert.ok(s.opened.has(sec.id), 'the whip press opens the wall');
+  assert.equal(T.whipNearSecret(lv, s), false, 'nothing left to open');
+  const far = mk(lv, mid.x + 60, mid.z + 60, 0);
+  assert.equal(T.whipNearSecret(lv, far), false);
+  assert.match(HTML, /h !== 'ready' && !whipNearSecret\(level, SIM\)\) showToast/);
+});
+
+test('the dim check uses the stick aim and holds while swinging; messages are short', () => {
+  assert.match(HTML, /if \(on && !SIM\.swing\) document\.getElementById\('whip'\)\.classList\.toggle\('noreach', whipHint\(level, SIM, whipAim\.x, whipAim\.z\) !== 'ready'\)/);
+  assert.match(HTML, /whipAim = \{x: wx, z: wz\};/);
+  for (const m of Object.values(T.WHIP_CFG.msg)) assert.ok(m.length <= 22, m);
+  assert.equal(T.WHIP_CFG.toastMs, undefined);
 });

@@ -36,6 +36,7 @@ const TYPE_CFG = {
     introBtn: {hex: '#3a2c20'},                                             // how-to button
     button: {hex: '#ffffff', alpha: 0.12, over: 'veil'},                    // buttons on panels: white tint over the panel (worst case: a veil over the scene)
     buttonPage: {hex: '#ffffff', alpha: 0.12, over: 'page'},                // menu buttons on the level select
+    buttonOver: {hex: '#ffffff', alpha: 0.12, over: 'over'},                // buttons on the win and game over screens
     slide: {hex: '#d9a441', alpha: 0.3, over: 'chip'}                       // the slide button while sliding: this tint over the chip (SLIDE_LOOK.activeBg is built from it)
   },
   scene: {light: '#bfe4f2', mid: '#7a7468', dark: '#120e0b'},               // 3D view samples: lightest biome floor (ice), a mid tone, the scene background
@@ -43,14 +44,18 @@ const TYPE_CFG = {
   pairs: [
     ['ink', 'page', 'body'], ['ink', 'page', 'display'], ['ink', 'card', 'body'], ['accent', 'card', 'title'], ['ink', 'veil', 'body'], ['ink', 'veil', 'label'],
     ['inkSoft', 'page', 'body'], ['inkSoft', 'veil', 'caption'], ['inkSoft', 'card', 'caption'], ['muted', 'page', 'body'], ['muted', 'veil', 'label'], ['accent', 'veil', 'title'],
-    ['ink', 'button', 'label'], ['muted', 'button', 'label'], ['ink', 'buttonPage', 'label'], ['muted', 'buttonPage', 'label'], ['ink', 'over', 'body'], ['inkSoft', 'over', 'body'], ['ink', 'introBtn', 'label'], ['accent', 'button', 'label'], ['gold', 'veil', 'label'], ['ink', 'intro', 'body'], ['ink', 'chip', 'body'], ['ink', 'chip', 'label'], ['gold', 'chip', 'body'], ['gold', 'chip', 'label'], ['info', 'chip', 'label'], ['curse', 'chip', 'label'],
+    ['ink', 'button', 'label'], ['ink', 'buttonOver', 'label'], ['muted', 'button', 'label'], ['ink', 'buttonPage', 'label'], ['muted', 'buttonPage', 'label'], ['ink', 'over', 'body'], ['inkSoft', 'over', 'body'], ['ink', 'introBtn', 'label'], ['accent', 'button', 'label'], ['gold', 'veil', 'label'], ['ink', 'intro', 'body'], ['ink', 'chip', 'body'], ['ink', 'chip', 'label'], ['gold', 'chip', 'body'], ['gold', 'chip', 'label'], ['info', 'chip', 'label'], ['curse', 'chip', 'label'],
     ['gold', 'toast', 'body'], ['ink', 'toast', 'body'], ['ink', 'card', 'title'], ['gold', 'card', 'label'], ['boss', 'boss', 'label'], ['accent', 'card', 'label'], ['ink', 'slide', 'label'], ['inkSoft', 'chip', 'label'], ['accent', 'page', 'label']
   ],
+  // containers and controls that sit directly over the 3D scene (not inside an opaque panel): each must map to a surface that is
+  // composited over the scene samples (chip, toast, boss, veil, card, over), never to page or to a plain button tint
+  sceneBacked: ['#room', '#gems', '#keys', '#challenge', '#endless', '#curses', '#jump,#slide,#whip', '#whip.noreach', '#slide.sliding', '#photobar button',
+    '#lore', '#badge-toast', '#bossbar', '#banner', '#campbtn', '.camround', '#journalbtn', '#photobtn', '#mute', '#help', '#campanel'],
   // surfaces for text whose own CSS rule or inline style has no background (it sits on its parent): selector or id -> surface.
   // The test reads every color:var(--c-*) in the page and needs each one here or in the same rule as a background.
   onSurface: {
     '#room': 'chip', '#gems': 'chip', '#keys': 'chip', '#challenge': 'chip', '#endless': 'chip', '#curses': 'chip',
-    '#jump,#slide,#whip': 'chip', '#whip.noreach': 'chip', '#banner': 'card', '#intro h2': 'card', '#intro .card': 'card', '#campanel h3': 'veil', '#campanel button.on': 'button',
+    '#jump,#slide,#whip': 'chip', '#photobar button': 'chip', '#whip.noreach': 'chip', '#banner': 'card', '#intro h2': 'card', '#intro .card': 'card', '#campanel h3': 'veil', '#campanel button.on': 'button',
     '#journal': 'veil', '#journal th': 'veil', '#journal .unknown': 'veil', '#journal .tabs button': 'button', '#wardrobe': 'veil', '#relics': 'veil', '#worldmap': 'page', '#campanel': 'veil',
     'button': 'button', 'button:disabled': 'button', '#help': 'card', '#over': 'over', '#levels': 'page', 'body': 'page', 'html,body': 'page',
     '#campbtn': 'veil', '#lore': 'veil', '#badge-toast': 'toast', '#bossbar': 'boss', '.camround': 'chip', '#journalbtn': 'chip', '#photobtn': 'chip', '#mute': 'chip',
@@ -151,6 +156,7 @@ button:disabled{color:var(--c-muted)}
 #journal .unknown{color:var(--c-muted)}
 #photobtn{position:fixed;top:172px;right:14px;z-index:4;width:34px;height:34px;border-radius:50%;border:1px solid rgba(255,255,255,.3);background:var(--s-chip);padding:0}
 #photobar{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:4;display:none;gap:12px}
+#photobar button{background:var(--s-chip)}
 body.photo #photobar{display:flex}
 body.photo > *:not(canvas):not(#photobar):not(#movestick){visibility:hidden !important}
 #mute{position:fixed;top:88px;right:14px;z-index:4;width:34px;height:34px;border-radius:50%;border:1px solid rgba(255,255,255,.3);background:var(--s-chip);padding:0}
@@ -179,7 +185,7 @@ body.photo > *:not(canvas):not(#photobar):not(#movestick){visibility:hidden !imp
 <div id="challenge" class="t-chip" hidden></div>
 <div id="endless" class="t-chip t-num" hidden style="color:var(--c-gold)"></div></div>
 <button id="campbtn" type="button" hidden style="position:fixed;left:50%;bottom:150px;transform:translateX(-50%);z-index:8;padding:10px 16px;border-radius:14px;border:1px solid rgba(255,255,255,.4);background:var(--s-veil);color:var(--c-gold)"></button>
-<div id="lore" hidden style="position:fixed;left:12px;right:12px;bottom:54px;max-height:112px;overflow-y:auto;pointer-events:none;z-index:9;padding:12px 14px;border-radius:14px;background:var(--s-veil);color:var(--c-ink)"></div>
+<div id="lore" hidden style="position:fixed;left:12px;right:12px;bottom:48px;max-height:120px;box-sizing:border-box;overflow-y:auto;pointer-events:none;z-index:9;padding:10px 14px;border-radius:14px;background:var(--s-veil);color:var(--c-ink)"></div>
 <button id="mute" type="button" aria-label="sound on or off">🔊</button>
 <button id="journalbtn" type="button" aria-label="explorer journal">📖</button>
 <button id="photobtn" type="button" aria-label="photo mode">📷</button>

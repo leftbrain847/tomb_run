@@ -103,7 +103,7 @@ test('every text colour token the page uses is in the contrast table, and every 
   for (const k of Object.keys(C.color)) assert.ok(inPairs.has(k), 'token ' + k + ' unused in the contrast table');
   const surf = new Set([...OURS.matchAll(/var\(--s-(\w+)\)/g)].map(m => m[1]));
   for (const u of surf) assert.ok(C.surface[u], 'unknown surface var --s-' + u);
-  for (const u of Object.keys(C.surface).filter(k => k !== 'introBtn' || true)) assert.ok(C.pairs.some(p => p[1] === u), 'surface ' + u + ' has a pair');
+  for (const u of Object.keys(C.surface)) assert.ok(C.pairs.some(p => p[1] === u), 'surface ' + u + ' has a pair');
 });
 
 test('the HUD text sits on the chip, not bare on the scene', () => {
@@ -166,11 +166,15 @@ test('left-hand HUD (curses, status line, endless counter, boss bar) is one flex
   assert.ok(!/(cursesEl|bossBar)\.style\.cssText = '[^']*position:fixed/.test(HTML), 'column children are not fixed-positioned');
 });
 
-test('the lore card clears the move buttons and lets taps through except on its close hint', () => {
+test('the lore card (border-box, padding counted) clears the move buttons and lets taps through except on its close hint', () => {
   const lore = HTML.match(/<div id="lore"[^>]*style="([^"]*)"/)[1];
+  assert.match(lore, /box-sizing:border-box/, 'max-height includes the padding');
   const bottom = Number(lore.match(/bottom:(\d+)px/)[1]), maxH = Number(lore.match(/max-height:(\d+)px/)[1]);
   const moveBottom = Number(HTML.match(/#jump,#slide,#whip\{[^}]*bottom:(\d+)px/)[1]);
   assert.ok(bottom + maxH < moveBottom, 'card top ' + (bottom + maxH) + ' is below the buttons at ' + moveBottom);
+  const pad = lore.match(/padding:(\d+)px (\d+)px/), padV = 2 * Number(pad[1]);
+  const lh = Math.ceil(C.roles.body.size * C.roles.body.leading) * 3 + 6 + Math.ceil(C.roles.caption.size * C.roles.caption.leading) + 8;   // three lines, hint margin, hint line, hint padding
+  assert.ok(lh + padV <= maxH, 'three lore lines plus the hint fit without scrolling: ' + (lh + padV) + ' <= ' + maxH);
   assert.match(lore, /pointer-events:none/);
   assert.match(HTML, /hint\.style\.cssText = '[^']*pointer-events:auto/);
 });
@@ -179,6 +183,11 @@ test('slide active: the tint is layered over the chip (as the model assumes) and
   assert.match(HTML, /#slide\.sliding\{background:linear-gradient\(var\(--slide-active-bg\),var\(--slide-active-bg\)\),var\(--s-chip\)/);
   assert.match(HTML, /activeBg: typeRgba\(TYPE_CFG\.surface\.slide\.hex, TYPE_CFG\.surface\.slide\.alpha\)/);
   assert.equal(C.surface.slide.over, 'chip');
+  const rules = sel => [...STYLE_TEXT.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(m => m[1].split(',').some(x => x.trim().startsWith(sel))).map(m => m[2]);
+  const sliding = rules('#slide.sliding'), noreach = rules('#whip.noreach');
+  assert.equal(sliding.length, 1, 'exactly one #slide.sliding rule'); assert.equal(noreach.length, 1, 'exactly one #whip.noreach rule');
+  assert.ok(!/opacity|color:/.test(sliding[0].replace(/background:[^;]*/, '')), 'sliding sets only its background and scale');
+  assert.ok(!/background|opacity/.test(noreach[0]), 'noreach sets no background or opacity');
   assert.ok(!/rgba\(217,\s*164,\s*65,\s*\.3\)/.test(HTML.replace(/\/\/ ==== TYPE CFG BEGIN[\s\S]*TYPE CFG END ====/, '')), 'the gold tint literal lives only in TYPE_CFG');
 });
 
@@ -230,10 +239,13 @@ test('translucent states are modelled as they composite: slide active over chip,
   assert.ok(!/#whip\.noreach\{[^}]*opacity/.test(HTML), 'noreach is not dimmed by opacity');
   assert.match(HTML, /#whip\.noreach\{color:var\(--c-inkSoft\);border-style:dashed\}/);
   assert.match(HTML, /button:disabled\{color:var\(--c-muted\)\}/);
-  // composite the slide tint by hand over the light scene to check the model against the CSS stack (tint over chip over scene)
-  const light = T.typeHex(C.scene.light), chip = T.typeBackdrops(C, 'chip')[0];
-  assert.deepEqual(T.typeBackdrops(C, 'slide')[0].length, 3);
-  assert.ok(chip.every(v => v >= 0 && v <= 255) && light.length === 3);
+  // composite by hand over the light scene: scene -> chip -> slide tint (the CSS stack), then measure ink on it
+  const blend = (top, a, under) => top.map((v, k) => Math.round(v * a + under[k] * (1 - a)));
+  const sceneLight = T.typeHex(C.scene.light);
+  const overChip = blend(T.typeHex(C.surface.chip.hex), C.surface.chip.alpha, sceneLight);
+  const hand = blend(T.typeHex(C.surface.slide.hex), C.surface.slide.alpha, overChip);
+  assert.deepEqual(T.typeBackdrops(C, 'slide')[0], hand, 'the model composites the slide tint over the chip over the light scene');
+  assert.ok(T.typeRatio(T.typeHex(C.color.ink), hand) >= 4.5, 'ink on the hand-composited slide state');
 });
 
 test('death notes start with a capital: typeSentence, and respawn builds its note through it', () => {
@@ -261,4 +273,20 @@ test('typography: real dashes, ellipsis and multiplication sign in player-facing
     assert.ok(!/ x['"]?$|\bx\d/.test(l), 'x used as a multiplication sign: ' + l);
   }
   assert.match(HTML, /tomb\u2019s route/, 'curly apostrophe in the how-to text');
+});
+
+test('everything that sits directly over the 3D scene maps to a scene-composited surface (chip, toast, boss, veil, card, over), never page or a plain button tint', () => {
+  const OK = new Set(['chip', 'toast', 'boss', 'veil', 'card', 'over', 'slide']);
+  assert.ok(C.sceneBacked.length >= 15);
+  for (const sel of ['#photobar button', '#lore', '#badge-toast', '#bossbar', '#banner', '#jump,#slide,#whip', '#room', '#gems']) assert.ok(C.sceneBacked.includes(sel), sel + ' is declared scene-backed');
+  for (const sel of C.sceneBacked) {
+    const on = C.onSurface[sel];
+    assert.ok(on, sel + ' has an onSurface entry');
+    assert.ok(OK.has(on), sel + ' maps to ' + on + ', which is not composited over the scene');
+    assert.ok(T.typeBackdrops(C, on).length >= 1);
+    for (const r of T.typeContrast(C).filter(r => r.on === on)) assert.ok(r.ratio >= 4.5);
+  }
+  // the photo bar buttons really take the chip in CSS, and the generic button tint is not what they get
+  assert.match(STYLE_TEXT, /#photobar button\{background:var\(--s-chip\)\}/);
+  assert.ok(C.pairs.some(p => p[1] === 'chip' && p[0] === 'ink'), 'ink on chip is in the table');
 });

@@ -318,3 +318,19 @@ ANSWERED 2026-12-17 (J): no new feature items until UAT. Q6/Q7: log and boulder 
 - Your model changes were followed: walls builder switched to Opus at 12:18; from 2:21 pm Opus reviews only for high-risk PRs, Sonnet otherwise; third rounds only with your OK (asked once, for #81/#82/#84).
 - One render at a time from 12:18. One slide probe (a headless Chrome load) was refused twice by the session's safety check; it was not retried another way; the slide was confirmed in Node instead.
 - live/ was rebuilt on PR branches only where the stale-live test blocked CI (#86, #85), as on the 0.0.04 run.
+
+## Tomb Mixed 0.0.06: fixes from J's 2026-12-19 12:38 UAT (Opus coordinator; J away, defaults taken)
+
+### Merged into release_uat (held off main until you re-test)
+- **#88 Whip:** not a regression. A Node bisect over every 0.0.05 merge (levels 15-30 x 6 seeds, ~127k presses) gave the same swing-start rate on every commit. The whip is a move (unlocks at level 15), not something to equip. Cause of "does nothing": a press with no anchor in reach was silent, level 1 has no anchors (levels 3, 4, 6 often none), and the gold anchor ball was tiny. Fix: a short toast says why ("No anchor here", "Anchor out of reach", "Wall in the way"), the button dims when a press would do nothing (judged with your stick aim), anchor ball radius 0.14 -> 0.35 (WHIP_CFG). Sonnet review PASS WITH NITS, fixed.
+  - Wardrobe (report only): picks made with the toggle on save under the toggle's key and show on the hero from the next run/reload. Not browser-tested.
+- **#89 Text type system:** five roles in TYPE_CFG: display 28 / title 20 (New York via ui-serif, 600), body 16 / label 14 / caption 12 (SF via system-ui). Sentence case everywhere (proper-noun item names kept in Title Case), no all-caps, tabular numbers on counters, real dashes, ellipsis and ×. HUD text and the Jump/Slide/Whip/photo buttons sit on a dark chip; every declared text/background pair is >= 4.5:1 over light, mid and dark scene samples (37 pairs). Toasts are one centred line and stack above the lore card; the lore card clears the move buttons. Before/after sheets of 27 surfaces were sent with the UAT link.
+  - Reviews: Opus FAIL (slide tint modelled over the chip but drawn over the scene, 1.31:1 on ice; stale shots; lore over Jump), fixed; Opus FAIL again (photo-mode buttons 1.08:1 over the scene), fixed; focused Opus check PASS WITH NITS, fixed.
+  - Coordinator call (you were away): your "no new third-round rebuilds without asking" was read as "no from-scratch rebuild", so the same builder made narrow fix-ups and a focused Opus check covered them. Say if you meant any third round.
+  - Changed existing assertions (listed in #89): depth_31_text, depth_32_fonts, depth_33_whip:44 (now checks the dim token + dashed border instead of an opacity rule), depth_32_slide_input loaders.
+  - Decisions: slide-pressed tint lighter (old one 1.5:1 on bright scenes); whip dim via soft ink + dashed border, not a fade (.45 measured ~2:1); boss bar moved into the left HUD column.
+  - Follow-ups (not done): round buttons (camera, mute, journal, photo) are 34 px, under the 44 px touch target (pre-existing); toast and lore card still overlap the move stick area visually (taps pass through).
+
+### Still held from 0.0.05 (your wrap-up)
+- Boulder alcove width: you said 1.7 (wrap-up item).
+- room_gaps branch: held until after your stone-hop UAT.

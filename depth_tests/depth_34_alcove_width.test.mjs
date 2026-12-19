@@ -94,3 +94,26 @@ test('a bot walking at random around boulder alcoves never overlaps a drawn wall
   }
   assert.ok(frames > 5000, 'frames: ' + frames);
 });
+test('boss arenas keep 1.4 wide alcoves (question 25) and carry no alcove-flagged or alcove side walls; grid and bot stay clear of every drawn box there', () => {
+  assert.match(HTML, /bossAlcoveWidth: 1\.4,/);
+  let arenas = 0, pts = 0;
+  for (const N of [10, 20, 30, 40, 50, 60]) for (let seed = 1; seed <= 4; seed++){
+    const lv = T.generateLevel(N, seed);
+    if (boulders(lv).length) continue;
+    const alc = lv.bounds.filter(b => b.name === 'alcove');
+    if (!alc.length) continue;
+    arenas++;
+    const sim = T.createSim(lv, {}), boxes = T.wallBoxesSim(lv);
+    for (const w of lv.walls) assert.equal(w.length, 6);
+    for (const bd of alc){
+      const wd = Math.max(bd.x1 - bd.x0, bd.z1 - bd.z0), dp = Math.min(bd.x1 - bd.x0, bd.z1 - bd.z0);
+      assert.ok(Math.abs(wd - 1.4) < 1e-6 || Math.abs(dp - 1.4) < 1e-6, `N${N} s${seed}: boss alcove ${wd.toFixed(2)} x ${dp.toFixed(2)}`);
+      for (let x = bd.x0 - 0.6; x <= bd.x1 + 0.6; x += 0.1) for (let z = bd.z0 - 0.6; z <= bd.z1 + 0.6; z += 0.1){
+        if (!T.wallClearSim(lv, sim, x, z) || T.groundAtSim(lv, sim, x, z) === null) continue;
+        pts++;
+        boxes.forEach((b, i) => assert.ok(rectDist(b, x, z) >= R - 1e-3, `N${N} s${seed}: boss point (${x.toFixed(2)}, ${z.toFixed(2)}) ${rectDist(b, x, z).toFixed(3)} from box ${i}`));
+      }
+    }
+  }
+  assert.ok(arenas > 0, 'boss arenas with alcoves: ' + arenas);
+});

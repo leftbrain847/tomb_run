@@ -4394,7 +4394,7 @@ OBSTACLES.sliding_wall = {
 // ---- rolling boulder (halls only): spans the hall, so it cannot be jumped or sidestepped
 // boulder alcove (side niche) size; the width is pinned in docs/obstacle_rules.md (1.7 since 2026-12-19: the straight run between
 // alcoves clears both mouth corners by the body radius)
-const BOULDER_CFG = { alcoveWidth: 1.7, alcoveDepth: 1.0 };
+const BOULDER_CFG = { alcoveWidth: 1.7, bossAlcoveWidth: 1.4, alcoveDepth: 1.0 };   // boss arenas keep the old 1.4 until J tunes them (question 25)
 OBSTACLES.boulder = {
   name: 'boulder', minLevel: 9, roomTypes: ['hall'],
   harder: {speed: 1},
@@ -4411,7 +4411,7 @@ OBSTACLES.boulder = {
     const sv = R.w/2 + 0.5, leg = Math.hypot(d, 2*sv), band = 2*(radius + PHYS.BODY_R);
     const period = opts.boss ? d*(1/S + 1/vb) + 0.45 : leg/S + (d + band)/vb + 0.45;
     const alcoves = [];
-    for (let k=1; k<=n; k++) alcoves.push({u: 0.25 + k*d, side: opts.boss || k % 2 ? 1 : -1, depth: BOULDER_CFG.alcoveDepth, width: BOULDER_CFG.alcoveWidth});
+    for (let k=1; k<=n; k++) alcoves.push({u: 0.25 + k*d, side: opts.boss || k % 2 ? 1 : -1, depth: BOULDER_CFG.alcoveDepth, width: opts.boss ? BOULDER_CFG.bossAlcoveWidth : BOULDER_CFG.alcoveWidth});
     const hz = {kind:'boulder', group:'boulder', room:-1, zs: 0, u0: uEnd, u1: uStart, v0: -R.w/2, v1: R.w/2,
       uStart, uEnd, speed: vb, radius, period, phase: rng()*period, alcoves, y: R.base, frame: frameOf(R),
       stations: alcoves.map(a => ({u: a.u, v: a.side*(R.w/2 + 0.5)}))};

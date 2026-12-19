@@ -1,7 +1,7 @@
 {
  "note": "Referee files. Changing any of them needs J OK in its own PR.",
  "files": {
-  "docs/obstacle_rules.md": "30d8f06c28f020d0f947eac912a7476bbd0ec6ebed5a858e06130f19d82e8a07",
+  "docs/obstacle_rules.md": "9ef5b519c0b7762d906c4e226fa15d6844f0cdff97f11a06f2a0ee97e0ed500a",
   "scripts/browser_check.mjs": "3fc74e2c04eec6b90493fa526071e3400e27b3eda338647384b5b4a963d479d9",
   "tests/helpers/bots.mjs": "081dda5bee772dfaf7627282099c0000bb37ac529dec65884bb41d63888910a0",
   "tests/helpers/checks.mjs": "8f9ad373ef1cee685d91599fd91c53c13742a351f6208215f276c0f6ba269d79",

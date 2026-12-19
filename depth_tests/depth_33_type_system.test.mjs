@@ -152,3 +152,24 @@ test('no canvas-drawn text exists (so none can bypass the scale); if it appears 
   assert.ok(draws === 0 || fonts.length >= draws, 'canvas text must set its font from TYPE_CFG');
   for (const f of fonts) assert.match(f, /TYPE_CFG/);
 });
+
+test('left-hand HUD text (status line, curses, endless counter, boss bar) is capped before the top-right controls', () => {
+  assert.equal(C.hudMaxWidth, 'calc(100vw - 150px)');
+  assert.equal(Object.fromEntries(T.typeCssVars(C))['--hud-max-w'], C.hudMaxWidth);
+  assert.match(HTML, /#room\{[^}]*max-width:var\(--hud-max-w\)/);
+  assert.match(HTML, /id="endless"[^>]*max-width:var\(--hud-max-w\)/);
+  assert.match(HTML, /cursesEl\.style\.cssText = '[^']*max-width:var\(--hud-max-w\)/);
+  assert.match(HTML, /bossBar\.style\.cssText = '[^']*width:var\(--hud-max-w\)/);
+});
+
+test('typography: real dashes, ellipsis and multiplication sign in player-facing strings (no " - ", "...", or " x" before a number)', () => {
+  const strings = [...GAMEPART.matchAll(/(?:textContent\s*=|showToast\(|note\s*=)\s*([^;\n]*)/g)].map(m => m[1]);
+  const lits = strings.flatMap(s => [...s.matchAll(/(['"])((?:\\.|(?!\1).)*)\1/g)].map(m => m[2]));
+  assert.ok(lits.length > 60, 'literals checked: ' + lits.length);
+  for (const l of lits) {
+    assert.ok(!/ - /.test(l), 'hyphen used as a dash: ' + l);
+    assert.ok(!/\.\.\.(?!\))/.test(l) || /^\.\.\.$/.test(l), 'three dots instead of an ellipsis: ' + l);
+    assert.ok(!/ x['"]?$|\bx\d/.test(l), 'x used as a multiplication sign: ' + l);
+  }
+  assert.match(HTML, /tomb\u2019s route/, 'curly apostrophe in the how-to text');
+});

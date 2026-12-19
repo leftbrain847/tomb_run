@@ -1,0 +1,15 @@
+{
+ "note": "Referee files. Changing any of them needs J OK in its own PR.",
+ "files": {
+  "docs/obstacle_rules.md": "9ef5b519c0b7762d906c4e226fa15d6844f0cdff97f11a06f2a0ee97e0ed500a",
+  "scripts/browser_check.mjs": "3fc74e2c04eec6b90493fa526071e3400e27b3eda338647384b5b4a963d479d9",
+  "tests/helpers/bots.mjs": "081dda5bee772dfaf7627282099c0000bb37ac529dec65884bb41d63888910a0",
+  "tests/helpers/checks.mjs": "8f9ad373ef1cee685d91599fd91c53c13742a351f6208215f276c0f6ba269d79",
+  "tests/helpers/tomb.mjs": "b1194e35f2d98bde7f88d7c34799d820c8059160f83d8a51498fe55d1c9f90be",
+  "tests/obstacles_contract.test.mjs": "6c0f1af679b5b873f78195231fbad1378345a375116825bb955643c6c070f3b2",
+  "tests/obstacles_levels.test.mjs": "667833e02186e45ae7d2e7ece8a6be917c9df69532539bd1bfd1ee7ebe8b7136",
+  "tests/obstacles_zone.test.mjs": "4860a948148bc525266634159ce68a1961beb6639663e4bb219ead9b023b966b",
+  "tests/smoke.test.mjs": "86c03c58d88494b3da91c3103b330d0af825791a97190685e60cecc491774c9d",
+  "tests/snapshot.test.mjs": "8d5b431eaa92b97f6f94d9b2f38fbf9afb9ae1c2411e7c21fc3af145f77bc60e"
+ }
+}
